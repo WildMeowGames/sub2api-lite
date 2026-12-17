@@ -2,13 +2,11 @@ package handler
 
 import (
 	"context"
-	"github.com/Wei-Shaw/sub2api/internal/service"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -84,53 +82,49 @@ func TestProcurementOffers(t *testing.T) {
 	require.Equal(t, 3, calls)
 }
 
-type quoteRecorder struct {
-	service.ProcurementPrices
-	saved  []string
-	stocks []*int
-}
-
-func (r *quoteRecorder) RecordQuotes(ctx context.Context, product string, offset int, at time.Time, quotes []service.PriceQuote) error {
-	r.saved = append(r.saved, product+":"+quotes[0].URL)
-	r.stocks = append(r.stocks, quotes[0].Stock)
-	return nil
-}
-
-func TestProcurementSnapshots(t *testing.T) {
+func TestProcurementTrend(t *testing.T) {
 	t.Setenv("LITE_PRICEAI_PROXY", "")
-	store := &quoteRecorder{}
-	feed := newProcurementFeed(store)
-	status := http.StatusOK
-	stock := "9"
-	feed.client.Transport = offerTransport(func(r *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"offers":[{"url":"https://example.com/1","price":3.5,"stockCount":` + stock + `}],"total":1}`))}, nil
+	h := NewWorkspaceHandler(nil, nil, nil, nil)
+	calls := 0
+	h.offers.client.Transport = offerTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		require.Equal(t, "https://data.priceai.cc", r.URL.Scheme+"://"+r.URL.Host)
+		require.Contains(t, []string{"/site/card-price-trends/v1/products/chatgpt-plus.json", "/site/card-price-trends/v1/products/openai-phone-verification.json"}, r.URL.Path)
+		require.Empty(t, r.URL.RawQuery)
+		require.Empty(t, r.Header.Get("Cookie"))
+		require.Empty(t, r.Header.Get("Authorization"))
+		body := `{"sampledAt":"2026-12-17T12:00:00Z","dates":["2026-12-16","2026-12-17"],"scopes":{"all":[{"tag":"","lowest":[99,99],"average":[99,99]}],"platform":[{"tag":"","lowest":[0.93,0.96],"average":[0.96,1.04]},{"tag":"account_unverified","lowest":[null,3.69],"average":[null,3.698]}]}}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
-	ctx := context.Background()
-	feed.refresh(ctx)
-	require.Equal(t, []string{"chatgpt-plus:https://example.com/1", "openai-phone-verification:https://example.com/1"}, store.saved)
-	stock = "0"
-	for _, force := range []bool{false, true} {
-		_, err := feed.load(ctx, "chatgpt-plus", 0, force)
-		require.NoError(t, err)
+	get := func(product string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest("GET", "/procurement/trend?product="+product+"&url=ignored", nil)
+		c.Request.Header.Set("Cookie", "local=true")
+		c.Request.Header.Set("Authorization", "local")
+		h.ProcurementTrend(c)
+		return w
 	}
-	require.Len(t, store.saved, 3)
-	require.Equal(t, 9, *store.stocks[0])
-	require.Equal(t, 0, *store.stocks[2])
-	stock = "null"
-	_, err := feed.load(ctx, "chatgpt-plus", 0, true)
-	require.NoError(t, err)
-	require.Len(t, store.saved, 4)
-	require.Nil(t, store.stocks[3])
-	status = 503
-	page, err := feed.load(ctx, "chatgpt-plus", 0, true)
-	require.NoError(t, err)
-	require.True(t, page.Degraded)
-	require.Len(t, store.saved, 4)
+	require.Equal(t, 400, get("unknown").Code)
+	plus := get("chatgpt-plus")
+	require.Equal(t, 200, plus.Code)
+	require.Contains(t, plus.Body.String(), `"average":[null,3.698]`)
+	require.Contains(t, plus.Body.String(), `"lowest":[null,3.69]`)
+	require.Equal(t, plus.Body.String(), get("chatgpt-plus").Body.String())
+	require.Contains(t, get("openai-phone-verification").Body.String(), `"lowest":[0.93,0.96]`)
+	require.Equal(t, 2, calls)
+	for _, body := range []string{`{"scopes":{"platform":[{"tag":""}]}}`, `{"sampledAt":"2026-12-17T12:00:00Z","dates":["2026-12-17"],"scopes":{"platform":[{"tag":"account_unverified","lowest":[1],"average":[]}]}}`} {
+		h.offers.pages.Flush()
+		h.offers.client.Transport = offerTransport(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+		require.Equal(t, 502, get("chatgpt-plus").Code)
+	}
 }
 
 func TestProcurementLimits(t *testing.T) {
 	t.Setenv("LITE_PRICEAI_PROXY", "")
-	f := newProcurementFeed(nil)
+	f := newProcurementFeed()
 	f.client.Transport = offerTransport(func(r *http.Request) (*http.Response, error) {
 		body := `{"code":1,"data":{"limit_quantity":3,"stock_available_quantity":9}}`
 		if r.URL.Host == "wzyp.cn" {

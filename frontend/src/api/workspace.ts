@@ -36,30 +36,15 @@ export interface PurchaseLimits {
   unavailable?: boolean
 }
 
-export interface MarketPoint {
-  stock: number | null
-  stock_samples: number
-  at: string
-  samples: number
-  shops: number
-  low: number | null
-  median: number | null
-  up: number
-  down: number
-  flat: number
-}
-
-export interface PricePoint {
-  at: string
-  price: number | null
-  currency: string
-  stock: number | null
-  available: boolean
+export interface PriceTrend {
+  sampledAt: string
+  dates: string[]
+  lowest: (number | null)[]
+  average: (number | null)[]
 }
 
 interface ProcurementPage {
   observedAt: string
-  historyFailed?: boolean
   offers: ProcurementOffer[]
   total: number
   generatedAt: string
@@ -75,10 +60,8 @@ export const workspaceAPI = {
     (await apiClient.get<ProcurementPage>('/procurement/offers', { params: { product, offset, refresh: refresh ? 1 : undefined } })).data,
   purchaseLimits: async (url: string) =>
     (await apiClient.get<PurchaseLimits>('/procurement/limits', { params: { url } })).data,
-  market: async (product: ProcurementProduct, hours: number) =>
-    (await apiClient.get<MarketPoint[]>('/procurement/history', { params: { product, hours } })).data,
-  priceHistory: async (product: ProcurementProduct, hours: number, url: string) =>
-    (await apiClient.get<PricePoint[]>('/procurement/history', { params: { product, hours, url } })).data,
+  trend: async (product: ProcurementProduct) =>
+    (await apiClient.get<PriceTrend>('/procurement/trend', { params: { product } })).data,
   access: async () => (await apiClient.get<Access>('/access')).data,
   copyKey: async () => (await apiClient.post<{ key: string }>('/access/copy')).data.key,
   resetKey: async () => (await apiClient.post<Access>('/access/reset')).data,
