@@ -102,7 +102,8 @@ const points = computed(() => {
 })
 const recent = computed(() => [...points.value].reverse())
 const latest = computed(() => recent.value.find(p => p.lowest != null || p.average != null))
-const price = (value: number | null) => value == null ? '—' : '¥' + value.toFixed(Number(value.toFixed(2)) === value ? 2 : 3)
+const priceFormat = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 3 })
+const price = (value: number | null) => value == null ? '—' : '¥' + priceFormat.format(value)
 const data = computed(() => ({
   labels: points.value.map(p => p.date.slice(5)),
   datasets: metrics.map(m => ({
