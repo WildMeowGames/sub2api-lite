@@ -2,6 +2,22 @@ export default {
     ops: {
       title: 'Ops Monitoring',
       description: 'Operational monitoring and troubleshooting',
+      personal: {
+        updated: 'Updated at {time}',
+        details: 'Detailed view',
+        compact: 'Compact view',
+        successRate: 'Request success rate',
+        successOfTotal: '{success} of {total} succeeded',
+        outputSpeed: 'Avg. output speed',
+        activity: 'Request activity',
+        succeeded: 'Succeeded',
+        failed: 'Failed',
+        recent: 'Recent request errors',
+        viewAll: 'View all',
+        noFailures: 'No request errors in this period',
+        listFailed: 'Could not load recent errors',
+        idle: 'No requests in this period'
+      },
       // Dashboard
       systemHealth: 'System Health',
       outputTps: 'Per-request output TPS',

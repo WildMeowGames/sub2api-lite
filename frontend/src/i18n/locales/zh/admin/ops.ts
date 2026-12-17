@@ -2,6 +2,22 @@ export default {
     ops: {
       title: '运维监控',
       description: '运维监控与排障',
+      personal: {
+        updated: '更新于 {time}',
+        details: '详细监控',
+        compact: '简洁模式',
+        successRate: '请求成功率',
+        successOfTotal: '成功 {success} / 共 {total} 次',
+        outputSpeed: '平均输出速度',
+        activity: '请求趋势',
+        succeeded: '成功',
+        failed: '失败',
+        recent: '最近请求错误',
+        viewAll: '查看全部',
+        noFailures: '此时段没有请求错误',
+        listFailed: '无法加载最近的错误',
+        idle: '此时段暂无请求'
+      },
       // Dashboard
       systemHealth: '系统健康',
       outputTps: '单次输出 TPS',

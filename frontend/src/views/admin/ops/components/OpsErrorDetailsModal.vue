@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
 import OpsErrorLogTable from './OpsErrorLogTable.vue'
-import { opsAPI, type OpsErrorLog } from '@/api/admin/ops'
+import { opsAPI, type OpsErrorListQueryParams, type OpsErrorLog } from '@/api/admin/ops'
 import { buildOpsErrorTimeParams } from '../utils/opsErrorParams'
 
 interface Props {
@@ -16,6 +16,7 @@ interface Props {
   groupId?: number | null
   errorType: 'request' | 'upstream'
   resumeState?: boolean
+  initialView?: 'errors' | 'all'
 }
 
 const props = defineProps<Props>()
@@ -33,6 +34,7 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = ref(10)
 
+const searchInput = ref('')
 const q = ref('')
 const statusCode = ref<number | 'other' | null>(null)
 const phase = ref<string>('')
@@ -96,32 +98,20 @@ function onSort(nextSortBy: string, nextSortOrder: 'asc' | 'desc') {
   sortBy.value = nextSortBy
   sortOrder.value = nextSortOrder
   page.value = 1
-  void fetchErrorLogs()
 }
 
+let requestId = 0
 async function fetchErrorLogs() {
-  if (!props.show) return
-
+  const id = ++requestId
   loading.value = true
   try {
-    const params: Record<string, any> = {
+    const params: OpsErrorListQueryParams = {
+      ...buildOpsErrorTimeParams(props.timeRange, props.customStartTime, props.customEndTime),
       page: page.value,
       page_size: pageSize.value,
       view: viewMode.value,
       sort_by: sortBy.value,
       sort_order: sortOrder.value
-    }
-    Object.assign(params, buildOpsErrorTimeParams(props.timeRange, props.customStartTime, props.customEndTime))
-
-    if (props.timeRange === 'custom') {
-      if (props.customStartTime && props.customEndTime) {
-        params.start_time = props.customStartTime
-        params.end_time = props.customEndTime
-        delete params.time_range
-      } else {
-        // Safety fallback: avoid sending time_range=custom (backend doesn't support it)
-        params.time_range = '1h'
-      }
     }
 
     const platform = String(props.platform || '').trim()
@@ -142,76 +132,61 @@ async function fetchErrorLogs() {
     const res = props.errorType === 'upstream'
       ? await opsAPI.listUpstreamErrors(params)
       : await opsAPI.listRequestErrors(params)
+    if (id !== requestId) return
     rows.value = res.items || []
     total.value = res.total || 0
   } catch (err) {
+    if (id !== requestId) return
     console.error('[OpsErrorDetailsModal] Failed to fetch error logs', err)
     rows.value = []
     total.value = 0
   } finally {
-    loading.value = false
+    if (id === requestId) loading.value = false
   }
 }
 
-  function resetFilters() {
-    q.value = ''
-    statusCode.value = null
-    phase.value = props.errorType === 'upstream' ? 'upstream' : ''
-    errorOwner.value = ''
-    viewMode.value = 'errors'
-    page.value = 1
-    fetchErrorLogs()
-  }
-
+function resetFilters() {
+  searchInput.value = ''
+  q.value = ''
+  statusCode.value = null
+  phase.value = props.errorType === 'upstream' ? 'upstream' : ''
+  errorOwner.value = ''
+  viewMode.value = props.initialView ?? 'errors'
+  page.value = 1
+}
 
 watch(
   () => props.show,
   (open) => {
-    if (!open) return
-    if (props.resumeState) return
-    page.value = 1
+    if (!open || props.resumeState) return
     pageSize.value = 10
     resetFilters()
-  }
+  },
+  { immediate: true }
 )
 
 watch(
-  () => [props.timeRange, props.customStartTime, props.customEndTime, props.platform, props.groupId] as const,
-  () => {
-    if (!props.show) return
-    page.value = 1
-    fetchErrorLogs()
+  [searchInput, () => props.show],
+  ([value, open], _, onCleanup) => {
+    if (!open || value === q.value) return
+    const timer = window.setTimeout(() => { q.value = value }, 350)
+    onCleanup(() => window.clearTimeout(timer))
   }
 )
 
+const filters = computed(() => [
+  props.timeRange, props.customStartTime, props.customEndTime, props.platform, props.groupId,
+  props.errorType, q.value, statusCode.value, phase.value, errorOwner.value, viewMode.value
+])
+watch(filters, () => { page.value = 1 })
+// Wait for filter and page resets so opening the list issues just one request.
 watch(
-  () => [page.value, pageSize.value] as const,
-  () => {
-    if (!props.show) return
-    fetchErrorLogs()
-  }
-)
-
-let searchTimeout: number | null = null
-watch(
-  () => q.value,
-  () => {
-    if (!props.show) return
-    if (searchTimeout) window.clearTimeout(searchTimeout)
-    searchTimeout = window.setTimeout(() => {
-      page.value = 1
-      fetchErrorLogs()
-    }, 350)
-  }
-)
-
-watch(
-  () => [statusCode.value, phase.value, errorOwner.value, viewMode.value] as const,
-  () => {
-    if (!props.show) return
-    page.value = 1
-    fetchErrorLogs()
-  }
+  [() => props.show, filters, page, pageSize, sortBy, sortOrder],
+  ([open], [wasOpen]) => {
+    if (!open || (!wasOpen && props.resumeState)) return
+    void fetchErrorLogs()
+  },
+  { immediate: true, flush: 'post' }
 )
 </script>
 
@@ -234,7 +209,7 @@ watch(
                 </svg>
               </div>
               <input
-                v-model="q"
+                v-model="searchInput"
                 type="text"
                 class="w-full rounded-lg border-gray-200 bg-gray-50/50 py-1.5 pl-9 pr-3 text-xs font-medium text-gray-700 transition-all focus:border-blue-500 focus:bg-white focus:ring-2 focus:ring-blue-500/10 dark:border-dark-700 dark:bg-dark-900 dark:text-gray-300 dark:focus:bg-dark-800"
                 :placeholder="t('admin.ops.errorDetails.searchPlaceholder')"

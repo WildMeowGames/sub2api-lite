@@ -108,4 +108,23 @@ describe('Ops request latency details', () => {
     expect(wrapper.text()).not.toContain('800 ms')
     wrapper.unmount()
   })
+
+  it('uses the selected custom range once when opening a new request preset', async () => {
+    const wrapper = mount(OpsRequestDetailsModal, {
+      props: { modelValue: false, timeRange: 'custom', preset: { title: 'Details' } },
+      global: { stubs: { BaseDialog: true } }
+    })
+    const start = '2026-09-10T01:00:00Z'
+    const end = '2026-09-10T01:17:00Z'
+    await wrapper.setProps({
+      modelValue: true, customStartTime: start, customEndTime: end,
+      preset: { title: 'TTFT', kind: 'success', sort: 'ttft_desc' }
+    })
+    await flushPromises()
+    expect(listRequestDetails).toHaveBeenCalledTimes(1)
+    expect(listRequestDetails).toHaveBeenCalledWith(expect.objectContaining({
+      sort: 'ttft_desc', start_time: start, end_time: end
+    }))
+    wrapper.unmount()
+  })
 })

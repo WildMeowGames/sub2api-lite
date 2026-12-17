@@ -21,6 +21,8 @@ export interface OpsRequestDetailsPreset {
 interface Props {
   modelValue: boolean
   timeRange: string
+  customStartTime?: string | null
+  customEndTime?: string | null
   preset: OpsRequestDetailsPreset
   platform?: string
   groupId?: number | null
@@ -57,13 +59,21 @@ function formatLatency(row: OpsRequestDetail): string {
   return typeof value === 'number' ? `${value} ms` : '-'
 }
 
+const customRange = computed(() =>
+  props.timeRange === 'custom' && props.customStartTime && props.customEndTime
+    ? { start_time: props.customStartTime, end_time: props.customEndTime }
+    : null
+)
+
 const rangeLabel = computed(() => {
+  if (customRange.value) return [customRange.value.start_time, customRange.value.end_time].map(formatDateTime).join(' – ')
   const minutes = parseTimeRangeMinutes(props.timeRange)
   if (minutes >= 60) return t('admin.ops.requestDetails.rangeHours', { n: Math.round(minutes / 60) })
   return t('admin.ops.requestDetails.rangeMinutes', { n: minutes })
 })
 
 function buildTimeParams(): Pick<OpsRequestDetailsParams, 'start_time' | 'end_time'> {
+  if (customRange.value) return customRange.value
   const minutes = parseTimeRangeMinutes(props.timeRange)
   const endTime = new Date()
   const startTime = new Date(endTime.getTime() - minutes * 60 * 1000)
@@ -107,32 +117,24 @@ const fetchData = async () => {
 }
 
 watch(
-  () => props.modelValue,
-  (open) => {
-    if (open) {
-      if (props.resumeState) return
-      page.value = 1
-      pageSize.value = 10
-      fetchData()
-    }
-  }
-)
-
-watch(
   () => [
+    props.modelValue,
     props.timeRange,
+    customRange.value,
     props.platform,
     props.groupId,
     props.preset.kind,
     props.preset.sort,
     props.preset.min_duration_ms,
     props.preset.max_duration_ms
-  ],
-  () => {
-    if (!props.modelValue) return
+  ] as const,
+  ([open], previous) => {
+    if (!open || (!previous?.[0] && props.resumeState)) return
+    if (!previous?.[0]) pageSize.value = 10
     page.value = 1
-    fetchData()
-  }
+    void fetchData()
+  },
+  { immediate: true }
 )
 
 function handlePageChange(next: number) {

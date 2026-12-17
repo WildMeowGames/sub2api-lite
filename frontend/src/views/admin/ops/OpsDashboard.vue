@@ -8,11 +8,13 @@
         {{ errorMessage }}
       </div>
 
-      <OpsDashboardSkeleton v-if="loading && !hasLoadedOnce" :fullscreen="isFullscreen" />
+      <OpsDashboardSkeleton v-if="detailed && loading && !hasLoadedOnce" :fullscreen="isFullscreen" />
 
       <OpsDashboardHeader
         v-else-if="opsEnabled"
+        :compact="!detailed"
         :overview="overview"
+        @toggle-detail="preferDetail = !preferDetail"
         :platform="platform"
         :group-id="groupId"
         :time-range="timeRange"
@@ -38,8 +40,20 @@
         @exit-fullscreen="exitFullscreen"
       />
 
+      <OpsPersonalOverview
+        v-if="opsEnabled && !detailed"
+        :overview="overview"
+        :traffic="throughputTrend"
+        :errors="errorTrend"
+        :loading="loading"
+        @open-request-details="handleOpenRequestDetails"
+        @open-error-details="openErrorDetails"
+        @open-error="openRecentError"
+        @refresh="fetchData"
+      />
+
       <!-- Row: Concurrency + Throughput -->
-      <div v-if="opsEnabled && !(loading && !hasLoadedOnce)" class="grid grid-cols-1 gap-6 lg:grid-cols-4">
+      <div v-if="showDiagnostics" class="grid grid-cols-1 gap-6 lg:grid-cols-4">
         <div class="lg:col-span-1 min-h-[360px]">
           <OpsConcurrencyCard :platform-filter="platform" :group-id-filter="groupId" :refresh-token="dashboardRefreshToken" />
         </div>
@@ -65,7 +79,7 @@
       </div>
 
       <!-- Row: Visual Analysis (baseline 3-up grid) -->
-      <div v-if="opsEnabled && !(loading && !hasLoadedOnce)" class="grid grid-cols-1 gap-6 md:grid-cols-3">
+      <div v-if="showDiagnostics" class="grid grid-cols-1 gap-6 md:grid-cols-3">
         <OpsLatencyChart :latency-data="latencyHistogram" :loading="loadingLatency" />
         <OpsErrorDistributionChart
           :data="errorDistribution"
@@ -82,7 +96,7 @@
       </div>
 
       <!-- Row: Token Stats -->
-      <div v-if="opsEnabled && showOpenAITokenStats && !(loading && !hasLoadedOnce)" class="grid grid-cols-1 gap-6">
+      <div v-if="showDiagnostics && showOpenAITokenStats" class="grid grid-cols-1 gap-6">
         <OpsOpenAITokenStatsCard
           :platform-filter="platform"
           :group-id-filter="groupId"
@@ -91,11 +105,11 @@
       </div>
 
       <!-- Alert Events -->
-      <OpsAlertEventsCard v-if="opsEnabled && showAlertEvents && !(loading && !hasLoadedOnce)" />
+      <OpsAlertEventsCard v-if="showDiagnostics && showAlertEvents" />
 
       <!-- System Logs -->
       <OpsSystemLogTable
-        v-if="opsEnabled && !(loading && !hasLoadedOnce)"
+        v-if="showDiagnostics"
         :platform-filter="platform"
         :refresh-token="dashboardRefreshToken"
       />
@@ -116,6 +130,7 @@
           :platform="platform"
           :group-id="groupId"
           :error-type="errorDetailsType"
+          :initial-view="!detailed && errorDetailsType === 'request' ? 'all' : 'errors'"
           :resume-state="resumeListState"
           @update:show="showErrorDetails = $event"
           @openErrorDetail="openError"
@@ -127,6 +142,8 @@
           v-model="showRequestDetails"
           :time-range="timeRange"
           :preset="requestDetailsPreset"
+          :custom-start-time="customStartTime"
+          :custom-end-time="customEndTime"
           :platform="platform"
           :group-id="groupId"
           :resume-state="resumeListState"
@@ -139,7 +156,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useDebounceFn, useIntervalFn } from '@vueuse/core'
+import { useDebounceFn, useIntervalFn, useStorage } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -154,6 +171,7 @@ import {
   type OpsMetricThresholds
 } from '@/api/admin/ops'
 import { useAdminSettingsStore, useAppStore } from '@/stores'
+import OpsPersonalOverview from './components/OpsPersonalOverview.vue'
 import OpsDashboardHeader from './components/OpsDashboardHeader.vue'
 import OpsDashboardSkeleton from './components/OpsDashboardSkeleton.vue'
 import OpsConcurrencyCard from './components/OpsConcurrencyCard.vue'
@@ -188,7 +206,7 @@ const allowedQueryModes = new Set<QueryMode>(['auto', 'raw', 'preagg'])
 const loading = ref(true)
 const hasLoadedOnce = ref(false)
 const errorMessage = ref('')
-const lastUpdated = ref<Date | null>(new Date())
+const lastUpdated = ref<Date | null>(null)
 
 const timeRange = ref<TimeRange>('1h')
 const platform = ref('openai')
@@ -221,6 +239,10 @@ const isFullscreen = computed(() => {
   const val = route.query[QUERY_KEYS.fullscreen]
   return val === '1' || val === 'true'
 })
+
+const preferDetail = useStorage('lite.ops.detailed', false)
+const detailed = computed(() => isFullscreen.value || preferDetail.value)
+const showDiagnostics = computed(() => opsEnabled.value && detailed.value && hasLoadedOnce.value)
 
 function exitFullscreen() {
   const nextQuery = { ...route.query }
@@ -475,7 +497,7 @@ function onCustomTimeRangeChange(startTime: string, endTime: string) {
 
 async function onSettingsSaved() {
   await loadDashboardAdvancedSettings()
-  loadThresholds()
+  if (detailed.value) void loadThresholds()
   fetchData()
 }
 
@@ -498,6 +520,11 @@ function onQueryModeChange(v: string | number | boolean | null) {
   if (typeof v !== 'string') return
   if (!allowedQueryModes.has(v as QueryMode)) return
   queryMode.value = v as QueryMode
+}
+
+function openRecentError(id: number) {
+  errorDetailsType.value = 'request'
+  openError(id)
 }
 
 function openError(id: number) {
@@ -725,11 +752,11 @@ async function fetchData() {
   try {
     await Promise.all([
       refreshCoreSnapshotWithCancel(fetchSeq, dashboardFetchController.signal),
-      refreshSwitchTrendWithCancel(fetchSeq, dashboardFetchController.signal),
+      detailed.value && refreshSwitchTrendWithCancel(fetchSeq, dashboardFetchController.signal),
     ])
     if (fetchSeq !== dashboardFetchSeq) return
 
-    lastUpdated.value = new Date()
+    lastUpdated.value = overview.value ? new Date() : null
 
     // Trigger child component refreshes using the same cadence as the header.
     dashboardRefreshToken.value += 1
@@ -740,7 +767,7 @@ async function fetchData() {
     }
 
     // Defer non-core visual panels to reduce initial blocking.
-    void refreshDeferredPanels(fetchSeq, dashboardFetchController.signal)
+    if (detailed.value) void refreshDeferredPanels(fetchSeq, dashboardFetchController.signal)
   } catch (err) {
     if (!isOpsDisabledError(err)) {
       console.error('[ops] failed to fetch dashboard data', err)
@@ -754,11 +781,20 @@ async function fetchData() {
   }
 }
 
+watch(detailed, (enabled) => {
+  // The compact view can immediately reuse the most recent dashboard snapshot.
+  if (!enabled || !opsEnabled.value) return
+  void loadThresholds()
+  if (dashboardFetchController) void fetchData()
+})
+
 watch(
-  () => [timeRange.value, platform.value, groupId.value, queryMode.value] as const,
+  () => [timeRange.value, platform.value, groupId.value, queryMode.value, customStartTime.value, customEndTime.value] as const,
   () => {
     if (isApplyingRouteQuery.value) return
     if (opsEnabled.value) {
+      overview.value = null
+      lastUpdated.value = null
       fetchData()
     }
     syncQueryToRoute()
@@ -798,8 +834,7 @@ onMounted(async () => {
     return
   }
 
-  // Load thresholds configuration
-  loadThresholds()
+  if (detailed.value) void loadThresholds()
 
   // Load auto refresh settings
   await loadDashboardAdvancedSettings()

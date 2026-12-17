@@ -25,6 +25,7 @@ interface Props {
   autoRefreshEnabled?: boolean
   autoRefreshCountdown?: number
   fullscreen?: boolean
+  compact?: boolean
   customStartTime?: string | null
   customEndTime?: string | null
 }
@@ -35,6 +36,7 @@ interface Emits {
   (e: 'update:queryMode', value: string): void
   (e: 'update:customTimeRange', startTime: string, endTime: string): void
   (e: 'refresh'): void
+  (e: 'toggleDetail'): void
   (e: 'openRequestDetails', preset?: OpsRequestDetailsPreset): void
   (e: 'openErrorDetails', kind: 'request' | 'upstream'): void
   (e: 'openSettings'): void
@@ -245,7 +247,7 @@ function makeZeroRealtimeTrafficSummary(): OpsRealtimeTrafficSummary {
 }
 
 async function loadRealtimeTrafficSummary() {
-  if (realtimeTrafficLoading.value) return
+  if (props.compact || realtimeTrafficLoading.value) return
   if (!adminSettingsStore.opsRealtimeMonitoringEnabled) {
     realtimeTrafficSummary.value = makeZeroRealtimeTrafficSummary()
     return
@@ -266,7 +268,7 @@ async function loadRealtimeTrafficSummary() {
 }
 
 watch(
-  () => [realtimeWindow.value, props.platform, props.groupId] as const,
+  () => [realtimeWindow.value, props.platform, props.groupId, props.compact] as const,
   () => {
     loadRealtimeTrafficSummary()
   },
@@ -811,10 +813,17 @@ function handleToolbarRefresh() {
 </script>
 
 <template>
-  <div :class="['flex flex-col gap-4 rounded-3xl bg-white shadow-sm ring-1 ring-gray-900/5 dark:bg-dark-800 dark:ring-dark-700', props.fullscreen ? 'p-8' : 'p-6']">
+  <div :class="props.compact ? '' : ['flex flex-col gap-4 rounded-3xl bg-white shadow-sm ring-1 ring-gray-900/5 dark:bg-dark-800 dark:ring-dark-700', props.fullscreen ? 'p-8' : 'p-6']">
     <!-- Top Toolbar -->
-    <div class="flex flex-wrap items-center justify-between gap-4 border-b border-gray-100 pb-4 dark:border-dark-700">
-      <div>
+    <div class="flex flex-wrap items-center justify-between gap-3" :class="{ 'border-b border-gray-100 pb-4 dark:border-dark-700': !props.compact }">
+      <div v-if="props.compact" class="flex items-center gap-2 text-xs tabular-nums text-gray-500 dark:text-dark-400" role="status">
+        <Icon name="clock" size="sm" />
+        <span v-if="loading">{{ t('admin.ops.loadingText') }}</span>
+        <span v-else-if="lastUpdated">{{ t('admin.ops.personal.updated', { time: lastUpdated.toLocaleTimeString() }) }}</span>
+        <span v-else>{{ t('admin.ops.failedToLoadOverview') }}</span>
+        <span v-if="autoRefreshEnabled && autoRefreshCountdown != null">· {{ t('admin.ops.autoRefreshRemaining', { seconds: autoRefreshCountdown }) }}</span>
+      </div>
+      <div v-else>
         <h1 class="flex items-center gap-2 text-xl font-black text-gray-900 dark:text-white">
           <svg class="h-6 w-6 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path
@@ -845,12 +854,13 @@ function handleToolbarRefresh() {
         </div>
       </div>
 
-      <div class="flex flex-wrap items-center gap-3">
+      <div class="flex flex-wrap items-center gap-2 sm:gap-3" :class="{ 'w-full sm:w-auto': props.compact }">
         <template v-if="!props.fullscreen">
           <Select
             :model-value="timeRange"
             :options="timeRangeOptions"
-            class="relative w-full sm:w-[150px]"
+            class="relative"
+            :class="timeRange === 'custom' ? 'w-[336px]' : 'w-[160px]'"
             @update:model-value="handleTimeRangeChange"
           />
         </template>
@@ -868,7 +878,7 @@ function handleToolbarRefresh() {
           type="button"
           class="flex h-8 w-8 items-center justify-center rounded-lg bg-gray-100 text-gray-500 transition-colors hover:bg-gray-200 dark:bg-dark-700 dark:text-gray-400 dark:hover:bg-dark-600"
           :disabled="loading"
-          :title="t('common.refresh')"
+          :title="t('common.refresh')" :aria-label="t('common.refresh')"
           @click="handleToolbarRefresh"
         >
           <svg class="h-4 w-4" :class="{ 'animate-spin': loading }" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -881,11 +891,15 @@ function handleToolbarRefresh() {
           </svg>
         </button>
 
-        <div v-if="!props.fullscreen" class="mx-1 hidden h-4 w-[1px] bg-gray-200 dark:bg-dark-700 sm:block"></div>
+        <button v-if="!props.fullscreen" type="button" data-testid="ops-toggle-detail"
+          class="btn btn-secondary gap-1.5 px-3 py-2 text-xs" :aria-pressed="!props.compact" @click="emit('toggleDetail')">
+          <Icon :name="props.compact ? 'chartBar' : 'chart'" size="sm" />
+          {{ t(props.compact ? 'admin.ops.personal.details' : 'admin.ops.personal.compact') }}
+        </button>
 
         <!-- Alert Rules Button (hidden in fullscreen) -->
         <button
-          v-if="!props.fullscreen"
+          v-if="!props.fullscreen && !props.compact"
           type="button"
           class="flex h-8 items-center gap-1.5 rounded-lg bg-blue-100 px-3 text-xs font-bold text-blue-700 transition-colors hover:bg-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/50"
           :title="t('admin.ops.alertRules.title')"
@@ -899,7 +913,7 @@ function handleToolbarRefresh() {
 
         <!-- Settings Button (hidden in fullscreen) -->
         <button
-          v-if="!props.fullscreen"
+          v-if="!props.fullscreen && !props.compact"
           type="button"
           class="flex h-8 items-center gap-1.5 rounded-lg bg-gray-100 px-3 text-xs font-bold text-gray-700 transition-colors hover:bg-gray-200 dark:bg-dark-700 dark:text-gray-300 dark:hover:bg-dark-600"
           :title="t('admin.ops.settings.title')"
@@ -914,7 +928,7 @@ function handleToolbarRefresh() {
 
         <!-- Enter Fullscreen Button (hidden in fullscreen mode) -->
         <button
-          v-if="!props.fullscreen"
+          v-if="!props.fullscreen && !props.compact"
           type="button"
           class="flex h-8 w-8 items-center justify-center rounded-lg bg-gray-100 text-gray-700 transition-colors hover:bg-gray-200 dark:bg-dark-700 dark:text-gray-300 dark:hover:bg-dark-600"
           :title="t('admin.ops.fullscreen.enter')"
@@ -927,7 +941,7 @@ function handleToolbarRefresh() {
       </div>
     </div>
 
-    <div v-if="overview" class="grid grid-cols-1 gap-6 lg:grid-cols-12">
+    <div v-if="!props.compact && overview" class="grid grid-cols-1 gap-6 lg:grid-cols-12">
       <!-- Left: Health + Realtime -->
       <div :class="['rounded-2xl bg-gray-50 dark:bg-dark-900 lg:col-span-5', props.fullscreen ? 'p-6' : 'p-4']">
         <div class="grid h-full grid-cols-1 gap-6 md:grid-cols-[200px_1fr] md:items-center">
@@ -1390,7 +1404,7 @@ function handleToolbarRefresh() {
     </div>
 
     <!-- Integrated: System health (cards) -->
-    <div v-if="overview" class="mt-2 border-t border-gray-100 pt-4 dark:border-dark-700">
+    <div v-if="!props.compact && overview" class="mt-2 border-t border-gray-100 pt-4 dark:border-dark-700">
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <!-- CPU -->
         <div class="rounded-xl bg-gray-50 p-3 dark:bg-dark-900">
