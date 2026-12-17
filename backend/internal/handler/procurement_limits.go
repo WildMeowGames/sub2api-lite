@@ -15,7 +15,7 @@ import (
 )
 
 var (
-	goods16688 = regexp.MustCompile(`^https://www\.16688\.com\.cn/goods/(G[0-9]{1,24})$`)
+	goods16688 = regexp.MustCompile(`^https://www\.16688\.(?:com\.cn|store)/goods/(G[0-9]{1,24})$`)
 	goodsWZYP  = regexp.MustCompile(`^https://wzyp\.cn/item/([a-zA-Z0-9]{1,32})$`)
 )
 
@@ -70,6 +70,7 @@ func (f *procurementFeed) lookupLimits(ctx context.Context, link string) (purcha
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "Sub2API-Lite/0.2.30 (personal item viewer)")
 	res, err := f.client.Do(req)
 	if err != nil {
 		return purchaseLimits{}, err

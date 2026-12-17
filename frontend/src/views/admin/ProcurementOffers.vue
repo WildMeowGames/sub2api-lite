@@ -35,6 +35,7 @@
           <strong class="text-sm font-semibold text-gray-800 dark:text-gray-100">{{ t('procurement.merchants', { count: merchants.length }) }}</strong>
           <span>{{ t('procurement.loaded', { count: offers.length, total }) }}</span>
           <span>{{ t('procurement.sorted') }}</span>
+          <span v-if="product === 'chatgpt-plus'">{{ t('procurement.rangeHelp') }}</span>
         </template>
         <span v-else-if="loading">{{ t('common.loading') }}</span>
       </div>

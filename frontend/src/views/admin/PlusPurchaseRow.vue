@@ -45,7 +45,8 @@ let pending: Promise<void> | undefined
 function checkLimits() {
   const link = props.offer.url
   if (pending) return pending
-  if (!link || range.value.disabled || Date.now() - checked < 30000) return
+  if (!link || Date.now() - checked < 30000) return
+  if (!/^https:\/\/(?:www\.16688\.(?:com\.cn|store)\/goods\/G[0-9]+|wzyp\.cn\/item\/[a-zA-Z0-9]+)$/.test(link)) return
   pending = workspaceAPI.purchaseLimits(link).then(result => {
     if (props.offer.url === link) limits.value = result
   }).catch(() => {
@@ -65,7 +66,7 @@ function step(delta: number) {
   amount.value = clampQuantity(Number(amount.value) + delta, range.value)
 }
 
-watch(() => props.offer, () => {
+watch(() => [props.offer.stockCount, props.offer.minOrderQuantity, props.offer.effectiveStatus], () => {
   checked = 0
   limits.value = undefined
 })

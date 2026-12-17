@@ -174,6 +174,7 @@ export default {
     plus: '增加数量',
     quantity: '购买数量',
     buy: '立即购买',
+    rangeHelp: '≈ 为参考数量，购买时复制数量至商家页粘贴',
     purchaseHint: '复制数量并打开商家页，请在商家页粘贴数量并确认订单。≈ 表示参考范围。',
     quantityChanged: '可购数量已变化，请核对后再购买。',
     quantityCopied: '已复制数量 {count}，请在商家页粘贴并核对。',

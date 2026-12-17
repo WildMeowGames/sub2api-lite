@@ -132,7 +132,7 @@ func TestProcurementLimits(t *testing.T) {
 	for _, tc := range []struct {
 		link     string
 		min, max int
-	}{{"https://www.16688.com.cn/goods/G123", 3, 9}, {"https://wzyp.cn/item/c9q4z0", 2, 4}} {
+	}{{"https://www.16688.com.cn/goods/G123", 3, 9}, {"https://www.16688.store/goods/G123", 3, 9}, {"https://wzyp.cn/item/c9q4z0", 2, 4}} {
 		v, err := f.lookupLimits(context.Background(), tc.link)
 		require.NoError(t, err)
 		require.Equal(t, tc.min, v.Minimum)

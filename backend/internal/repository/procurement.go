@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -22,9 +23,18 @@ func (r *personalRepository) RecordQuotes(ctx context.Context, product string, o
 }
 
 func (r *personalRepository) PriceHistory(ctx context.Context, product, url string, since time.Time) ([]service.PricePoint, error) {
+	// PriceAI alternates the two public domains for the same 16688 goods ID.
+	// Preserve both original links on disk and include earlier observations.
+	const primary, alternate = "https://www.16688.com.cn/goods/", "https://www.16688.store/goods/"
+	other := url
+	if id, ok := strings.CutPrefix(url, primary); ok {
+		other = alternate + id
+	} else if id, ok := strings.CutPrefix(url, alternate); ok {
+		other = primary + id
+	}
 	rows, err := r.db.QueryContext(ctx, `SELECT recorded_at, price, currency, stock, available
-        FROM procurement_prices WHERE product=$1 AND url=$2 AND recorded_at >= $3
-        ORDER BY recorded_at`, product, url, since)
+        FROM procurement_prices WHERE product=$1 AND url IN ($2,$4) AND recorded_at >= $3
+        ORDER BY recorded_at`, product, url, since, other)
 	if err != nil {
 		return nil, err
 	}

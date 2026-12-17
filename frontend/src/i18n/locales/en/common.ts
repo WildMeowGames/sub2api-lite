@@ -174,6 +174,7 @@ export default {
     plus: 'Increase quantity',
     quantity: 'Quantity',
     buy: 'Buy now',
+    rangeHelp: '≈ estimated range. Paste the copied quantity at the shop.',
     purchaseHint: 'Copy the quantity and open the shop. Paste and confirm there. ≈ indicates an estimate.',
     quantityChanged: 'Quantity limits changed. Check the quantity before proceeding.',
     quantityCopied: 'Copied {count}. Paste and check the quantity on the shop page.',
