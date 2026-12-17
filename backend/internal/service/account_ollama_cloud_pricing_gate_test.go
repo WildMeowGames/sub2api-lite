@@ -655,7 +655,7 @@ func TestAdminSetAccountSchedulableOllamaCloudPricingGate(t *testing.T) {
 		_, err := svc.SetAccountSchedulable(ctx, account.ID, true)
 		requireModelPricingMissing(t, err, "claude-sonnet-4-5")
 
-		resolver := NewModelPricingResolver(nil, svc.billingService)
+		resolver := NewModelPricingResolver(svc.billingService)
 		require.True(t, ollamaCloudModelUnpricedForBilling(ctx, resolver, "claude-sonnet-4-5"),
 			"无分组/渠道显式定价时预检必须拦截 claude-*，对齐 RecordUsage 的 dropUnpricedClaudeBillingCandidates")
 	})

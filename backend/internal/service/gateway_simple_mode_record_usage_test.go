@@ -45,15 +45,15 @@ func TestSimpleModeRecordUsageWindowOptIn(t *testing.T) {
 					require.Positive(t, logs.lastLog.ActualCost)
 					require.Zero(t, users.deductCalls)
 					require.Zero(t, subs.incrementCalls)
-					if !enabled {
-						require.Zero(t, billing.calls)
-						return
-					}
 					require.Equal(t, 1, billing.calls)
-					require.InDelta(t, logs.lastLog.ActualCost, billing.lastCmd.APIKeyRateLimitCost, 1e-12)
+					if enabled {
+						require.InDelta(t, logs.lastLog.ActualCost, billing.lastCmd.APIKeyRateLimitCost, 1e-12)
+					} else {
+						require.Zero(t, billing.lastCmd.APIKeyRateLimitCost)
+					}
 					require.Zero(t, billing.lastCmd.BalanceCost)
 					require.Zero(t, billing.lastCmd.SubscriptionCost)
-					require.Zero(t, billing.lastCmd.APIKeyQuotaCost)
+					require.InDelta(t, logs.lastLog.ActualCost, billing.lastCmd.APIKeyQuotaCost, 1e-12)
 					require.Zero(t, billing.lastCmd.AccountQuotaCost)
 				})
 			}

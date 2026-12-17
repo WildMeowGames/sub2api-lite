@@ -58,22 +58,22 @@ func compositePoolAttemptContext(base context.Context, account *service.Account)
 
 // syncSelectionEffectiveGroup 在选号发生 ClaudeCodeOnly 跨分组降级切换时，同步当前
 // 调度分组、请求上下文、调度侧渠道映射、调度请求模型与池状态（不改写最终计费归属
-// baseAPIKey 及其计费侧 channelMapping）。
+// baseAPIKey 及其计费侧 modelMapping）。
 func (h *GatewayHandler) syncSelectionEffectiveGroup(
 	c *gin.Context,
 	baseAPIKey *service.APIKey,
 	schedAPIKey *service.APIKey,
 	baseCtx context.Context,
-	schedChannelMapping service.ChannelMappingResult,
+	schedModelMapping service.ModelMappingResult,
 	reqModel string,
 	schedReqModel string,
 	isPoolRequest bool,
 	poolDenials *compositePoolPlatformDenials,
 	selection *service.AccountSelectionResult,
-) (*service.APIKey, context.Context, service.ChannelMappingResult, string, bool, *compositePoolPlatformDenials, bool) {
+) (*service.APIKey, context.Context, service.ModelMappingResult, string, bool, *compositePoolPlatformDenials, bool) {
 	if selection == nil || selection.EffectiveGroup == nil || schedAPIKey == nil ||
 		selection.EffectiveGroup.ID == derefGroupID(schedAPIKey.GroupID) {
-		return schedAPIKey, baseCtx, schedChannelMapping, schedReqModel, isPoolRequest, poolDenials, false
+		return schedAPIKey, baseCtx, schedModelMapping, schedReqModel, isPoolRequest, poolDenials, false
 	}
 	nextKey := cloneAPIKeyWithGroup(baseAPIKey, selection.EffectiveGroup)
 	nextCtx := baseCtx
@@ -90,26 +90,17 @@ func (h *GatewayHandler) syncSelectionEffectiveGroup(
 			nextModel = upstreamModel
 		}
 	}
-	nextMapping := service.ChannelMappingResult{MappedModel: nextModel, Mapped: nextModel != reqModel}
-	if !nextPool && h != nil && h.gatewayService != nil {
-		resolvedMapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(nextCtx, nextKey.GroupID, nextModel)
-		if resolvedMapping.Mapped {
-			nextMapping = resolvedMapping
-		}
-	}
+	nextMapping := service.ModelMappingResult{MappedModel: nextModel, Mapped: nextModel != reqModel}
 	return nextKey, nextCtx, nextMapping, nextModel, nextPool, newCompositePoolPlatformDenials(), true
 }
 
-// resolveBillingChannelMappingForAttempt 返回入账归因使用的渠道映射：
-// 同分组请求沿用本次 attempt 的映射（含池平台作用域映射）；ClaudeCodeOnly 跨组降级请求
-// 计费始终归属 billingAPIKey（原认证分组），保持原分组的 ChannelID 与 BillingModelSource，
-// 避免降级分组无渠道或绑定其它渠道时抹掉/污染计费分组的渠道归因。
-func resolveBillingChannelMappingForAttempt(
+// Cross-group fallback keeps the authenticated group’s original billing model.
+func resolveBillingMappingForAttempt(
 	billingAPIKey *service.APIKey,
 	schedAPIKey *service.APIKey,
-	billingMapping service.ChannelMappingResult,
-	attemptMapping service.ChannelMappingResult,
-) service.ChannelMappingResult {
+	billingMapping service.ModelMappingResult,
+	attemptMapping service.ModelMappingResult,
+) service.ModelMappingResult {
 	if billingAPIKey != nil && schedAPIKey != nil &&
 		derefGroupID(billingAPIKey.GroupID) != derefGroupID(schedAPIKey.GroupID) {
 		return billingMapping
@@ -121,7 +112,7 @@ func compositeOrPoolDispatchActive(isPoolRequest bool, schedAPIKey *service.APIK
 	return isPoolRequest || (schedAPIKey != nil && schedAPIKey.Group != nil && schedAPIKey.Group.Platform == service.PlatformComposite)
 }
 
-// compositePoolPlatformDenials 记录一次请求内被业务限制（配额/渠道限制）的平台，
+// compositePoolPlatformDenials 记录一次请求内被业务限制（配额限制）的平台，
 // 供 failover 再选时做整平台 mask。每个请求一个实例，仅在 handler 的顺序 failover
 // 循环里读写，无并发访问。
 type compositePoolPlatformDenials struct {
@@ -200,23 +191,17 @@ type compositePoolAttemptPolicyFailure struct {
 	//（ErrUserPlatform{Daily,Weekly,Monthly}QuotaExhausted，带 window_resets_at
 	// metadata），按 billingErrorDetails 语义终止。
 	QuotaErr error
-	// ChannelRestricted 表示该模型在选中平台作用域下被渠道定价限制拒绝，按调度
-	// 阶段渠道限制同语义终止（账号存在且模型受支持，仅当前平台被限制）。
-	ChannelRestricted bool
-	// AccountChannelRestricted 表示限制仅来自当前账号映射后的 upstream 模型，
-	// 重选时只排除该账号，不整平台屏蔽同平台其它账号。
-	AccountChannelRestricted bool
 	// MessagesDispatchForbidden 表示分组关闭了 AllowMessagesDispatch，禁止 openai 账号
 	// 承接 /v1/messages（终止时须返回 403 permission_error，不能误报 503）。
 	MessagesDispatchForbidden bool
 }
 
 func (f compositePoolAttemptPolicyFailure) denied() bool {
-	return f.QuotaErr != nil || f.ChannelRestricted || f.MessagesDispatchForbidden
+	return f.QuotaErr != nil || f.MessagesDispatchForbidden
 }
 
 func (f compositePoolAttemptPolicyFailure) deniesPlatform() bool {
-	return f.QuotaErr != nil || f.MessagesDispatchForbidden || (f.ChannelRestricted && !f.AccountChannelRestricted)
+	return f.QuotaErr != nil || f.MessagesDispatchForbidden
 }
 
 // compositePoolAttemptPolicy 汇总一次 attempt 的策略检查结果。
@@ -225,7 +210,7 @@ type compositePoolAttemptPolicy struct {
 	AttemptCtx context.Context
 	// Mapping 是选中平台作用域的渠道映射；公开 body immutable，channel-mapped
 	// body 由调用方从 canonical body 派生。
-	Mapping service.ChannelMappingResult
+	Mapping service.ModelMappingResult
 	// Failure 非 denied 时才允许 forward。
 	Failure compositePoolAttemptPolicyFailure
 }
@@ -272,19 +257,7 @@ func evaluateCompositePoolAttemptPolicyForBillingGroup(
 	}
 	result.AttemptCtx = compositePoolAttemptContext(baseCtx, account)
 	result.Failure.QuotaErr = compositePoolAttemptQuotaError(billing, result.AttemptCtx, billingAPIKey, subscription, account.Platform)
-	if result.Failure.QuotaErr != nil {
-		// 平台配额已耗尽：渠道映射仍按平台作用域解析，但请求不再外发。
-		if gateway != nil && schedAPIKey != nil && schedAPIKey.GroupID != nil {
-			result.Mapping = gateway.CompositePoolAttemptChannelMapping(result.AttemptCtx, schedAPIKey.GroupID, requestedModel)
-		}
-		return result
-	}
-	if gateway != nil && schedAPIKey != nil && schedAPIKey.GroupID != nil {
-		result.Mapping = gateway.CompositePoolAttemptChannelMapping(result.AttemptCtx, schedAPIKey.GroupID, requestedModel)
-		platformRestricted, accountRestricted := gateway.CompositePoolAttemptChannelRestriction(result.AttemptCtx, schedAPIKey.GroupID, account, requestedModel, requireCompact)
-		result.Failure.ChannelRestricted = platformRestricted || accountRestricted
-		result.Failure.AccountChannelRestricted = accountRestricted && !platformRestricted
-	}
+	result.Mapping = service.ModelMappingResult{MappedModel: requestedModel}
 	return result
 }
 
@@ -430,7 +403,7 @@ type delegatedOpenAIUsage struct {
 	QuotaPlatform      string
 	PricingAt          time.Time
 	RequestPayloadHash string
-	ChannelUsageFields service.ChannelUsageFields
+	UsageModelFields   service.UsageModelFields
 	LogComponent       string
 }
 
@@ -447,11 +420,11 @@ func (h *GatewayHandler) rejectCompositePoolCyberSessionBlocked(c *gin.Context, 
 // recordDelegatedCyberPolicyIfMarked 在池委派 OpenAI 网关链的 attempt 返回后做 cyber
 // 事后记录（会话封禁、风控事件、forward 出错时的用量行），与 OpenAI handler 各入口
 // forward 之后的 recordCyberPolicyIfMarked 同口径。无 cyber 标记时为空操作。
-func (h *GatewayHandler) recordDelegatedCyberPolicyIfMarked(c *gin.Context, apiKey *service.APIKey, account *service.Account, subscription *service.UserSubscription, model string, forwardErrored bool, body []byte, channelFields service.ChannelUsageFields) {
+func (h *GatewayHandler) recordDelegatedCyberPolicyIfMarked(c *gin.Context, apiKey *service.APIKey, account *service.Account, subscription *service.UserSubscription, model string, forwardErrored bool, body []byte, modelFields service.UsageModelFields) {
 	if h == nil || h.openAIHandler == nil || service.GetOpsCyberPolicy(c) == nil {
 		return
 	}
-	h.openAIHandler.recordCyberPolicyIfMarked(c, apiKey, account, subscription, model, forwardErrored, body, channelFields, service.HashUsageRequestPayload(body))
+	h.openAIHandler.recordCyberPolicyIfMarked(c, apiKey, account, subscription, model, forwardErrored, body, modelFields, service.HashUsageRequestPayload(body))
 }
 
 // compositePoolDelegatedForwardErrorAlreadyCommunicated 按 attempt 实际走的转发链判定
@@ -489,7 +462,7 @@ func (h *GatewayHandler) submitDelegatedOpenAIUsage(c *gin.Context, in delegated
 		APIKeyService:      h.apiKeyService,
 		QuotaPlatform:      in.QuotaPlatform,
 		PricingAt:          in.PricingAt,
-		ChannelUsageFields: in.ChannelUsageFields,
+		UsageModelFields:   in.UsageModelFields,
 		CyberBlocked:       service.GetOpsCyberPolicy(c) != nil,
 	}
 	task := func(ctx context.Context) {

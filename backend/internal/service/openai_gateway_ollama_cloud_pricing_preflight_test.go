@@ -24,23 +24,19 @@ import (
 
 // newPricingPreflightTestService 构造带真实定价解析链（fallbackPrices 价卡 +
 // 可选渠道定价）的网关服务，供预检测试复用。
-func newPricingPreflightTestService(upstream *httpUpstreamRecorder, groupID int64, channelPricings []ChannelModelPricing) *OpenAIGatewayService {
+func newPricingPreflightTestService(upstream *httpUpstreamRecorder) *OpenAIGatewayService {
 	bs := NewBillingService(nil, nil)
 	svc := &OpenAIGatewayService{
 		cfg:            rawChatCompletionsTestConfig(),
 		httpUpstream:   upstream,
 		billingService: bs,
-		resolver:       NewModelPricingResolver(nil, bs),
-	}
-	if len(channelPricings) > 0 {
-		svc.channelService = newChannelServiceWithPricings(groupID, channelPricings)
-		svc.resolver = NewModelPricingResolver(svc.channelService, bs)
+		resolver:       NewModelPricingResolver(bs),
 	}
 	return svc
 }
 
 // pricingPreflightGroup 构造通过 IsGroupContextValid 的认证分组（ctxkey.Group 载体）。
-func pricingPreflightGroup(id int64, modelPricing ...ChannelModelPricing) *Group {
+func pricingPreflightGroup(id int64, modelPricing ...GroupModelPricing) *Group {
 	return &Group{
 		ID:           id,
 		Platform:     PlatformOllamaCloud,
@@ -88,7 +84,7 @@ func TestOllamaCloudPricingPreflight_RejectsUnpricedBeforeUpstream(t *testing.T)
 	gin.SetMode(gin.TestMode)
 
 	upstream := &httpUpstreamRecorder{err: errors.New("must not reach upstream")}
-	svc := newPricingPreflightTestService(upstream, 0, nil)
+	svc := newPricingPreflightTestService(upstream)
 	account := adaptiveProtocolTestAccount(PlatformOllamaCloud, nil)
 
 	body := []byte(`{"model":"totally-unpriced-model","input":"hi","stream":false}`)
@@ -103,7 +99,7 @@ func TestOllamaCloudPricingPreflight_BasePricedModelPasses(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	upstream := &httpUpstreamRecorder{err: errors.New("stop after capture")}
-	svc := newPricingPreflightTestService(upstream, 0, nil)
+	svc := newPricingPreflightTestService(upstream)
 	account := adaptiveProtocolTestAccount(PlatformOllamaCloud, nil)
 
 	body := []byte(`{"model":"gpt-oss:120b-cloud","input":"hi","stream":false}`)
@@ -115,61 +111,22 @@ func TestOllamaCloudPricingPreflight_BasePricedModelPasses(t *testing.T) {
 	require.Error(t, err) // upstream 被Recorder 短路，错误来自传输层，与预检无关
 }
 
-// TestOllamaCloudPricingPreflight_ChannelOnlyPricedModelPasses 「判定与计费同源」的
-// 关键用例：模型只在渠道定价里配置、不在基础价里 → 计费能算出成本，预检不得拒绝。
-func TestOllamaCloudPricingPreflight_ChannelOnlyPricedModelPasses(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	const groupID = int64(777)
-	upstream := &httpUpstreamRecorder{err: errors.New("stop after capture")}
-	svc := newPricingPreflightTestService(upstream, groupID, []ChannelModelPricing{
-		tokenPricingForModels([]string{"channel-only-model"}, 3.0),
-	})
-	account := adaptiveProtocolTestAccount(PlatformOllamaCloud, nil)
-
-	body := []byte(`{"model":"channel-only-model","input":"hi","stream":false}`)
-	c, rec, ctx := pricingPreflightContext("/v1/responses", body, pricingPreflightGroup(groupID))
-	_, err := svc.Forward(ctx, c, account, body)
-	require.NotNil(t, upstream.lastReq, "只有渠道价的模型不得被预检误拒（预检不得比计费更严格）")
-	require.Equal(t, "channel-only-model", gjson.GetBytes(upstream.lastBody, "model").String())
-	require.NotEqual(t, http.StatusBadRequest, rec.Code)
-	require.Error(t, err) // upstream 短路错误，与预检无关
-}
-
 // TestOllamaCloudModelUnpricedForBilling_MatchesBillingChain 钉住判定函数与计费
 // 解析链（Group → Channel → LiteLLM → Fallback）的同源矩阵。
 func TestOllamaCloudModelUnpricedForBilling_MatchesBillingChain(t *testing.T) {
 	const groupID = int64(778)
 	bs := NewBillingService(nil, nil)
-	channelSvc := newChannelServiceWithPricings(groupID, []ChannelModelPricing{
-		tokenPricingForModels([]string{"channel-only-model"}, 3.0),
-		{
-			Platform:        PlatformOpenAI,
-			Models:          []string{"per-request-only-model"},
-			BillingMode:     BillingModePerRequest,
-			PerRequestPrice: f64p(0.5),
-		},
-	})
 	svc := &OpenAIGatewayService{
 		billingService: bs,
-		channelService: channelSvc,
-		resolver:       NewModelPricingResolver(channelSvc, bs),
+		resolver:       NewModelPricingResolver(bs),
 	}
 	// resolver 缺失（直接构造 service 的场景）恒放行。
 	require.False(t, (&OpenAIGatewayService{}).ollamaCloudModelUnpricedForBilling(context.Background(), "totally-unpriced-model"))
-
-	withGroup := context.WithValue(context.Background(), ctxkey.Group, pricingPreflightGroup(groupID))
 
 	// 基础价命中（fallbackPrices ollama 价卡，含 :tag 两级 fallback）。
 	require.False(t, svc.ollamaCloudModelUnpricedForBilling(context.Background(), "gpt-oss:120b-cloud"))
 	// 全链未命中。
 	require.True(t, svc.ollamaCloudModelUnpricedForBilling(context.Background(), "totally-unpriced-model"))
-	// 只有渠道价（token 模式）：带认证分组 → 有价；不带分组 → 计费同样看不到渠道价。
-	require.False(t, svc.ollamaCloudModelUnpricedForBilling(withGroup, "channel-only-model"))
-	require.True(t, svc.ollamaCloudModelUnpricedForBilling(context.Background(), "channel-only-model"))
-	// 渠道按次模式：calculatePerRequestCost 从不因缺价报错 → 永不判无价。
-	require.False(t, svc.ollamaCloudModelUnpricedForBilling(withGroup, "per-request-only-model"))
-	// 分组价卡命中。
 	groupWithPricing := pricingPreflightGroup(groupID, tokenPricingForModels([]string{"group-priced-model"}, 2.0))
 	groupCtx := context.WithValue(context.Background(), ctxkey.Group, groupWithPricing)
 	require.False(t, svc.ollamaCloudModelUnpricedForBilling(groupCtx, "group-priced-model"))
@@ -182,7 +139,7 @@ func TestOllamaCloudPricingPreflight_RawCCPathRejectsUnpriced(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	upstream := &httpUpstreamRecorder{err: errors.New("must not reach upstream")}
-	svc := newPricingPreflightTestService(upstream, 0, nil)
+	svc := newPricingPreflightTestService(upstream)
 	account := &Account{
 		ID:          907,
 		Name:        "ollama-cloud-cc",
@@ -209,7 +166,7 @@ func TestOllamaCloudPricingPreflight_AnthropicNativePathRejectsUnpriced(t *testi
 	gin.SetMode(gin.TestMode)
 
 	upstream := &httpUpstreamRecorder{err: errors.New("must not reach upstream")}
-	svc := newPricingPreflightTestService(upstream, 0, nil)
+	svc := newPricingPreflightTestService(upstream)
 	account := &Account{
 		ID:          908,
 		Name:        "ollama-cloud-anthropic",

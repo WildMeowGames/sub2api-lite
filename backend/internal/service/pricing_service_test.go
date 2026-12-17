@@ -1457,7 +1457,7 @@ func TestKimiK31BundledPricing(t *testing.T) {
 			require.NoError(t, err)
 			require.InDelta(t, 1200*tt.input+100*tt.output+400*0.2e-6+300*tt.write1h, cost.TotalCost, 1e-12)
 			customInput := 7e-6
-			custom, err := billing.GetModelPricingWithChannel(tt.model, &ChannelModelPricing{InputPrice: &customInput})
+			custom, err := billing.GetModelPricingWithOverrides(tt.model, &GroupModelPricing{InputPrice: &customInput})
 			require.NoError(t, err)
 			require.InDelta(t, customInput, custom.InputPricePerToken, 1e-12)
 			require.InDelta(t, tt.write1h, custom.CacheCreation1hPrice, 1e-12)

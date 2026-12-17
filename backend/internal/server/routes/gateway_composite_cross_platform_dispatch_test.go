@@ -447,7 +447,7 @@ func TestCompositeAmbiguousModelChatCompletionsForwardedViaOpenAIGatewayUpstream
 	genericGateway := service.NewGatewayService(
 		repo, groupRepo, nil, nil, nil, nil, nil, nil, cfg, nil,
 		concurrencyService, billingService, nil, billingCache, nil,
-		upstream, deferred, nil, nil, nil, nil, nil, nil, nil, nil,
+		upstream, deferred, nil, nil, nil, nil, nil, nil, nil,
 		compositeResolver, nil, nil,
 	)
 	openAIGateway := service.NewOpenAIGatewayService(
@@ -478,7 +478,6 @@ func TestCompositeAmbiguousModelChatCompletionsForwardedViaOpenAIGatewayUpstream
 			c.Set(string(servermiddleware.ContextKeyUser), servermiddleware.AuthSubject{UserID: user.ID, Concurrency: 1})
 			c.Next()
 		}),
-		nil,
 		nil,
 		nil,
 		nil,

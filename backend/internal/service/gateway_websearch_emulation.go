@@ -52,20 +52,19 @@ func getWebSearchManager() *websearch.Manager {
 // Judgment chain: manager exists → only web_search tool → global enabled → account/channel enabled.
 // Account-level mode: "enabled" (force on), "disabled" (force off), "default" (follow channel).
 func (s *GatewayService) shouldEmulateWebSearch(ctx context.Context, account *Account, groupID *int64, body []byte) bool {
-	return shouldEmulateWebSearchFor(ctx, s.settingService, s.channelService, account, groupID, body)
+	return shouldEmulateWebSearchFor(ctx, s.settingService, account, body)
 }
 
 // shouldEmulateWebSearchFor is shared by the Anthropic gateway and the OpenAI
 // gateway's /v1/messages path.
 func shouldEmulateWebSearchFor(
-	ctx context.Context, settingService *SettingService, channelService *ChannelService,
-	account *Account, groupID *int64, body []byte,
+	ctx context.Context, settingService *SettingService,
+	account *Account, body []byte,
 ) bool {
 	if getWebSearchManager() == nil || account == nil || settingService == nil {
 		return false
 	}
-	// OpenAI OAuth/setup-token accounts retain native search regardless of
-	// channel configuration. Only API key accounts opt into emulation.
+	// OpenAI OAuth and setup-token accounts retain native search.
 	if account.Platform == PlatformOpenAI && account.Type != AccountTypeAPIKey {
 		return false
 	}
@@ -76,22 +75,7 @@ func shouldEmulateWebSearchFor(
 		return false
 	}
 
-	mode := account.GetWebSearchEmulationMode()
-	switch mode {
-	case WebSearchModeEnabled:
-		return true
-	case WebSearchModeDisabled:
-		return false
-	default: // "default" → follow channel config
-		if groupID == nil || channelService == nil {
-			return false
-		}
-		ch, err := channelService.GetChannelForGroup(ctx, *groupID)
-		if err != nil || ch == nil {
-			return false
-		}
-		return ch.IsWebSearchEmulationEnabled(account.Platform)
-	}
+	return account.GetWebSearchEmulationMode() == WebSearchModeEnabled
 }
 
 // isOnlyWebSearchToolInBody checks if the body contains exactly one web_search tool.

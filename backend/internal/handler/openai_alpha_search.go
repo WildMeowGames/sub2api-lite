@@ -87,8 +87,8 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 		return
 	}
 
-	channelMapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(c.Request.Context(), apiKey.GroupID, requestedModel)
-	forwardBody := openAIModelMappedBody(body, channelMapping.Mapped, channelMapping.MappedModel, h.gatewayService.ReplaceModelInBody)
+	modelMapping := service.ModelMappingResult{MappedModel: requestedModel}
+	forwardBody := openAIModelMappedBody(body, modelMapping.Mapped, modelMapping.MappedModel, h.gatewayService.ReplaceModelInBody)
 	subscription, _ := middleware2.GetSubscriptionFromContext(c)
 	service.SetOpsLatencyMs(c, service.OpsAuthLatencyMsKey, time.Since(requestStart).Milliseconds())
 
@@ -204,7 +204,7 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 		if err == nil {
 			h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, requestedModel, false, result), true, nil)
 			if result != nil {
-				h.recordAlphaSearchUsage(c, apiKey, account, subscription, channelMapping, requestedModel, body, result, subject.UserID)
+				h.recordAlphaSearchUsage(c, apiKey, account, subscription, modelMapping, requestedModel, body, result, subject.UserID)
 			}
 			return
 		}
@@ -288,7 +288,7 @@ func (h *OpenAIGatewayHandler) recordAlphaSearchUsage(
 	apiKey *service.APIKey,
 	account *service.Account,
 	subscription *service.UserSubscription,
-	channelMapping service.ChannelMappingResult,
+	modelMapping service.ModelMappingResult,
 	requestedModel string,
 	body []byte,
 	result *service.OpenAIForwardResult,
@@ -318,7 +318,7 @@ func (h *OpenAIGatewayHandler) recordAlphaSearchUsage(
 			APIKeyService:      h.apiKeyService,
 			QuotaPlatform:      quotaPlatform,
 			SessionID:          sessionID,
-			ChannelUsageFields: channelMapping.ToUsageFields(requestedModel, result.UpstreamModel),
+			UsageModelFields:   modelMapping.ToUsageFields(requestedModel, result.UpstreamModel),
 			PricingAt:          pricingAt,
 		}); err != nil {
 			logger.L().With(

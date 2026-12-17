@@ -69,7 +69,7 @@ func TestServerTimingScopesAndRoleGate(t *testing.T) {
 		{name: "payment user path", enabled: true, path: "/api/v1/payment/plans", role: "user", wantHeader: true},
 		{name: "payment public excluded", enabled: true, path: "/api/v1/payment/public/orders/verify", userMarker: "1", role: "user"},
 		{name: "payment webhook excluded", enabled: true, path: "/api/v1/payment/webhook/stripe", userMarker: "1", role: "user"},
-		{name: "channel monitors path", enabled: true, path: "/api/v1/channel-monitors/1/status", role: "user", wantHeader: true},
+		{name: "channel monitors path", enabled: true, path: "/api/v1/channel-monitors/1/status", role: "user", wantHeader: false},
 	}
 
 	for _, tt := range tests {
@@ -108,13 +108,13 @@ func TestIsUserTimingPath(t *testing.T) {
 		{"/api/v1/groups/available", true},
 		{"/api/v1/groups/rates", true},
 		{"/api/v1/groups", false},
-		{"/api/v1/channels/available", true},
+		{"/api/v1/channels/available", false},
 		{"/api/v1/channels", false},
 		{"/api/v1/usage/stats", true},
 		{"/api/v1/announcements", true},
 		{"/api/v1/redeem/history", true},
 		{"/api/v1/subscriptions/active", true},
-		{"/api/v1/channel-monitors", true},
+		{"/api/v1/channel-monitors", false},
 		{"/api/v1/payment/config", true},
 		{"/api/v1/payment/orders/my", true},
 		{"/api/v1/payment/public/orders/verify", false},

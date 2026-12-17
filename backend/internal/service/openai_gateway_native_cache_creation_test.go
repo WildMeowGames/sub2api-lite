@@ -194,16 +194,7 @@ func assertNativeCacheRecordUsageWithSettings(t *testing.T, result *OpenAIForwar
 			CacheCreation5mPrice: 0.002, CacheCreation1hPrice: 0.004,
 		},
 	})
-	channel := &Channel{ID: 1, Status: StatusActive, AccountStatsPricingRules: []AccountStatsPricingRule{{
-		AccountIDs: []int64{account.ID},
-		Pricing: []ChannelModelPricing{{
-			Platform: account.Platform, Models: []string{"k3"}, BillingMode: BillingModeToken,
-			InputPrice: float64Ptr(0.01), OutputPrice: float64Ptr(0.02), CacheReadPrice: float64Ptr(0.001),
-			CacheWritePrice: float64Ptr(0.02), CacheWrite1hPrice: float64Ptr(0.04),
-		}},
-	}}}
-	svc.channelService = newTestChannelServiceForStats(t, channel, 10, account.Platform)
-	svc.resolver = NewModelPricingResolver(svc.channelService, svc.billingService)
+	svc.resolver = NewModelPricingResolver(svc.billingService)
 	groupID := int64(10)
 	require.NoError(t, svc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
 		Result: result, Account: account, User: &User{ID: 601},
@@ -222,5 +213,5 @@ func assertNativeCacheRecordUsageWithSettings(t *testing.T, result *OpenAIForwar
 	require.InDelta(t, totalCost*0.5, usageRepo.lastLog.ActualCost, 1e-12)
 	require.InDelta(t, totalCost*0.5, billingRepo.lastCmd.BalanceCost, 1e-12)
 	require.NotNil(t, usageRepo.lastLog.AccountStatsCost)
-	require.InDelta(t, totalCost*10, *usageRepo.lastLog.AccountStatsCost, 1e-12)
+	require.InDelta(t, totalCost, *usageRepo.lastLog.AccountStatsCost, 1e-12)
 }

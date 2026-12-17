@@ -70,7 +70,7 @@ func TestClaude52Pricing(t *testing.T) {
 
 						unified, err := svc.CalculateCostUnified(CostInput{
 							Ctx: context.Background(), Model: model, Tokens: tokens, RateMultiplier: 1.5,
-							ServiceTier: tier, Resolver: NewModelPricingResolver(nil, svc),
+							ServiceTier: tier, Resolver: NewModelPricingResolver(svc),
 						})
 						require.NoError(t, err)
 						cost.BillingMode = string(BillingModeToken)

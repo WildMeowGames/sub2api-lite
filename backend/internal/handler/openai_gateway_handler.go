@@ -57,7 +57,7 @@ type OpenAIGatewayHandler struct {
 
 type openAIWSTurnChannelMappingSnapshot struct {
 	turn    int
-	mapping service.ChannelMappingResult
+	mapping service.ModelMappingResult
 }
 
 func advanceOpenAIWSCyberBlockState(blocked, pending, marked bool, turnErr error) (bool, bool) {
@@ -136,7 +136,7 @@ func openAIWSIngressEndedByClient(err error) bool {
 	return errors.Is(err, context.Canceled)
 }
 
-func openAIWSTurnBillingModel(result *service.OpenAIForwardResult, mapping service.ChannelMappingResult, requestedModel, upstreamModel string) string {
+func openAIWSTurnBillingModel(result *service.OpenAIForwardResult, mapping service.ModelMappingResult, requestedModel, upstreamModel string) string {
 	billingModel := ""
 	if result != nil {
 		billingModel = strings.TrimSpace(result.BillingModel)
@@ -163,10 +163,10 @@ func openAIWSTurnBillingModel(result *service.OpenAIForwardResult, mapping servi
 	return billingModel
 }
 
-// openAIChannelForwardModel returns the model used for upstream capability
+// openAIForwardModel returns the model used for upstream capability
 // routing. The client-requested model remains separate for logs, billing, and
 // responses.
-func openAIChannelForwardModel(mapping service.ChannelMappingResult, requestedModel string) string {
+func openAIForwardModel(mapping service.ModelMappingResult, requestedModel string) string {
 	if mapping.Mapped {
 		if mappedModel := strings.TrimSpace(mapping.MappedModel); mappedModel != "" {
 			return mappedModel
@@ -622,18 +622,10 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		}
 	}
 
-	// 解析渠道级模型映射
-	channelMapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(c.Request.Context(), apiKey.GroupID, reqModel)
-	// composite 账号池请求：composite 作用域的渠道查找会跨平台行匹配（无 resolved
-	// 平台），映射/限制不可靠。canonical body 保持公开模型、选号也用公开模型；
-	// 真正的平台作用域映射/限制在账号选定后按选中平台解析
-	//（evaluateCompositePoolAttemptPolicy），非池请求保持原映射语义。
-	if compositePoolAttemptPolicyApplies(c, apiKey) {
-		channelMapping = service.ChannelMappingResult{MappedModel: reqModel}
-	}
-	forwardBody := openAIModelMappedBody(body, channelMapping.Mapped, channelMapping.MappedModel, h.gatewayService.ReplaceModelInBody)
-	seedOpenAIForwardImageIntentHint(c, channelMapping.Mapped, imageIntent)
-	forwardModel := openAIChannelForwardModel(channelMapping, reqModel)
+	modelMapping := service.ModelMappingResult{MappedModel: reqModel}
+	forwardBody := openAIModelMappedBody(body, modelMapping.Mapped, modelMapping.MappedModel, h.gatewayService.ReplaceModelInBody)
+	seedOpenAIForwardImageIntentHint(c, modelMapping.Mapped, imageIntent)
+	forwardModel := openAIForwardModel(modelMapping, reqModel)
 	c.Request = c.Request.WithContext(service.WithOpenAIForwardModel(
 		c.Request.Context(),
 		forwardModel,
@@ -960,7 +952,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		//     头 / 渠道 503），不换账号、不删 previousID、不改绑定；
 		//   - 无状态请求：记 deniedPlatforms 后按 masked 候选池整平台重选，
 		//     候选全部被业务限制时按原语义终止，不误报 model unsupported。
-		attemptPolicy := compositePoolAttemptPolicy{AttemptCtx: c.Request.Context(), Mapping: channelMapping}
+		attemptPolicy := compositePoolAttemptPolicy{AttemptCtx: c.Request.Context(), Mapping: modelMapping}
 		isPoolAttempt := false
 		if compositePoolAttemptPolicyApplies(c, apiKey) {
 			attemptPolicy = evaluateCompositePoolAttemptPolicy(
@@ -1088,7 +1080,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			}
 			sessionID := service.ExtractClientSessionID(c)
 			cyberBlocked := service.GetOpsCyberPolicy(c) != nil
-			channelUsageFields := clientRequestedUsageFields(c, attemptPolicy.Mapping, reqModel, res.UpstreamModel)
+			usageModelFields := clientRequestedUsageFields(c, attemptPolicy.Mapping, reqModel, res.UpstreamModel)
 			h.submitOpenAIUsageRecordTask(c.Request.Context(), res, func(ctx context.Context) {
 				if err := h.gatewayService.RecordUsage(ctx, &service.OpenAIRecordUsageInput{
 					Result:             res,
@@ -1104,7 +1096,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					APIKeyService:      h.apiKeyService,
 					QuotaPlatform:      quotaPlatform,
 					SessionID:          sessionID,
-					ChannelUsageFields: channelUsageFields,
+					UsageModelFields:   usageModelFields,
 					PricingAt:          pricingAt,
 					CyberBlocked:       cyberBlocked,
 					NativeCompactionV2: nativeV2,
@@ -1509,19 +1501,18 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 		return
 	}
 
-	// 解析渠道级模型映射
-	channelMappingMsg, _ := h.gatewayService.ResolveChannelMappingAndRestrict(c.Request.Context(), apiKey.GroupID, reqModel)
+	channelMappingMsg := service.ModelMappingResult{MappedModel: reqModel}
 	// composite 账号池请求：composite 作用域的渠道查找会跨平台行匹配（无 resolved
 	// 平台），映射/限制不可靠。平台作用域映射/限制在账号选定后按选中平台解析，
 	// 非池请求保持原语义。
 	if compositePoolAttemptPolicyApplies(c, apiKey) {
-		channelMappingMsg = service.ChannelMappingResult{MappedModel: reqModel}
+		channelMappingMsg = service.ModelMappingResult{MappedModel: reqModel}
 	}
 	mappedBodyForMessages := newOpenAIModelMappedBodyCache(body, h.gatewayService.ReplaceModelInBody)
 	// Schedule by the channel-mapped model, as the Responses and Chat Completions
 	// paths do: the forwarded body carries that model, so account model filters
 	// must judge it rather than the client's alias.
-	routingModel := service.NormalizeOpenAICompatRequestedModel(openAIChannelForwardModel(channelMappingMsg, reqModel))
+	routingModel := service.NormalizeOpenAICompatRequestedModel(openAIForwardModel(channelMappingMsg, reqModel))
 
 	// 绑定错误透传服务，允许 service 层在非 failover 错误场景复用规则。
 	if h.errorPassthroughService != nil {
@@ -1767,7 +1758,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 			}
 			sessionID := service.ExtractClientSessionID(c)
 			cyberBlocked := service.GetOpsCyberPolicy(c) != nil
-			channelUsageFields := clientRequestedUsageFields(c, attemptPolicyMsg.Mapping, reqModel, res.UpstreamModel)
+			usageModelFields := clientRequestedUsageFields(c, attemptPolicyMsg.Mapping, reqModel, res.UpstreamModel)
 			h.submitOpenAIUsageRecordTask(c.Request.Context(), res, func(ctx context.Context) {
 				if err := h.gatewayService.RecordUsage(ctx, &service.OpenAIRecordUsageInput{
 					Result:             res,
@@ -1783,7 +1774,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 					APIKeyService:      h.apiKeyService,
 					QuotaPlatform:      quotaPlatform,
 					SessionID:          sessionID,
-					ChannelUsageFields: channelUsageFields,
+					UsageModelFields:   usageModelFields,
 					PricingAt:          pricingAt,
 					CyberBlocked:       cyberBlocked,
 				}); err != nil {
@@ -3236,12 +3227,11 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		return body
 	}
 
-	// 解析渠道级模型映射
-	channelMappingWS, _ := h.gatewayService.ResolveChannelMappingAndRestrict(ctx, apiKey.GroupID, wsRouteModel)
+	channelMappingWS := service.ModelMappingResult{MappedModel: wsRouteModel}
 	if compositePoolAttemptPolicyApplies(c, apiKey) {
-		channelMappingWS = service.ChannelMappingResult{MappedModel: wsRouteModel}
+		channelMappingWS = service.ModelMappingResult{MappedModel: wsRouteModel}
 	}
-	wsForwardModel := openAIChannelForwardModel(channelMappingWS, wsRouteModel)
+	wsForwardModel := openAIForwardModel(channelMappingWS, wsRouteModel)
 
 	var currentUserRelease func()
 	var currentAccountRelease func()
@@ -3711,7 +3701,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					}
 					routeModel = wsRouteModel
 				}
-				mapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(wsAttemptCtx, apiKey.GroupID, routeModel)
+				mapping := service.ModelMappingResult{MappedModel: routeModel}
 				mappedModelUnchanged := false
 				if previous := turnChannelMapping.Load(); previous != nil && previous.turn < turn {
 					mappedModelUnchanged = strings.TrimSpace(previous.mapping.MappedModel) == strings.TrimSpace(mapping.MappedModel)
@@ -3790,11 +3780,11 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				if result != nil {
 					turnUpstreamModel = strings.TrimSpace(result.UpstreamModel)
 				}
-				var turnMapping service.ChannelMappingResult
+				var turnMapping service.ModelMappingResult
 				if snapshot := turnChannelMapping.Load(); snapshot != nil && snapshot.turn == turn {
 					turnMapping = snapshot.mapping
 				} else {
-					turnMapping, _ = h.gatewayService.ResolveChannelMappingAndRestrict(ctx, apiKey.GroupID, turnRequestedModel)
+					turnMapping = service.ModelMappingResult{MappedModel: turnRequestedModel}
 				}
 				if turnUpstreamModel == "" {
 					turnUpstreamModel = turnRequestedModel
@@ -3865,7 +3855,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 						APIKeyService:      h.apiKeyService,
 						QuotaPlatform:      quotaPlatform,
 						SessionID:          sessionID,
-						ChannelUsageFields: turnUsageFields,
+						UsageModelFields:   turnUsageFields,
 						NativeCompactionV2: nativeV2,
 						PricingAt:          turnRecordPricingAt,
 						CyberBlocked:       cyberBlocked,
@@ -5133,7 +5123,7 @@ func (h *OpenAIGatewayHandler) enqueueCyberSessionBlockedOpsEntry(c *gin.Context
 // 并在 forward 返回错误时写一条 tokens=0 用量行。标记由 gateway 服务层在透传 cyber 后设置；
 // 当前请求已发给用户，本方法只做事后记录，不影响响应。forwardErrored 为 true 时才写用量行，
 // 避免与正常 RecordUsage(forward 成功路径)重复。每请求至多记录一次。
-func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey *service.APIKey, account *service.Account, subscription *service.UserSubscription, model string, forwardErrored bool, cyberBlockBody []byte, channelFields service.ChannelUsageFields, requestPayloadHash string) {
+func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey *service.APIKey, account *service.Account, subscription *service.UserSubscription, model string, forwardErrored bool, cyberBlockBody []byte, modelFields service.UsageModelFields, requestPayloadHash string) {
 	mark := service.GetOpsCyberPolicy(c)
 	if mark == nil {
 		return
@@ -5269,7 +5259,7 @@ func (h *OpenAIGatewayHandler) recordCyberPolicyIfMarked(c *gin.Context, apiKey 
 				RequestPayloadHash: requestPayloadHash,
 				APIKeyService:      apiKeySvc,
 				NativeCompactionV2: nativeCompactionV2,
-				ChannelUsageFields: channelFields,
+				UsageModelFields:   modelFields,
 			})
 		}
 		if opsSvc != nil {

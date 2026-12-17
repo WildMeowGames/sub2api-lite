@@ -444,7 +444,7 @@ func TestUpstreamPriceMultiplierSkipsConfiguredPricing(t *testing.T) {
 	require.NoError(t, err)
 	pricing.pricingData = data
 	billing := NewBillingService(&config.Config{}, pricing)
-	gateway := &GatewayService{billingService: billing, resolver: NewModelPricingResolver(nil, billing)}
+	gateway := &GatewayService{billingService: billing, resolver: NewModelPricingResolver(billing)}
 
 	const (
 		inputTokens  = 10000
@@ -453,7 +453,7 @@ func TestUpstreamPriceMultiplierSkipsConfiguredPricing(t *testing.T) {
 	usage := ClaudeUsage{InputTokens: inputTokens, OutputTokens: outputTokens}
 	groupInput, groupOutput := 0.000002, 0.000008
 	groupID := int64(5)
-	configured := &APIKey{GroupID: &groupID, Group: &Group{ID: groupID, Hydrated: true, ModelPricing: []ChannelModelPricing{{
+	configured := &APIKey{GroupID: &groupID, Group: &Group{ID: groupID, Hydrated: true, ModelPricing: []GroupModelPricing{{
 		Models: []string{"gemini-3.7-flash"}, BillingMode: BillingModeToken, InputPrice: &groupInput, OutputPrice: &groupOutput,
 	}}}}
 	cost := gateway.calculateRecordUsageCost(context.Background(), &ForwardResult{
@@ -487,7 +487,6 @@ func TestGeminiCachedContentStorageCostInAccountStats(t *testing.T) {
 		inputTokens = 10000
 		storage     = 0.01
 		inputPrice  = 0.00000075
-		rulePrice   = 0.0000002
 	)
 	newPricing := func() *PricingService {
 		pricing := &PricingService{}
@@ -501,30 +500,16 @@ func TestGeminiCachedContentStorageCostInAccountStats(t *testing.T) {
 
 	for _, tc := range []struct {
 		name      string
-		channel   *Channel
 		tokens    int
 		wantStats float64
 	}{
-		{name: "no_channel", tokens: inputTokens, wantStats: officialInput + storage},
-		{name: "model_file_pricing", channel: &Channel{ID: 1, Status: StatusActive}, tokens: inputTokens, wantStats: officialInput + storage},
-		{name: "apply_pricing_to_account_stats", channel: &Channel{ID: 1, Status: StatusActive, ApplyPricingToAccountStats: true},
-			tokens: inputTokens, wantStats: officialInput + storage},
-		{name: "custom_rule", channel: &Channel{ID: 1, Status: StatusActive, AccountStatsPricingRules: []AccountStatsPricingRule{{
-			GroupIDs: []int64{groupID},
-			Pricing:  []ChannelModelPricing{{Models: []string{model}, InputPrice: testPtrFloat64(rulePrice)}},
-		}}}, tokens: inputTokens, wantStats: inputTokens*rulePrice + storage},
-		{name: "storage_only_with_custom_rule", channel: &Channel{ID: 1, Status: StatusActive, AccountStatsPricingRules: []AccountStatsPricingRule{{
-			GroupIDs: []int64{groupID},
-			Pricing:  []ChannelModelPricing{{Models: []string{model}, InputPrice: testPtrFloat64(rulePrice)}},
-		}}}, wantStats: storage},
+		{name: "catalog_price", tokens: inputTokens, wantStats: officialInput + storage},
+		{name: "storage_only", wantStats: storage},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
 			svc := newGatewayRecordUsageServiceForTest(usageRepo, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{})
 			svc.billingService = NewBillingService(svc.cfg, newPricing())
-			if tc.channel != nil {
-				svc.channelService = newTestChannelServiceForStats(t, tc.channel, groupID, PlatformGemini)
-			}
 			groupRate, accountRate := 1.5, 0.6
 			gid := groupID
 			err := svc.RecordUsage(context.Background(), &RecordUsageInput{

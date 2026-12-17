@@ -26,7 +26,7 @@ func TestImageCountBillingApplies(t *testing.T) {
 func TestCalculateRecordUsageCost_ImageCountBillingGroupTokenPricing(t *testing.T) {
 	groupID := int64(901)
 	model := "gpt-image-2"
-	resolver := newOpenAITokenImageChannelPricingResolverForTest(t, groupID, model)
+	resolver := NewModelPricingResolver(newTestBillingServiceWithPrices(map[string]*ModelPricing{model: {InputPricePerToken: 3e-6, OutputPricePerToken: 15e-6, ImageOutputPricePerToken: 15e-6}}))
 	group := &Group{
 		ID:                   groupID,
 		Platform:             PlatformComposite,
@@ -35,7 +35,7 @@ func TestCalculateRecordUsageCost_ImageCountBillingGroupTokenPricing(t *testing.
 		AllowImageGeneration: true,
 		ImageCountBilling:    true,
 		ImagePrice1K:         f64p(0.5),
-		ModelPricing: []ChannelModelPricing{{
+		ModelPricing: []GroupModelPricing{{
 			Models:      []string{model},
 			BillingMode: BillingModeToken,
 			InputPrice:  f64p(3e-6),
@@ -56,10 +56,10 @@ func TestCalculateRecordUsageCost_ImageCountBillingGroupTokenPricing(t *testing.
 }
 
 // F3：渠道 token 定价 + 开关开启时必须强制按张计费，与 OpenAI 流水线一致。
-func TestCalculateRecordUsageCost_ImageCountBillingChannelTokenPricing(t *testing.T) {
+func TestCalculateRecordUsageCost_ImageCountBillingCatalogTokenPricing(t *testing.T) {
 	groupID := int64(902)
 	model := "gpt-image-2"
-	resolver := newOpenAITokenImageChannelPricingResolverForTest(t, groupID, model)
+	resolver := NewModelPricingResolver(newTestBillingServiceWithPrices(map[string]*ModelPricing{model: {InputPricePerToken: 3e-6, OutputPricePerToken: 15e-6, ImageOutputPricePerToken: 15e-6}}))
 	group := &Group{
 		ID:                   groupID,
 		Platform:             PlatformOpenAI,
@@ -86,8 +86,9 @@ func TestCalculateRecordUsageCost_ImageCountBillingChannelTokenPricing(t *testin
 func TestCalculateRecordUsageCost_ImageCountBillingIgnoresMixedRequests(t *testing.T) {
 	groupID := int64(903)
 	model := "gpt-image-2"
-	resolver := newOpenAITokenImageChannelPricingResolverForTest(t, groupID, model)
+	resolver := NewModelPricingResolver(newTestBillingServiceWithPrices(map[string]*ModelPricing{model: {InputPricePerToken: 3e-6, OutputPricePerToken: 15e-6, ImageOutputPricePerToken: 15e-6}}))
 	group := &Group{
+		ModelPricing:         []GroupModelPricing{{Models: []string{model}, BillingMode: BillingModeToken, InputPrice: f64p(3e-6), OutputPrice: f64p(15e-6)}},
 		ID:                   groupID,
 		Platform:             PlatformComposite,
 		Status:               StatusActive,
@@ -112,8 +113,9 @@ func TestCalculateRecordUsageCost_ImageCountBillingIgnoresMixedRequests(t *testi
 func TestCalculateOpenAIRecordUsageCost_ImageCountBillingIgnoresMixedRequests(t *testing.T) {
 	groupID := int64(904)
 	model := "gpt-image-2"
-	resolver := newOpenAITokenImageChannelPricingResolverForTest(t, groupID, model)
+	resolver := NewModelPricingResolver(newTestBillingServiceWithPrices(map[string]*ModelPricing{model: {InputPricePerToken: 3e-6, OutputPricePerToken: 15e-6, ImageOutputPricePerToken: 15e-6}}))
 	group := &Group{
+		ModelPricing:         []GroupModelPricing{{Models: []string{model}, BillingMode: BillingModeToken, InputPrice: f64p(3e-6), OutputPrice: f64p(15e-6)}},
 		ID:                   groupID,
 		Platform:             PlatformOpenAI,
 		Status:               StatusActive,
@@ -183,42 +185,4 @@ func TestGroupService_ImageCountBillingValidation(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, updated.ImageCountBilling)
 	})
-}
-
-// 渠道按次定价只配置按上下文分档（无尺寸档）时，尺寸档未命中，必须用 token
-// 上下文匹配档位；漏传 Tokens 会让档位永不命中而按 $0 结算。与开关无关。
-func TestCalculateRecordUsageCost_ChannelPerRequestContextTierUsesTokens(t *testing.T) {
-	for _, switchOn := range []bool{false, true} {
-		groupID := int64(905)
-		model := "gemini-3-pro-image"
-		resolver := newOpenAITokenImageChannelPricingResolverForTest(t, groupID, model)
-		cached, ok := resolver.channelService.cache.Load().(*channelCache)
-		require.True(t, ok)
-		maxTokens := 1000
-		cached.pricingByGroupModel[channelModelKey{groupID: groupID, model: model}] = &ChannelModelPricing{
-			BillingMode: BillingModePerRequest,
-			Intervals: []PricingInterval{
-				{MinTokens: 0, MaxTokens: &maxTokens, PerRequestPrice: f64p(0.1)},
-				{MinTokens: 1000, PerRequestPrice: f64p(0.3)},
-			},
-		}
-		group := &Group{
-			ID:                   groupID,
-			Platform:             PlatformComposite,
-			Status:               StatusActive,
-			Hydrated:             true,
-			AllowImageGeneration: true,
-			ImageCountBilling:    switchOn,
-		}
-		apiKey := &APIKey{ID: 5, GroupID: &groupID, Group: group}
-		svc := &GatewayService{billingService: resolver.billingService, resolver: resolver}
-
-		cost := svc.calculateRecordUsageCost(context.Background(), &ForwardResult{
-			Model: model, ImageCount: 2, ImageSize: "1K", ImageEndpoint: true,
-			Usage: ClaudeUsage{InputTokens: 5000, OutputTokens: 100},
-		}, apiKey, model, 1, 1, time.Time{})
-
-		require.NotNil(t, cost)
-		require.InDelta(t, 0.6, cost.TotalCost, 1e-12, "switch=%v: 应按上下文档 0.3 × 2 张结算", switchOn)
-	}
 }

@@ -20,14 +20,20 @@ func TestUsageService_InvalidateUsageCaches(t *testing.T) {
 	require.Equal(t, []int64{7}, invalidator.userIDs)
 }
 
-func TestRedeemService_InvalidateRedeemCaches_AuthCache(t *testing.T) {
-	invalidator := &authCacheInvalidatorStub{}
-	svc := &RedeemService{authCacheInvalidator: invalidator}
+type authCacheInvalidatorStub struct {
+	userIDs  []int64
+	groupIDs []int64
+	keys     []string
+}
 
-	svc.invalidateRedeemCaches(context.Background(), 11, &RedeemCode{Type: RedeemTypeBalance})
-	svc.invalidateRedeemCaches(context.Background(), 11, &RedeemCode{Type: RedeemTypeConcurrency})
-	groupID := int64(3)
-	svc.invalidateRedeemCaches(context.Background(), 11, &RedeemCode{Type: RedeemTypeSubscription, GroupID: &groupID})
+func (s *authCacheInvalidatorStub) InvalidateAuthCacheByKey(ctx context.Context, key string) {
+	s.keys = append(s.keys, key)
+}
 
-	require.Equal(t, []int64{11, 11, 11}, invalidator.userIDs)
+func (s *authCacheInvalidatorStub) InvalidateAuthCacheByUserID(ctx context.Context, userID int64) {
+	s.userIDs = append(s.userIDs, userID)
+}
+
+func (s *authCacheInvalidatorStub) InvalidateAuthCacheByGroupID(ctx context.Context, groupID int64) {
+	s.groupIDs = append(s.groupIDs, groupID)
 }

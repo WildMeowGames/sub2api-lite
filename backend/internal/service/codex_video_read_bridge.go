@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -148,59 +147,17 @@ func (s *OpenAIGatewayService) InvalidateVideoOptInCache() {
 	s.openaiVideoOptInCache.clear()
 }
 
-type openAIVideoSchedulingChannelCtxKey struct{}
+type videoSchedulingServiceKey struct{}
 
-type openAIVideoSchedulingChannelScope struct {
-	service        *OpenAIGatewayService
-	channelService *ChannelService
-	groupID        *int64
-	groupGateOnce  *sync.Once
-	groupGateVal   *bool
-}
-
-func sameOptionalInt64(a, b *int64) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
-}
-
-func (s *OpenAIGatewayService) withOpenAIVideoSchedulingChannelContext(ctx context.Context, groupID *int64) context.Context {
-	if s == nil || ctx == nil {
+func (s *OpenAIGatewayService) withVideoSchedulingService(ctx context.Context) context.Context {
+	if s == nil || ctx == nil || ctx.Value(videoSchedulingServiceKey{}) == s {
 		return ctx
 	}
-	if existing, ok := openAIVideoSchedulingChannelFromContext(ctx); ok && existing.service == s && sameOptionalInt64(existing.groupID, groupID) {
-		return ctx
-	}
-	var enabled bool
-	return context.WithValue(ctx, openAIVideoSchedulingChannelCtxKey{}, openAIVideoSchedulingChannelScope{
-		service:        s,
-		channelService: s.channelService,
-		groupID:        groupID,
-		groupGateOnce:  &sync.Once{},
-		groupGateVal:   &enabled,
-	})
-}
-
-func openAIVideoSchedulingChannelFromContext(ctx context.Context) (openAIVideoSchedulingChannelScope, bool) {
-	if ctx == nil {
-		return openAIVideoSchedulingChannelScope{}, false
-	}
-	scope, ok := ctx.Value(openAIVideoSchedulingChannelCtxKey{}).(openAIVideoSchedulingChannelScope)
-	return scope, ok
-}
-
-// CodexVideoReadBridgeOverride returns the channel-level override for OpenAI OAuth
-// server-side video_read bridging. Nil means follow the global/account policy.
-func (c *Channel) CodexVideoReadBridgeOverride(platform string) *bool {
-	if c == nil {
-		return nil
-	}
-	return platformBoolOverride(c.FeaturesConfig, featureKeyCodexVideoReadBridge, platform)
+	return context.WithValue(ctx, videoSchedulingServiceKey{}, s)
 }
 
 // CodexVideoReadBridgeOverride returns the account-level override for OpenAI OAuth
-// server-side video_read bridging. Nil means follow the channel/global policy.
+// server-side video_read bridging. Nil means follow the global policy.
 func (a *Account) CodexVideoReadBridgeOverride() *bool {
 	if a == nil || a.Platform != PlatformOpenAI || a.Extra == nil {
 		return nil
@@ -239,24 +196,12 @@ func (s *OpenAIGatewayService) IsOpenAIOAuthRoutedToPlugin(account *Account) boo
 	return s != nil && s.pluginManager != nil && s.pluginManager.ShouldRouteOpenAIOAuth(account)
 }
 
-func (s *OpenAIGatewayService) isCodexVideoReadBridgeEnabledForGroupID(ctx context.Context, groupID *int64) bool {
-	if s != nil && s.channelService != nil && groupID != nil {
-		ch, err := s.channelService.GetChannelForGroupStrict(ctx, *groupID)
-		if err != nil {
-			slog.Warn("failed to resolve codex video read bridge channel override", "group_id", *groupID, "error", err)
-			return false
-		}
-		if override := ch.CodexVideoReadBridgeOverride(PlatformOpenAI); override != nil {
-			return *override
-		}
-	}
+func (s *OpenAIGatewayService) videoReadBridgeEnabled() bool {
 	return s != nil && s.cfg != nil && s.cfg.Gateway.CodexVideoReadBridgeEnabled
 }
 
-// IsCodexVideoReadBridgeEnabled evaluates account -> channel -> global precedence
-// for OpenAI OAuth server-side video_read bridging. When account is nil, only
-// channel and global settings are consulted.
-func (s *OpenAIGatewayService) IsCodexVideoReadBridgeEnabled(ctx context.Context, account *Account, apiKey *APIKey) bool {
+// IsCodexVideoReadBridgeEnabled uses an explicit account override or the global setting.
+func (s *OpenAIGatewayService) IsCodexVideoReadBridgeEnabled(_ context.Context, account *Account, _ *APIKey) bool {
 	if account != nil {
 		if account.Platform != PlatformOpenAI {
 			return false
@@ -265,11 +210,7 @@ func (s *OpenAIGatewayService) IsCodexVideoReadBridgeEnabled(ctx context.Context
 			return *override
 		}
 	}
-	var groupID *int64
-	if apiKey != nil {
-		groupID = apiKey.GroupID
-	}
-	return s.isCodexVideoReadBridgeEnabledForGroupID(ctx, groupID)
+	return s.videoReadBridgeEnabled()
 }
 
 func (s *OpenAIGatewayService) listPersistentOpenAIVideoCandidates(ctx context.Context, groupID *int64) ([]Account, error) {
@@ -293,7 +234,7 @@ func (s *OpenAIGatewayService) listPersistentOpenAIVideoCandidates(ctx context.C
 
 // IsCodexVideoReadBridgeEnabledForAPIKey reports whether video staging (/v1/files)
 // and video_read bridging are enabled for the caller's group, accounting for
-// global config, channel overrides, or explicit per-account opt-ins in the group.
+// global config or explicit per-account opt-ins in the group.
 func (s *OpenAIGatewayService) IsCodexVideoReadBridgeEnabledForAPIKey(ctx context.Context, apiKey *APIKey) bool {
 	if s == nil || apiKey == nil {
 		return false
@@ -341,51 +282,16 @@ func (s *OpenAIGatewayService) IsCodexVideoReadBridgeEnabledForAPIKey(ctx contex
 	})
 }
 
-func resolveOpenAIVideoReadSchedulingModel(
-	ctx context.Context,
-	channelService *ChannelService,
-	groupID *int64,
-	account *Account,
-	requestedModel string,
-) string {
-	requestedModel = strings.TrimSpace(requestedModel)
-	if account == nil || requestedModel == "" {
-		return requestedModel
-	}
-	if channelService == nil || groupID == nil {
-		if scope, ok := openAIVideoSchedulingChannelFromContext(ctx); ok {
-			if channelService == nil {
-				channelService = scope.channelService
-			}
-			if groupID == nil {
-				groupID = scope.groupID
-			}
-		}
-	}
-	if channelService != nil && groupID != nil && openAICompositePoolActive(ctx) && account.Platform != "" {
-		scopedCtx := WithResolvedTargetPlatform(ctx, account.Platform)
-		if mapping := channelService.ResolveChannelMapping(scopedCtx, *groupID, requestedModel); mapping.Mapped && strings.TrimSpace(mapping.MappedModel) != "" {
-			requestedModel = strings.TrimSpace(mapping.MappedModel)
-		}
-	}
-	return requestedModel
-}
-
 func openAIVideoReadAccountBridgeVetoReason(
 	ctx context.Context,
 	svc *OpenAIGatewayService,
-	groupID *int64,
 	account *Account,
 ) string {
 	if account == nil {
 		return "account_nil"
 	}
-	scope, hasScope := openAIVideoSchedulingChannelFromContext(ctx)
-	if svc == nil && hasScope {
-		svc = scope.service
-	}
-	if groupID == nil && hasScope {
-		groupID = scope.groupID
+	if svc == nil && ctx != nil {
+		svc, _ = ctx.Value(videoSchedulingServiceKey{}).(*OpenAIGatewayService)
 	}
 	if svc != nil && svc.IsOpenAIOAuthRoutedToPlugin(account) {
 		return "video_read_plugin_routed"
@@ -399,16 +305,7 @@ func openAIVideoReadAccountBridgeVetoReason(
 	if svc == nil {
 		return ""
 	}
-	if hasScope && scope.service == svc && sameOptionalInt64(scope.groupID, groupID) && scope.groupGateOnce != nil && scope.groupGateVal != nil {
-		scope.groupGateOnce.Do(func() {
-			*scope.groupGateVal = svc.isCodexVideoReadBridgeEnabledForGroupID(ctx, groupID)
-		})
-		if !*scope.groupGateVal {
-			return "video_read_bridge_disabled"
-		}
-		return ""
-	}
-	if !svc.isCodexVideoReadBridgeEnabledForGroupID(ctx, groupID) {
+	if !svc.videoReadBridgeEnabled() {
 		return "video_read_bridge_disabled"
 	}
 	return ""
@@ -416,12 +313,11 @@ func openAIVideoReadAccountBridgeVetoReason(
 
 func isOpenAIVideoReadModelUnsupportedForAccount(
 	ctx context.Context,
-	channelService *ChannelService,
 	groupID *int64,
 	account *Account,
 	requestedModel string,
 ) bool {
-	effectiveModel := resolveOpenAIVideoReadSchedulingModel(ctx, channelService, groupID, account, requestedModel)
+	effectiveModel := strings.TrimSpace(requestedModel)
 	if account == nil || effectiveModel == "" {
 		return false
 	}
@@ -477,7 +373,7 @@ func (s *OpenAIGatewayService) OpenAIVideoReadSparkModelUnsupported(ctx context.
 			continue
 		}
 		hasVideoAccount = true
-		effectiveModel := resolveOpenAIVideoReadSchedulingModel(ctx, s.channelService, apiKey.GroupID, acc, requestedModel)
+		effectiveModel := strings.TrimSpace(requestedModel)
 		if !openAISchedulingModelSupported(ctx, acc, effectiveModel, false) && !openAISchedulingModelSupported(ctx, acc, requestedModel, false) {
 			continue
 		}
@@ -492,8 +388,7 @@ func (s *OpenAIGatewayService) OpenAIVideoReadSparkModelUnsupported(ctx context.
 	if sparkModel != "" {
 		return sparkModel, true
 	}
-	probeAcc := &Account{Platform: PlatformOpenAI}
-	effectiveReqModel := resolveOpenAIVideoReadSchedulingModel(ctx, s.channelService, apiKey.GroupID, probeAcc, requestedModel)
+	effectiveReqModel := strings.TrimSpace(requestedModel)
 	if hasVideoAccount && isCodexSparkModel(effectiveReqModel) {
 		return effectiveReqModel, true
 	}

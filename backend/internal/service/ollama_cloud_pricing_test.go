@@ -18,7 +18,6 @@ package service
 // 本身含 ":0"，字面名必须命中字面条目，剥 tag 只能是字面 miss 后的第二级。
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -97,13 +96,13 @@ func TestGetModelPricing_OllamaCloudRealModelList(t *testing.T) {
 }
 
 // TestNormalizePricingModelNameForLookup 钉住剥 tag helper 的语义边界，并钉住
-// normalizeChannelPricingModelName（纯 cache key 变换）不做任何 tag 预变换。
+// normalizePricingModelName（纯 cache key 变换）不做任何 tag 预变换。
 func TestNormalizePricingModelNameForLookup(t *testing.T) {
 	tests := []struct {
 		in       string
 		want     string
 		wantOK   bool
-		wantSame string // normalizeChannelPricingModelName 的结果必须保持原样（cache key 不做变换）
+		wantSame string // normalizePricingModelName 的结果必须保持原样（cache key 不做变换）
 	}{
 		{"deepseek-v4-flash:0731", "deepseek-v4-flash", true, "deepseek-v4-flash:0731"},
 		{"gpt-oss:120b-cloud", "gpt-oss", true, "gpt-oss:120b-cloud"},
@@ -119,8 +118,8 @@ func TestNormalizePricingModelNameForLookup(t *testing.T) {
 		require.Equal(t, tt.wantOK, ok, "input %q", tt.in)
 		require.Equal(t, tt.want, got, "input %q", tt.in)
 		// cache key 归一化禁止接入剥 tag：结果必须保留 ":"（bedrock "…-v1:0" 不塌缩）。
-		require.Equal(t, tt.wantSame, normalizeChannelPricingModelName(tt.in),
-			"normalizeChannelPricingModelName must not transform tags (input %q)", tt.in)
+		require.Equal(t, tt.wantSame, normalizePricingModelName(tt.in),
+			"normalizePricingModelName must not transform tags (input %q)", tt.in)
 	}
 }
 
@@ -202,79 +201,11 @@ func TestGetModelPricing_BedrockFallbackFamilyUnaffected(t *testing.T) {
 	require.InDelta(t, 15e-6, pricing.OutputPricePerToken, 1e-12)
 }
 
-// TestChannelPricing_TaggedModelFallsBackToStrippedKey 渠道价路径（B2-① 第 2 条）：
-// 渠道只配基名、请求名带 tag 时经剥 tag 重试命中渠道价，而不是落官方兜底价。
-func TestChannelPricing_TaggedModelFallsBackToStrippedKey(t *testing.T) {
-	groupID := int64(888)
-	cs := newChannelServiceWithPricings(groupID, []ChannelModelPricing{
-		tokenPricingForModels([]string{"deepseek-v4-flash"}, 0.4),
-	})
-	resolver := NewModelPricingResolver(cs, newTestBillingService())
-
-	resolved := resolver.Resolve(context.Background(), PricingInput{Model: "deepseek-v4-flash:0731", GroupID: &groupID})
-	require.Equal(t, PricingSourceChannel, resolved.Source,
-		"tagged request name must reach the channel pricing configured on the bare name")
-	require.NotNil(t, resolved.BasePricing)
-	require.InDelta(t, 0.4e-6, resolved.BasePricing.InputPricePerToken, 1e-12)
-}
-
-// TestChannelPricing_LiteralTaggedConfigWins 渠道价字面优先：同时配了带 tag 名与
-// 基名时，请求带 tag 名必须命中带 tag 名的显式配价。
-func TestChannelPricing_LiteralTaggedConfigWins(t *testing.T) {
-	groupID := int64(889)
-	cs := newChannelServiceWithPricings(groupID, []ChannelModelPricing{
-		tokenPricingForModels([]string{"deepseek-v4-flash:0731"}, 0.9),
-		tokenPricingForModels([]string{"deepseek-v4-flash"}, 0.4),
-	})
-	resolver := NewModelPricingResolver(cs, newTestBillingService())
-
-	resolved := resolver.Resolve(context.Background(), PricingInput{Model: "deepseek-v4-flash:0731", GroupID: &groupID})
-	require.Equal(t, PricingSourceChannel, resolved.Source)
-	require.NotNil(t, resolved.BasePricing)
-	require.InDelta(t, 0.9e-6, resolved.BasePricing.InputPricePerToken, 1e-12,
-		"explicit per-tag channel pricing must win over the stripped base name")
-}
-
-// TestChannelPricing_TagStripMustNotMatchUnrelated 反向保护：剥 tag 后的备选名
-// 不得命中渠道里不相关的配置，未命中时落回官方兜底价。
-func TestChannelPricing_TagStripMustNotMatchUnrelated(t *testing.T) {
-	groupID := int64(890)
-	cs := newChannelServiceWithPricings(groupID, []ChannelModelPricing{
-		tokenPricingForModels([]string{"gpt-5.4"}, 0.9),
-	})
-	resolver := NewModelPricingResolver(cs, newTestBillingService())
-
-	resolved := resolver.Resolve(context.Background(), PricingInput{Model: "deepseek-v4-flash:0731", GroupID: &groupID})
-	require.NotEqual(t, PricingSourceChannel, resolved.Source,
-		"stripped lookup must not match an unrelated channel pricing entry")
-	require.NotNil(t, resolved.BasePricing)
-	require.InDelta(t, 0.15e-6, resolved.BasePricing.InputPricePerToken, 1e-12,
-		"should land on the official deepseek-v4-flash fallback card")
-}
-
-// TestApplyChannelOverrides_TaggedModelInheritsLookup B2-① 第 4 条：渠道覆盖
-// applyChannelOverrides 内部走 lookupChannelPricingNormalized，自动继承剥 tag 重试。
-func TestApplyChannelOverrides_TaggedModelInheritsLookup(t *testing.T) {
-	groupID := int64(891)
-	cs := newChannelServiceWithPricings(groupID, []ChannelModelPricing{
-		tokenPricingForModels([]string{"deepseek-v4-flash"}, 0.4),
-	})
-	resolver := NewModelPricingResolver(cs, newTestBillingService())
-
-	resolved := &ResolvedPricing{Mode: BillingModeToken, Source: PricingSourceFallback}
-	resolved.BasePricing = &ModelPricing{InputPricePerToken: 0.15e-6, OutputPricePerToken: 0.6e-6}
-	resolver.applyChannelOverrides(context.Background(), groupID, "deepseek-v4-flash:0731", resolved)
-
-	require.Equal(t, PricingSourceChannel, resolved.Source)
-	require.NotNil(t, resolved.BasePricing)
-	require.InDelta(t, 0.4e-6, resolved.BasePricing.InputPricePerToken, 1e-12)
-}
-
 // TestMatchGroupModelPricing_TaggedModelExactFallback 分组价路径（B2-① 第 3 条）：
 // 精确配置 miss 后按剥 tag 名再跑一轮 exact 匹配。
 func TestMatchGroupModelPricing_TaggedModelExactFallback(t *testing.T) {
 	group := &Group{
-		ModelPricing: []ChannelModelPricing{
+		ModelPricing: []GroupModelPricing{
 			tokenPricingForModels([]string{"deepseek-v4-flash"}, 0.4),
 		},
 	}
@@ -289,7 +220,7 @@ func TestMatchGroupModelPricing_TaggedModelExactFallback(t *testing.T) {
 // 不相关配置：无任何可命中 pattern 时保持 nil。
 func TestMatchGroupModelPricing_TaggedNilWhenUnmatched(t *testing.T) {
 	group := &Group{
-		ModelPricing: []ChannelModelPricing{
+		ModelPricing: []GroupModelPricing{
 			tokenPricingForModels([]string{"gpt-5.4"}, 0.9),
 		},
 	}
@@ -301,7 +232,7 @@ func TestMatchGroupModelPricing_TaggedNilWhenUnmatched(t *testing.T) {
 // 前缀命中带 tag 名，剥 tag 改动不得破坏该路径。
 func TestMatchGroupModelPricing_WildcardStillMatchesTagged(t *testing.T) {
 	group := &Group{
-		ModelPricing: []ChannelModelPricing{
+		ModelPricing: []GroupModelPricing{
 			tokenPricingForModels([]string{"gpt-oss:120b*"}, 0.2),
 		},
 	}
@@ -317,7 +248,7 @@ func TestMatchGroupModelPricing_WildcardStillMatchesTagged(t *testing.T) {
 func TestMatchGroupModelPricing_BedrockDoubleKey(t *testing.T) {
 	taggedEntry := tokenPricingForModels([]string{"us.anthropic.claude-sonnet-4-5-20250929-v1:0"}, 1.0)
 	bareEntry := tokenPricingForModels([]string{"us.anthropic.claude-sonnet-4-5-20250929-v1"}, 3.0)
-	group := &Group{ModelPricing: []ChannelModelPricing{taggedEntry, bareEntry}}
+	group := &Group{ModelPricing: []GroupModelPricing{taggedEntry, bareEntry}}
 
 	tagged := matchGroupModelPricing(group, "us.anthropic.claude-sonnet-4-5-20250929-v1:0")
 	require.NotNil(t, tagged)
@@ -334,7 +265,6 @@ func TestMatchGroupModelPricing_BedrockDoubleKey(t *testing.T) {
 func TestOllamaTaggedModelPricingConsistentAcrossSources(t *testing.T) {
 	const model = "deepseek-v4-flash:0731"
 	const tierInput = 0.15e-6
-	groupID := int64(892)
 	bs := newTestBillingService()
 
 	// 基础价（家族匹配）
@@ -342,17 +272,8 @@ func TestOllamaTaggedModelPricingConsistentAcrossSources(t *testing.T) {
 	require.NoError(t, err)
 	require.InDelta(t, tierInput, base.InputPricePerToken, 1e-12)
 
-	// 渠道价（剥 tag 命中）
-	cs := newChannelServiceWithPricings(groupID, []ChannelModelPricing{
-		tokenPricingForModels([]string{"deepseek-v4-flash"}, 0.15),
-	})
-	resolver := NewModelPricingResolver(cs, bs)
-	chResolved := resolver.Resolve(context.Background(), PricingInput{Model: model, GroupID: &groupID})
-	require.NotNil(t, chResolved.BasePricing)
-	require.InDelta(t, tierInput, chResolved.BasePricing.InputPricePerToken, 1e-12)
-
 	// 分组价（剥 tag exact 命中）
-	group := &Group{ModelPricing: []ChannelModelPricing{
+	group := &Group{ModelPricing: []GroupModelPricing{
 		tokenPricingForModels([]string{"deepseek-v4-flash"}, 0.15),
 	}}
 	gp := matchGroupModelPricing(group, model)

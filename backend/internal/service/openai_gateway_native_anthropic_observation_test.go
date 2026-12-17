@@ -182,7 +182,7 @@ func TestNativeAnthropicResponseObservationRespectsBillingSource(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, usageSvc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
 					Result: result, APIKey: &APIKey{ID: 10}, User: &User{ID: 20}, Account: account,
-					ChannelUsageFields: ChannelUsageFields{ChannelID: 9, OriginalModel: pricier, ChannelMappedModel: pricier, BillingModelSource: source},
+					UsageModelFields: UsageModelFields{OriginalModel: pricier, MappedModel: pricier, BillingModelSource: source},
 				}))
 				wantCost := baselineCost
 				if source == BillingModelSourceResponse {

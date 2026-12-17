@@ -113,15 +113,8 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 		return
 	}
 
-	// 解析渠道级模型映射
-	channelMapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(c.Request.Context(), apiKey.GroupID, reqModel)
-	// composite 账号池请求：composite 作用域的渠道查找会跨平台行匹配（无 resolved
-	// 平台），映射/限制不可靠。canonical body 保持公开模型、选号也用公开模型；
-	// 平台作用域映射/限制在账号选定后按选中平台解析，非池请求保持原语义。
-	if compositePoolAttemptPolicyApplies(c, apiKey) {
-		channelMapping = service.ChannelMappingResult{MappedModel: reqModel}
-	}
-	forwardModel := openAIChannelForwardModel(channelMapping, reqModel)
+	modelMapping := service.ModelMappingResult{MappedModel: reqModel}
+	forwardModel := openAIForwardModel(modelMapping, reqModel)
 
 	if h.errorPassthroughService != nil {
 		service.BindErrorPassthroughService(c, h.errorPassthroughService)
@@ -272,7 +265,7 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 		// 请求记 deniedPlatforms 后按 masked 候选池整平台重选；候选全部被业务
 		// 限制时按原语义终止，不误报 model unsupported。（chat 无 prevID 状态，
 		// 无 pinned 分支。）
-		attemptPolicy := compositePoolAttemptPolicy{AttemptCtx: c.Request.Context(), Mapping: channelMapping}
+		attemptPolicy := compositePoolAttemptPolicy{AttemptCtx: c.Request.Context(), Mapping: modelMapping}
 		isPoolAttempt := false
 		if compositePoolAttemptPolicyApplies(c, apiKey) {
 			attemptPolicy = evaluateCompositePoolAttemptPolicy(
@@ -319,8 +312,8 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 		forwardStart := time.Now()
 
 		forwardBody := poolPolicyBody
-		if channelMapping.Mapped {
-			forwardBody = h.gatewayService.ReplaceModelInBody(poolPolicyBody, channelMapping.MappedModel)
+		if modelMapping.Mapped {
+			forwardBody = h.gatewayService.ReplaceModelInBody(poolPolicyBody, modelMapping.MappedModel)
 		}
 		// 池请求按选中平台的渠道映射从 poolPolicyBody 派生本次 attempt 的 body：
 		// 公开模型 → 选中平台渠道映射 → 账号 model_mapping（forward 服务内应用）。
@@ -377,24 +370,24 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 			}
 			sessionID := service.ExtractClientSessionID(c)
 			cyberBlocked := service.GetOpsCyberPolicy(c) != nil
-			channelUsageFields := clientRequestedUsageFields(c, attemptPolicy.Mapping, reqModel, res.UpstreamModel)
+			usageModelFields := clientRequestedUsageFields(c, attemptPolicy.Mapping, reqModel, res.UpstreamModel)
 			h.submitOpenAIUsageRecordTask(c.Request.Context(), res, func(ctx context.Context) {
 				if err := h.gatewayService.RecordUsage(ctx, &service.OpenAIRecordUsageInput{
-					Result:             res,
-					APIKey:             apiKey,
-					User:               apiKey.User,
-					Account:            account,
-					Subscription:       subscription,
-					InboundEndpoint:    inboundEndpoint,
-					UpstreamEndpoint:   upstreamEndpoint,
-					UserAgent:          userAgent,
-					IPAddress:          clientIP,
-					APIKeyService:      h.apiKeyService,
-					QuotaPlatform:      quotaPlatform,
-					SessionID:          sessionID,
-					ChannelUsageFields: channelUsageFields,
-					PricingAt:          pricingAt,
-					CyberBlocked:       cyberBlocked,
+					Result:           res,
+					APIKey:           apiKey,
+					User:             apiKey.User,
+					Account:          account,
+					Subscription:     subscription,
+					InboundEndpoint:  inboundEndpoint,
+					UpstreamEndpoint: upstreamEndpoint,
+					UserAgent:        userAgent,
+					IPAddress:        clientIP,
+					APIKeyService:    h.apiKeyService,
+					QuotaPlatform:    quotaPlatform,
+					SessionID:        sessionID,
+					UsageModelFields: usageModelFields,
+					PricingAt:        pricingAt,
+					CyberBlocked:     cyberBlocked,
 				}); err != nil {
 					logger.L().With(
 						zap.String("component", "handler.openai_gateway.chat_completions"),

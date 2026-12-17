@@ -124,10 +124,10 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 		return
 	}
 
-	channelMapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(c.Request.Context(), apiKey.GroupID, modelName)
+	modelMapping := service.ModelMappingResult{MappedModel: modelName}
 	reqModel := modelName
-	if channelMapping.Mapped {
-		modelName = channelMapping.MappedModel
+	if modelMapping.Mapped {
+		modelName = modelMapping.MappedModel
 	}
 
 	subscription, _ := middleware.GetSubscriptionFromContext(c)
@@ -214,11 +214,11 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 		setOpsSelectedAccount(c, account.ID, account.Platform)
 
 		mappedModel := account.GetMappedModel(modelName)
-		usageFields := clientRequestedUsageFields(c, channelMapping, reqModel, mappedModel)
+		usageFields := clientRequestedUsageFields(c, modelMapping, reqModel, mappedModel)
 		if !h.gatewayService.CacheStoragePriced(c.Request.Context(), &service.RecordUsageInput{
-			Result:             &service.ForwardResult{Model: modelName, UpstreamModel: mappedModel, CacheStorageTokenHours: 1},
-			APIKey:             apiKey,
-			ChannelUsageFields: usageFields,
+			Result:           &service.ForwardResult{Model: modelName, UpstreamModel: mappedModel, CacheStorageTokenHours: 1},
+			APIKey:           apiKey,
+			UsageModelFields: usageFields,
 		}) {
 			accountReleaseFunc()
 			googlePlatformError(c, http.StatusBadRequest, fmt.Sprintf("Explicit context caching is not available for model %s: storage pricing is not configured", modelName))
@@ -280,7 +280,7 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 				Usage: service.ClaudeUsage{InputTokens: int(tokens)}, CacheStorageTokenHours: storageTokenHours,
 				UpstreamPriceMultiplier: service.VertexUpstreamPriceMultiplier(account, mappedModel, ""),
 			},
-			APIKey: apiKey, User: apiKey.User, Subscription: subscription, PricingAt: pricingAt, ChannelUsageFields: usageFields,
+			APIKey: apiKey, User: apiKey.User, Subscription: subscription, PricingAt: pricingAt, UsageModelFields: usageFields,
 		})
 		inflightRelease()
 		chargeDone, err := h.reserveGeminiCachedContentCharge(c, apiKey, subscription, amount)
@@ -443,7 +443,7 @@ func (h *GatewayHandler) GeminiCachedContentsPatch(c *gin.Context) {
 				CacheStorageTokenHours: service.GeminiCachedContentStorageTokenHours(record.TotalTokenCount, extension),
 			},
 			APIKey: apiKey, User: apiKey.User, Subscription: subscription, PricingAt: pricingAt,
-			ChannelUsageFields: record.ChannelUsage,
+			UsageModelFields: record.ChannelUsage,
 		}
 		if !h.gatewayService.CacheStoragePriced(c.Request.Context(), usage) {
 			googlePlatformError(c, http.StatusBadRequest, fmt.Sprintf("Explicit context caching is not available for model %s: storage pricing is not configured", record.Model))
@@ -672,7 +672,7 @@ func (h *GatewayHandler) submitGeminiCachedContentUsage(
 	upstreamModel string,
 	inputTokens int,
 	storageTokenHours float64,
-	usageFields service.ChannelUsageFields,
+	usageFields service.UsageModelFields,
 	payload []byte,
 ) {
 	if inputTokens <= 0 && storageTokenHours <= 0 {
@@ -711,7 +711,7 @@ func (h *GatewayHandler) submitGeminiCachedContentUsage(
 			RequestPayloadHash: requestPayloadHash,
 			APIKeyService:      h.apiKeyService,
 			QuotaPlatform:      quotaPlatform,
-			ChannelUsageFields: usageFields,
+			UsageModelFields:   usageFields,
 		}); err != nil {
 			logger.L().With(
 				zap.String("component", "handler.gemini_v1beta.cached_contents"),

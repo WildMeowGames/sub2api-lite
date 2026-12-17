@@ -1855,25 +1855,18 @@ func (s *defaultOpenAIAccountScheduler) isAccountRequestCompatibleReason(ctx con
 	if req.RequestedModel != "" && !openAISchedulingModelSupported(ctx, account, req.RequestedModel, req.RequireCompact) {
 		return false, "model_not_supported"
 	}
-	if req.GroupID != nil && s != nil && s.service != nil &&
-		s.service.needsUpstreamChannelRestrictionCheck(ctx, req.GroupID) &&
-		s.service.isUpstreamModelRestrictedByChannel(ctx, *req.GroupID, account, req.RequestedModel, req.RequireCompact) {
-		return false, "channel_upstream_restricted"
-	}
 	if !accountSupportsOpenAICapabilities(account, req.RequiredCapability, req.RequiredImageCapability) {
 		return false, "capability_mismatch"
 	}
 	var schedSvc *OpenAIGatewayService
-	var schedChannelSvc *ChannelService
 	if s != nil && s.service != nil {
 		schedSvc = s.service
-		schedChannelSvc = s.service.channelService
 	}
 	if req.RequiredCapability == OpenAIEndpointCapabilityCodexVideoRead {
-		if reason := openAIVideoReadAccountBridgeVetoReason(ctx, schedSvc, req.GroupID, account); reason != "" {
+		if reason := openAIVideoReadAccountBridgeVetoReason(ctx, schedSvc, account); reason != "" {
 			return false, reason
 		}
-		if isOpenAIVideoReadModelUnsupportedForAccount(ctx, schedChannelSvc, req.GroupID, account, req.RequestedModel) {
+		if isOpenAIVideoReadModelUnsupportedForAccount(ctx, req.GroupID, account, req.RequestedModel) {
 			return false, "video_read_spark_unsupported"
 		}
 	}
@@ -2359,9 +2352,6 @@ func (s *OpenAIGatewayService) selectLegacyAccountByPreviousResponse(
 	if strings.TrimSpace(previousResponseID) == "" || platform != PlatformOpenAI {
 		return nil, false, nil
 	}
-	if s.checkChannelPricingRestriction(ctx, groupID, requestedModel) {
-		return nil, false, fmt.Errorf("%w supporting model: %s (channel pricing restriction)", ErrNoAvailableAccounts, requestedModel)
-	}
 	selection, err := s.selectAccountByPreviousResponseIDForCapability(ctx, groupID, previousResponseID, requestedModel, excludedIDs, requiredCapability, requireCompact)
 	if err != nil {
 		return nil, false, err
@@ -2411,7 +2401,7 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 ) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
 	ctx = s.withOpenAIQuotaAutoPauseContext(ctx)
 	ctx = s.withOpenAIGroupPrivacyRequirement(ctx, groupID)
-	ctx = s.withOpenAIVideoSchedulingChannelContext(ctx, groupID)
+	ctx = s.withVideoSchedulingService(ctx)
 	// 分组利润控制：唯一文本调度入口的防御性装门。handler 文本
 	// 入口已在请求开始经 WithOpenAIRequestPricingContext 装门并固定 pricingAt，
 	// 此处对同分组门直接复用（failover 重入阈值稳定），仅为不经 handler 装配的
@@ -2441,9 +2431,6 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 			return selection, decision, nil
 		}
 		if guardianParentAccountID > 0 {
-			if s.checkChannelPricingRestriction(ctx, groupID, requestedModel) {
-				return nil, decision, fmt.Errorf("%w supporting model: %s (channel pricing restriction)", ErrNoAvailableAccounts, requestedModel)
-			}
 			fallbackScheduler := &defaultOpenAIAccountScheduler{service: s, stats: newOpenAIAccountRuntimeStats()}
 			selection, _, err := fallbackScheduler.selectBySessionHash(ctx, OpenAIAccountScheduleRequest{
 				GroupID:                 groupID,
@@ -2526,13 +2513,6 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 			}
 			effectiveExcludedIDs[selection.Account.ID] = struct{}{}
 		}
-	}
-
-	if s.checkChannelPricingRestriction(ctx, groupID, requestedModel) {
-		slog.Warn("channel pricing restriction blocked request",
-			"group_id", derefGroupID(groupID),
-			"model", requestedModel)
-		return nil, decision, fmt.Errorf("%w supporting model: %s (channel pricing restriction)", ErrNoAvailableAccounts, requestedModel)
 	}
 
 	var stickyAccountID int64

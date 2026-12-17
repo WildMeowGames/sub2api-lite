@@ -167,8 +167,6 @@ func isUserTimingPath(path string) bool {
 		return true
 	case rest == "/groups/available", rest == "/groups/rates":
 		return true
-	case rest == "/channels/available":
-		return true
 	case rest == "/usage", strings.HasPrefix(rest, "/usage/"):
 		return true
 	case rest == "/announcements", strings.HasPrefix(rest, "/announcements/"):
@@ -176,8 +174,6 @@ func isUserTimingPath(path string) bool {
 	case rest == "/redeem", strings.HasPrefix(rest, "/redeem/"):
 		return true
 	case rest == "/subscriptions", strings.HasPrefix(rest, "/subscriptions/"):
-		return true
-	case rest == "/channel-monitors", strings.HasPrefix(rest, "/channel-monitors/"):
 		return true
 	case strings.HasPrefix(rest, "/payment/"):
 		// Exclude public and webhook payment surfaces.

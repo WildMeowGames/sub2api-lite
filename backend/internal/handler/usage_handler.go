@@ -50,7 +50,6 @@ type UsageHandler struct {
 	apiKeyService  *service.APIKeyService
 	opsService     *service.OpsService
 	settingService *service.SettingService
-	channelService *service.ChannelService
 }
 
 // NewUsageHandler creates a new UsageHandler
@@ -59,46 +58,21 @@ func NewUsageHandler(
 	apiKeyService *service.APIKeyService,
 	opsService *service.OpsService,
 	settingService *service.SettingService,
-	channelService *service.ChannelService,
 ) *UsageHandler {
 	return &UsageHandler{
 		usageService:   usageService,
 		apiKeyService:  apiKeyService,
 		opsService:     opsService,
 		settingService: settingService,
-		channelService: channelService,
 	}
 }
 
-// userUsageLogs 将使用记录转换为普通用户 DTO。对于所属渠道开启了
-// "向用户显示实际响应模型"的记录，额外填充 response_model。
-// 渠道开关一次性从渠道内存缓存中批量读取，不产生额外数据库查询。
 func (h *UsageHandler) userUsageLogs(c *gin.Context, records []service.UsageLog) []dto.UsageLog {
-	var exposed map[int64]bool
-	if h.channelService != nil && len(records) > 0 {
-		seen := make(map[int64]struct{}, 2)
-		ids := make([]int64, 0, 2)
-		for i := range records {
-			if records[i].ChannelID == nil {
-				continue
-			}
-			id := *records[i].ChannelID
-			if _, ok := seen[id]; ok {
-				continue
-			}
-			seen[id] = struct{}{}
-			ids = append(ids, id)
-		}
-		exposed = h.channelService.ResponseModelExposedChannels(c.Request.Context(), ids)
-	}
-
 	acceptLanguage := c.GetHeader("Accept-Language")
 	out := make([]dto.UsageLog, 0, len(records))
 	for i := range records {
 		item := dto.UsageLogFromService(&records[i]).Localized(acceptLanguage)
-		if records[i].ChannelID != nil && exposed[*records[i].ChannelID] {
-			item.ApplyResponseModel(&records[i])
-		}
+		item.ApplyResponseModel(&records[i])
 		out = append(out, *item)
 	}
 	return out

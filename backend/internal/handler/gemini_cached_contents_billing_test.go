@@ -343,7 +343,7 @@ func newCachedBillingEnv(t *testing.T, balance float64, accountIDs ...int64) *ca
 	t.Cleanup(bcs.Stop)
 	snapshot := service.NewSchedulerSnapshotService(&fakeSchedulerCache{accounts: scheduled}, nil, nil, nil, nil)
 	gw := service.NewGatewayService(nil, &fakeGroupRepo{group: group}, usage, nil, userRepo, nil, nil, nil, cfg, snapshot, nil,
-		billing, nil, &service.BillingCacheService{}, nil, nil, &service.DeferredService{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+		billing, nil, &service.BillingCacheService{}, nil, nil, &service.DeferredService{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	upstream := &cachedBillingUpstream{}
 	compat := service.NewGeminiMessagesCompatService(&cachedBillingAccountRepo{accounts: accounts}, nil, nil, nil, nil, nil, upstream, nil, cfg)
 	repo := &cachedBillingRepo{records: map[string]*service.GeminiCachedContent{}, mutations: map[int64]cachedBillingMutation{}}
@@ -420,8 +420,8 @@ func (e *cachedBillingEnv) patch() *httptest.ResponseRecorder {
 func TestGeminiCachedContentsPatch_UsesChannelUsageRecordedAtCreate(t *testing.T) {
 	env := newCachedBillingEnv(t, 500, 900)
 	env.seed(time.Now().Add(time.Hour))
-	env.repo.records["abc"].ChannelUsage = service.ChannelUsageFields{
-		ChannelID: 5, OriginalModel: "gemini-alias", ChannelMappedModel: "gemini-2.5-pro",
+	env.repo.records["abc"].ChannelUsage = service.UsageModelFields{
+		OriginalModel: "gemini-alias", MappedModel: "gemini-2.5-pro",
 		BillingModelSource: service.BillingModelSourceRequested,
 	}
 
@@ -431,8 +431,6 @@ func TestGeminiCachedContentsPatch_UsesChannelUsageRecordedAtCreate(t *testing.T
 	require.Len(t, totals, 1)
 	require.InDelta(t, cachedBillingTokens*cachedBillingAliasStoragePrice*23, totals[0], 0.01, "按创建时的计费模型（请求模型别名）计存储费")
 	usageLog := env.usage.first()
-	require.NotNil(t, usageLog.ChannelID)
-	require.Equal(t, int64(5), *usageLog.ChannelID)
 	require.True(t, strings.HasPrefix(usageLog.RequestID, "gcache:patch:abc:"), usageLog.RequestID)
 }
 

@@ -189,7 +189,6 @@ func newTestGatewayHandlerWithSchedulerCache(t *testing.T, group *service.Group,
 		nil, // rpmCache
 		nil, // digestStore
 		nil, // settingService
-		nil, // tlsFPProfileService
 		nil, // channelService
 		nil, // resolver
 		nil, // compositeResolver

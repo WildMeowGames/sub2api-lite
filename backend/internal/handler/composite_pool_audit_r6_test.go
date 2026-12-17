@@ -119,7 +119,7 @@ func TestClaudeCodeOnlyFallback_AnthropicToCompositePoolDelegatesOpenAIWithoutLe
 	compositeResolver := service.NewCompositeRouteResolver(nil)
 	gwSvc := service.NewGatewayService(
 		nil, groupRepo, usageRepo, nil, nil, nil, nil, nil, cfg, snap, nil, bs, nil, nil, nil,
-		gwUpstream, nil, nil, nil, nil, nil, nil, nil, nil, nil, compositeResolver, nil, nil,
+		gwUpstream, nil, nil, nil, nil, nil, nil, nil, nil, compositeResolver, nil, nil,
 	)
 	compositeResolver.SetModelOwnershipResolver(func(context.Context, int64, string) (service.CompositeModelOwnership, error) {
 		return service.CompositeModelOwnership{
@@ -273,7 +273,7 @@ func TestClaudeCodeOnlyFallback_CompositePoolToAnthropicServesFallbackGroup(t *t
 	usageRepo := &compositePoolUsageLogRepo{}
 	gwSvc := service.NewGatewayService(
 		nil, groupRepo, usageRepo, nil, nil, nil, nil, nil, cfg, snap, nil, bs, nil, nil, nil,
-		gwUpstream, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+		gwUpstream, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
 	)
 	oaSvc := service.NewOpenAIGatewayService(
 		nil, usageRepo, nil, nil, nil, nil, nil, cfg, nil, nil, bs, nil, nil,

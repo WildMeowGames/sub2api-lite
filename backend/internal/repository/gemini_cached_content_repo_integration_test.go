@@ -24,7 +24,7 @@ func TestGeminiCachedContentRepository_Lifecycle(t *testing.T) {
 			PublicID: publicID + suffix, UserID: 1, APIKeyID: keyID, GroupID: groupID, AccountID: 99,
 			UpstreamName: "cachedContents/up" + publicID, Model: "gemini-3.8-flash", UpstreamModel: "models/gemini-3.8-flash",
 			DisplayName: "label", TotalTokenCount: 2730, ExpireTime: expire,
-			ChannelUsage: service.ChannelUsageFields{ChannelID: 7, OriginalModel: "gemini-pro", ChannelMappedModel: "gemini-3.8-flash", BillingModelSource: "requested"},
+			ChannelUsage: service.UsageModelFields{ChannelID: 7, OriginalModel: "gemini-pro", MappedModel: "gemini-3.8-flash", BillingModelSource: "requested"},
 		}
 	}
 	first := newRecord("a", apiKeyID, 42, now.Add(time.Hour))

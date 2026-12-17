@@ -47,7 +47,7 @@ function mountTable(row: Partial<OpsErrorLog>) {
 describe('OpsErrorLogTable user/api-key/account columns', () => {
   // 回归:上游错误行(phase=upstream, owner=provider)以前在单一「用户」列里只显示账号、
   // 丢失用户;现在用户/API Key/账号各占独立列,三者同时可见。
-  it('renders user, api key and account in separate columns for an upstream row', () => {
+  it('shows the key and upstream account without user identity', () => {
     const wrapper = mountTable({
       user_id: 2,
       user_email: 'alice@test.com',
@@ -58,7 +58,7 @@ describe('OpsErrorLogTable user/api-key/account columns', () => {
     })
 
     const text = wrapper.text()
-    expect(text).toContain('alice@test.com') // 用户列(上游行也显示用户)
+    expect(text).not.toContain('alice@test.com')
     expect(text).toContain('my-key') // API Key 列
     expect(text).toContain('acct-A') // 账号列
   })
@@ -84,7 +84,7 @@ describe('OpsErrorLogTable column order', () => {
     expect(headers.slice(0, 3).map((header) => header.text())).toEqual([
       'admin.ops.errorLog.time',
       'admin.ops.errorLog.message',
-      'admin.ops.errorLog.user',
+      'admin.ops.errorLog.apiKey',
     ])
     expect(wrapper.findAll('tbody td')[1].text()).toBe('boom')
 
@@ -95,10 +95,10 @@ describe('OpsErrorLogTable column order', () => {
 
   it('preserves the usage column order and visibility by default', async () => {
     const wrapper = mountTable({})
-    await wrapper.setProps({ visibleColumnKeys: ['created_at', 'user', 'message'] })
+    await wrapper.setProps({ visibleColumnKeys: ['created_at', 'api_key', 'message'] })
 
     expect(wrapper.findAll('thead th').map((header) => header.text())).toEqual([
-      'admin.ops.errorLog.user',
+      'admin.ops.errorLog.apiKey',
       'admin.ops.errorLog.message',
       'admin.ops.errorLog.time',
     ])

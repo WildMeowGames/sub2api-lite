@@ -197,8 +197,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 	}
 	reqLog = reqLog.With(zap.String("model", reqModel), zap.Bool("stream", reqStream))
 
-	// 解析渠道级模型映射
-	channelMapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(c.Request.Context(), apiKey.GroupID, reqModel)
+	modelMapping := service.ModelMappingResult{MappedModel: reqModel}
 
 	// 设置 max_tokens=1 + haiku 探测请求标识到 context 中
 	// 必须在 SetClaudeCodeClientContext 之前设置，因为 ClaudeCodeValidator 需要读取此标识进行绕过判断
@@ -236,7 +235,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 	if rejectSystemOneOnlyPlatform(c, apiKey, h.errorResponse) {
 		return
 	}
-	if geminiImageGenerationRejected(c, apiKey, nil, reqModel, channelMapping.MappedModel) {
+	if geminiImageGenerationRejected(c, apiKey, nil, reqModel, modelMapping.MappedModel) {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", service.ImageGenerationPermissionMessage())
 		return
 	}
@@ -615,7 +614,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			forceCacheBilling := fs.ForceCacheBillingFor(account.ID)
 			quotaPlatform := service.QuotaPlatform(c.Request.Context(), apiKey)
 			sessionID := service.ExtractClientSessionID(c)
-			channelUsageFields := clientRequestedUsageFields(c, channelMapping, reqModel, result.UpstreamModel)
+			usageModelFields := clientRequestedUsageFields(c, modelMapping, reqModel, result.UpstreamModel)
 			h.submitUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
 				if err := h.gatewayService.RecordUsage(ctx, &service.RecordUsageInput{
 					Result:             result,
@@ -633,7 +632,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					RequestPayloadHash: requestPayloadHash,
 					ForceCacheBilling:  forceCacheBilling,
 					APIKeyService:      h.apiKeyService,
-					ChannelUsageFields: channelUsageFields,
+					UsageModelFields:   usageModelFields,
 				}); err != nil {
 					logger.L().With(
 						zap.String("component", "handler.gateway.messages"),
@@ -707,7 +706,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 		var lastPolicyFailure compositePoolAttemptPolicyFailure
 		retryWithFallback := false
 		schedAPIKey := currentAPIKey
-		schedChannelMapping := channelMapping
+		schedModelMapping := modelMapping
 		schedReqModel := reqModel
 
 		for {
@@ -789,8 +788,8 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			prevQuotaPlatform := service.QuotaPlatform(c.Request.Context(), currentAPIKey)
 			var switchedGroup bool
 			var nextCtx context.Context
-			schedAPIKey, nextCtx, schedChannelMapping, schedReqModel, isPoolRequest, poolDenials, switchedGroup = h.syncSelectionEffectiveGroup(
-				c, currentAPIKey, schedAPIKey, c.Request.Context(), schedChannelMapping, reqModel, schedReqModel, isPoolRequest, poolDenials, selection)
+			schedAPIKey, nextCtx, schedModelMapping, schedReqModel, isPoolRequest, poolDenials, switchedGroup = h.syncSelectionEffectiveGroup(
+				c, currentAPIKey, schedAPIKey, c.Request.Context(), schedModelMapping, reqModel, schedReqModel, isPoolRequest, poolDenials, selection)
 			if switchedGroup && compositeOrPoolDispatchActive(isPoolRequest, schedAPIKey) {
 				bindOpenAIReasoningEffortPolicyForMessagesRequest(c, schedAPIKey, body)
 				if !schedAPIKey.Group.AllowMessagesDispatch {
@@ -835,7 +834,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			// 放在槽位获取前：deny 不占并发槽。generic 循环无 previous_response_id，
 			// 无 pinned 分支；deny 记入 poolDenials 后按 masked 候选池整平台重选，
 			// 候选全部被业务限制时按原语义终止，不误报 model unsupported。
-			attemptPolicy := compositePoolAttemptPolicy{AttemptCtx: c.Request.Context(), Mapping: schedChannelMapping}
+			attemptPolicy := compositePoolAttemptPolicy{AttemptCtx: c.Request.Context(), Mapping: schedModelMapping}
 			isPoolAttempt := false
 			if isPoolRequest && compositePoolAttemptPolicyApplies(c, schedAPIKey) {
 				attemptPolicy = evaluateCompositePoolAttemptPolicyForBillingGroup(
@@ -1042,22 +1041,17 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			// 渠道模型映射只作用于本次账号尝试，避免 failover 后污染原始 ParsedRequest。
 			// 池请求按选中平台的渠道映射（attempt 策略产出，platform-scoped）派生，
 			// 不用 composite 作用域的请求级映射（无 resolved 平台时跨平台行匹配不可靠）。
-			attemptChannelMapping := schedChannelMapping
+			attemptChannelMapping := schedModelMapping
 			if isPoolAttempt {
 				attemptChannelMapping = attemptPolicy.Mapping
 			}
-			billingChannelMapping := resolveBillingChannelMappingForAttempt(currentAPIKey, schedAPIKey, channelMapping, attemptChannelMapping)
+			billingChannelMapping := resolveBillingMappingForAttempt(currentAPIKey, schedAPIKey, modelMapping, attemptChannelMapping)
 			if attemptChannelMapping.Mapped {
 				attemptParsedReq.Model = attemptChannelMapping.MappedModel
 				if err := attemptParsedReq.ReplaceBody(h.gatewayService.ReplaceModelInBody(attemptParsedReq.Body.Bytes(), attemptChannelMapping.MappedModel)); err != nil {
 					h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
 					return
 				}
-			}
-			// Bedrock CC 兼容：清理 body 专有字段 + 过滤 anthropic-beta header，适用于所有转发路径
-			if err := attemptParsedReq.ReplaceBody(h.gatewayService.ApplyBedrockCCCompat(c, attemptParsedReq.Body.Bytes(), attemptParsedReq.Model, account, apiKey.GroupID)); err != nil {
-				h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
-				return
 			}
 			attemptBody := attemptParsedReq.Body.Bytes()
 
@@ -1150,7 +1144,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						QuotaPlatform:      quotaPlatform,
 						PricingAt:          pricingAt,
 						RequestPayloadHash: service.HashUsageRequestPayload(attemptBody),
-						ChannelUsageFields: clientRequestedUsageFields(c, billingChannelMapping, reqModel, delegatedResult.UpstreamModel),
+						UsageModelFields:   clientRequestedUsageFields(c, billingChannelMapping, reqModel, delegatedResult.UpstreamModel),
 						LogComponent:       "handler.gateway.messages",
 					})
 					return
@@ -1186,7 +1180,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					quotaPlatform = service.QuotaPlatform(attemptPolicy.AttemptCtx, currentAPIKey)
 				}
 				sessionID := service.ExtractClientSessionID(c)
-				channelUsageFields := clientRequestedUsageFields(c, billingChannelMapping, reqModel, result.UpstreamModel)
+				usageModelFields := clientRequestedUsageFields(c, billingChannelMapping, reqModel, result.UpstreamModel)
 				h.submitUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
 					if err := h.gatewayService.RecordUsage(ctx, &service.RecordUsageInput{
 						Result:             result,
@@ -1204,7 +1198,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						RequestPayloadHash: requestPayloadHash,
 						ForceCacheBilling:  forceCacheBilling,
 						APIKeyService:      h.apiKeyService,
-						ChannelUsageFields: channelUsageFields,
+						UsageModelFields:   usageModelFields,
 					}); err != nil {
 						logger.L().With(
 							zap.String("component", "handler.gateway.messages"),
@@ -1268,7 +1262,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						currentSubscription = nil
 						isPoolRequest = false
 						poolDenials = newCompositePoolPlatformDenials()
-						channelMapping, _ = h.gatewayService.ResolveChannelMappingAndRestrict(c.Request.Context(), currentAPIKey.GroupID, reqModel)
+						modelMapping = service.ModelMappingResult{MappedModel: reqModel}
 						fallbackUsed = true
 						retryWithFallback = true
 						// 原分组账号已确定性失败（prompt too long），先释放其会话注册再走兜底分组

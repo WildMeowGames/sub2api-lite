@@ -109,9 +109,6 @@ const sections = computed(() => [
   ],
   [
     { path: '/admin/proxies', label: 'nav.proxies', icon: 'server' },
-    { path: '/admin/channels/pricing', label: 'nav.channelPricing', icon: 'calculator' },
-    ...(app.cachedPublicSettings?.channel_monitor_enabled
-      ? [{ path: '/admin/channels/monitor', label: 'nav.channelMonitor', icon: 'chartBar' } as const] : []),
     { path: '/admin/ops', label: 'nav.ops', icon: 'cpu' },
     { path: '/admin/settings', label: 'nav.settings', icon: 'cog' },
   ]

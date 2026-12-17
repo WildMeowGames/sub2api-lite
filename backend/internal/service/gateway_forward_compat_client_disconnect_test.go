@@ -741,7 +741,7 @@ func TestForwardAsCompatStreaming_IdleTimeoutTriggersStreamTimeoutHandling(t *te
 				resp, _ := stallingAnthropicUpstream(t, tc.stream)
 				resp.StatusCode = http.StatusOK
 				repo := &errorPolicyRepoStub{}
-				settings := NewSettingService(&settingRepoStub{values: map[string]string{
+				settings := NewSettingService(&streamTimeoutSettingsStub{values: map[string]string{
 					SettingKeyStreamTimeoutSettings: `{"enabled":true,"action":"temp_unsched","temp_unsched_minutes":1,"threshold_count":1,"threshold_window_minutes":1}`,
 				}}, nil)
 				cfg := rawChatCompletionsTestConfig()
@@ -828,4 +828,19 @@ func TestHandleResponsesStreamingResponse_ClientDisconnectDrainsUpstreamUsage(t 
 	require.Equal(t, 11, result.Usage.CacheReadInputTokens)
 	require.Equal(t, 4, result.Usage.CacheCreationInputTokens)
 	require.NotNil(t, result.FirstTokenMs)
+}
+
+type streamTimeoutSettingsStub struct {
+	SettingRepository
+	values map[string]string
+}
+
+func (s *streamTimeoutSettingsStub) GetValue(_ context.Context, key string) (string, error) {
+	if v, ok := s.values[key]; ok {
+		return v, nil
+	}
+	return "", ErrSettingNotFound
+}
+func (s *streamTimeoutSettingsStub) GetMultiple(_ context.Context, keys []string) (map[string]string, error) {
+	return s.values, nil
 }

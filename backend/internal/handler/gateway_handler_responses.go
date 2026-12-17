@@ -123,8 +123,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 	}
 	c.Request = c.Request.WithContext(requestCtx)
 
-	// 解析渠道级模型映射
-	channelMapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(requestCtx, apiKey.GroupID, reqModel)
+	modelMapping := service.ModelMappingResult{MappedModel: reqModel}
 
 	// Claude Code only restriction: /v1/responses is never a Claude Code
 	// endpoint. With a fallback group the request continues and account selection
@@ -135,7 +134,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 			"This group is restricted to Claude Code clients (/v1/messages only)")
 		return
 	}
-	if geminiImageGenerationRejected(c, apiKey, nil, reqModel, channelMapping.MappedModel) {
+	if geminiImageGenerationRejected(c, apiKey, nil, reqModel, modelMapping.MappedModel) {
 		h.responsesErrorResponse(c, http.StatusBadRequest, "invalid_request_error", service.ImageGenerationPermissionMessage())
 		return
 	}
@@ -248,7 +247,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 	}
 	var lastPolicyFailure compositePoolAttemptPolicyFailure
 	schedAPIKey := apiKey
-	schedChannelMapping := channelMapping
+	schedModelMapping := modelMapping
 	schedReqModel := reqModel
 
 	for {
@@ -316,8 +315,8 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		}
 		prevQuotaPlatform := service.QuotaPlatform(requestCtx, apiKey)
 		var switchedGroup bool
-		schedAPIKey, requestCtx, schedChannelMapping, schedReqModel, isPoolRequest, poolDenials, switchedGroup = h.syncSelectionEffectiveGroup(
-			c, apiKey, schedAPIKey, requestCtx, schedChannelMapping, reqModel, schedReqModel, isPoolRequest, poolDenials, selection)
+		schedAPIKey, requestCtx, schedModelMapping, schedReqModel, isPoolRequest, poolDenials, switchedGroup = h.syncSelectionEffectiveGroup(
+			c, apiKey, schedAPIKey, requestCtx, schedModelMapping, reqModel, schedReqModel, isPoolRequest, poolDenials, selection)
 		if switchedGroup && compositeOrPoolDispatchActive(isPoolRequest, schedAPIKey) {
 			// 跨组降级进入 composite 组（单目标或账号池）前从未做过 previous_response_id 租户校验，
 			// 绝不允许把未校验的 previous_response_id 委派到共享 OpenAI 账号。
@@ -383,7 +382,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		// previous_response_id，无 pinned 分支；deny 记入 poolDenials 后按 masked
 		// 候选池整平台重选，候选全部被业务限制时按原语义终止，不误报 model
 		// unsupported。
-		attemptPolicy := compositePoolAttemptPolicy{AttemptCtx: requestCtx, Mapping: schedChannelMapping}
+		attemptPolicy := compositePoolAttemptPolicy{AttemptCtx: requestCtx, Mapping: schedModelMapping}
 		isPoolAttempt := false
 		if isPoolRequest && compositePoolAttemptPolicyApplies(c, schedAPIKey) {
 			attemptPolicy = evaluateCompositePoolAttemptPolicyForBillingGroup(
@@ -466,11 +465,11 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		writerSizeBeforeForward := c.Writer.Size()
 		// 渠道模型映射只作用于本次账号尝试：池请求按选中平台的渠道映射（attempt
 		// 策略产出，platform-scoped）派生，非池保持请求级映射语义不变。
-		attemptChannelMapping := schedChannelMapping
+		attemptChannelMapping := schedModelMapping
 		if isPoolAttempt {
 			attemptChannelMapping = attemptPolicy.Mapping
 		}
-		billingChannelMapping := resolveBillingChannelMappingForAttempt(apiKey, schedAPIKey, channelMapping, attemptChannelMapping)
+		billingChannelMapping := resolveBillingMappingForAttempt(apiKey, schedAPIKey, modelMapping, attemptChannelMapping)
 		forwardBody := body
 		if attemptChannelMapping.Mapped {
 			forwardBody = h.gatewayService.ReplaceModelInBody(body, attemptChannelMapping.MappedModel)
@@ -565,7 +564,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 				QuotaPlatform:      quotaPlatform,
 				PricingAt:          pricingAt,
 				RequestPayloadHash: service.HashUsageRequestPayload(body),
-				ChannelUsageFields: clientRequestedUsageFields(c, billingChannelMapping, reqModel, delegatedResult.UpstreamModel),
+				UsageModelFields:   clientRequestedUsageFields(c, billingChannelMapping, reqModel, delegatedResult.UpstreamModel),
 				LogComponent:       "handler.gateway.responses",
 			})
 		}
@@ -588,7 +587,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 			}
 			sessionID := service.ExtractClientSessionID(c)
 			stampForwardRequestedReasoningEffort(result, service.RequestedReasoningEffortFromContext(c.Request.Context()))
-			channelUsageFields := clientRequestedUsageFields(c, billingChannelMapping, reqModel, result.UpstreamModel)
+			usageModelFields := clientRequestedUsageFields(c, billingChannelMapping, reqModel, result.UpstreamModel)
 			h.submitUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
 				if err := h.gatewayService.RecordUsage(ctx, &service.RecordUsageInput{
 					Result:             result,
@@ -605,7 +604,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 					RequestPayloadHash: requestPayloadHash,
 					APIKeyService:      h.apiKeyService,
 					SessionID:          sessionID,
-					ChannelUsageFields: channelUsageFields,
+					UsageModelFields:   usageModelFields,
 				}); err != nil {
 					reqLog.Error("gateway.responses.record_usage_failed",
 						zap.Int64("account_id", account.ID),

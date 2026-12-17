@@ -668,7 +668,6 @@ type videoRouteHarness struct {
 
 type videoRouteOptions struct {
 	moderationSvc *service.ContentModerationService
-	channelSvc    *service.ChannelService
 }
 
 func newVideoRouteHarness(t *testing.T, bridgeEnabled bool, groupPlatform string, accounts []service.Account, opts ...videoRouteOptions) *videoRouteHarness {
@@ -733,7 +732,7 @@ func newVideoRouteHarness(t *testing.T, bridgeEnabled bool, groupPlatform string
 	if len(opts) > 0 {
 		opt = opts[0]
 	}
-	pricingResolver := service.NewModelPricingResolver(opt.channelSvc, billingService)
+	pricingResolver := service.NewModelPricingResolver(billingService)
 	billingRaw := &videoRouteBillingCache{}
 	billingCache := service.NewBillingCacheService(billingRaw, nil, nil, nil, nil, nil, cfg, &videoRouteQuotaRepo{})
 	concurrencyRaw := &videoRouteConcurrencyCache{}
@@ -744,13 +743,13 @@ func newVideoRouteHarness(t *testing.T, bridgeEnabled bool, groupPlatform string
 	genericGateway := service.NewGatewayService(
 		accountRepo, groupRepo, nil, nil, nil, nil, rateRepo, nil, cfg, nil,
 		concurrencyService, billingService, nil, billingCache, nil,
-		upstream, deferred, nil, nil, nil, nil, nil, nil, opt.channelSvc, pricingResolver,
+		upstream, deferred, nil, nil, nil, nil, nil, nil, pricingResolver,
 		compositeResolver, nil, nil,
 	)
 	openAIGateway := service.NewOpenAIGatewayService(
 		accountRepo, nil, nil, &videoRouteUserRepo{}, nil, rateRepo, &videoRouteStickyCache{},
 		cfg, nil, concurrencyService, billingService, nil, billingCache, upstream, deferred,
-		nil, nil, pricingResolver, opt.channelSvc, nil, nil, &videoRouteQuotaRepo{},
+		nil, nil, pricingResolver, nil, nil, nil, &videoRouteQuotaRepo{},
 	)
 	t.Cleanup(openAIGateway.CloseOpenAIWSPool)
 
@@ -772,9 +771,8 @@ func newVideoRouteHarness(t *testing.T, bridgeEnabled bool, groupPlatform string
 	RegisterGatewayRoutes(
 		router,
 		handlers,
-		servermiddleware.NewAPIKeyAuthMiddleware(apiKeyService, nil, cfg),
+		servermiddleware.NewAPIKeyAuthMiddleware(apiKeyService, cfg),
 		apiKeyService,
-		nil,
 		nil,
 		nil,
 		compositeResolver,
@@ -971,13 +969,6 @@ func TestGatewayVideoReadEndToEndLifecycleOwnershipAndMixedPool(t *testing.T) {
 
 	// 5. Even if Alice's balance drops to 0, DELETE /v1/files/:file_id succeeds so cleanup never strands quota.
 	h.apiKeyRepo.setBalance("sk-video-alice", 0)
-	wNoBalResp := httptest.NewRecorder()
-	noBalReq := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(videoReqPayload))
-	noBalReq.Header.Set("Content-Type", "application/json")
-	noBalReq.Header.Set("Authorization", "Bearer sk-video-alice")
-	h.router.ServeHTTP(wNoBalResp, noBalReq)
-	require.Equal(t, http.StatusForbidden, wNoBalResp.Code)
-
 	wAliceDel := httptest.NewRecorder()
 	aliceDelReq := httptest.NewRequest(http.MethodDelete, "/v1/files/"+fileID, nil)
 	aliceDelReq.Header.Set("Authorization", "Bearer sk-video-alice")
@@ -1263,82 +1254,6 @@ func (r *videoRouteModerationRepo) UpdateLogEmailSent(context.Context, int64, bo
 
 func (r *videoRouteModerationRepo) ListModerationAccountsByIDs(context.Context, []int64) ([]service.ContentModerationExcludedAccount, error) {
 	return nil, nil
-}
-
-type videoRouteChannelRepo struct {
-	service.ChannelRepository
-	channels  []service.Channel
-	platforms map[int64]string
-}
-
-func (r *videoRouteChannelRepo) ListAll(context.Context) ([]service.Channel, error) {
-	return r.channels, nil
-}
-
-func (r *videoRouteChannelRepo) GetGroupPlatforms(context.Context, []int64) (map[int64]string, error) {
-	return r.platforms, nil
-}
-
-func TestGatewayVideoReadSparkSchedulingAndChannelAliasRestoration(t *testing.T) {
-	// High-priority account 501 maps gpt-5.4 -> gpt-5.3-codex-spark (unsupported for video_read);
-	// lower-priority account 502 maps gpt-5.4 -> gpt-5.4.
-	accSpark := newOAuthVideoTestAccount(501, 1, map[string]any{"gpt-5.4": "gpt-5.3-codex-spark", "gpt-5.3-codex-spark": "gpt-5.3-codex-spark"})
-	accVideo := newOAuthVideoTestAccount(502, 2, map[string]any{"gpt-5.4": "gpt-5.4"})
-
-	chRepo := &videoRouteChannelRepo{
-		channels: []service.Channel{{
-			ID:       1,
-			Name:     "video-ch",
-			Status:   service.StatusActive,
-			GroupIDs: []int64{7100},
-			ModelMapping: map[string]map[string]string{
-				service.PlatformOpenAI: {"video-public-alias": "gpt-5.4"},
-			},
-		}},
-		platforms: map[int64]string{7100: service.PlatformOpenAI},
-	}
-	chSvc := service.NewChannelService(chRepo, nil, nil, nil, nil)
-	h := newVideoRouteHarness(t, true, service.PlatformOpenAI, []service.Account{accSpark, accVideo}, videoRouteOptions{channelSvc: chSvc})
-
-	wUpload := httptest.NewRecorder()
-	h.router.ServeHTTP(wUpload, buildMultipartMP4Request(t, "/v1/files", "sk-video-alice", routeTestMP4Bytes()))
-	require.Equal(t, http.StatusOK, wUpload.Code)
-	fileID := gjson.GetBytes(wUpload.Body.Bytes(), "id").String()
-
-	// Request via public channel alias "video-public-alias": must skip Spark-mapped 501,
-	// execute on 502, and restore "video-public-alias" in the client response body.
-	wResp := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{
-		"model": "video-public-alias",
-		"instructions": "Inspect the uploaded video.",
-		"tools": [{"type": "video_read", "execution": "server"}],
-		"input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Verify frames."}, {"type": "input_video_reference", "execution": "server", "file_id": "`+fileID+`"}]}]
-	}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer sk-video-alice")
-	h.router.ServeHTTP(wResp, req)
-
-	require.Equal(t, http.StatusOK, wResp.Code, "%s", wResp.Body.String())
-	require.Equal(t, "Video verified on account 502", gjson.GetBytes(wResp.Body.Bytes(), "output.1.content.0.text").String())
-	require.Equal(t, "video-public-alias", gjson.GetBytes(wResp.Body.Bytes(), "model").String())
-	for _, call := range h.upstream.snapshot() {
-		require.Equal(t, int64(502), call.accountID, "Spark-mapped account 501 must be excluded before upload")
-	}
-
-	// Direct request for gpt-5.3-codex-spark (only supported by Spark account) must return 400.
-	callsBeforeSpark := len(h.upstream.snapshot())
-	wSpark := httptest.NewRecorder()
-	sparkReq := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{
-		"model": "gpt-5.3-codex-spark",
-		"tools": [{"type": "video_read", "execution": "server"}],
-		"input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Verify frames."}, {"type": "input_video_reference", "execution": "server", "file_id": "`+fileID+`"}]}]
-	}`))
-	sparkReq.Header.Set("Content-Type", "application/json")
-	sparkReq.Header.Set("Authorization", "Bearer sk-video-alice")
-	h.router.ServeHTTP(wSpark, sparkReq)
-	require.Equal(t, http.StatusBadRequest, wSpark.Code, "%s", wSpark.Body.String())
-	require.Contains(t, wSpark.Body.String(), "does not support video_read")
-	require.Len(t, h.upstream.snapshot(), callsBeforeSpark)
 }
 
 func TestGatewayVideoReadAccountOptInCompositeGuardAndStagedDeleteCleanup(t *testing.T) {

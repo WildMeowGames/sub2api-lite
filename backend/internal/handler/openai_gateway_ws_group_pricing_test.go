@@ -107,7 +107,7 @@ func TestOpenAIResponsesWebSocket_GroupRateChangeAppliesToNextTurn(t *testing.T)
 				ingressMode:      mode,
 				apiKeyService:    apiKeyService,
 				apiKeyCredential: wsGroupPricingKey,
-				afterFirstUpstreamRequest: func(*service.ChannelService) error {
+				afterFirstUpstreamRequest: func() error {
 					return repo.adminUpdate(apiKeyService, func(_ *service.APIKey, group *service.Group) { group.RateMultiplier = 0.3 })
 				},
 			})
@@ -134,7 +134,7 @@ func TestOpenAIResponsesWebSocket_GroupRateChangeReachesProfitGateOnNextTurn(t *
 		apiKeyCredential:      wsGroupPricingKey,
 		accountRateMultiplier: &accountRate,
 		// 3.0 → 0.3：账号倍率 1.0 在新售价下已越线，第二个 turn 必须在转发上游前被拒。
-		afterFirstUpstreamRequest: func(*service.ChannelService) error {
+		afterFirstUpstreamRequest: func() error {
 			return repo.adminUpdate(apiKeyService, func(_ *service.APIKey, group *service.Group) { group.RateMultiplier = 0.3 })
 		},
 		secondTurnCloseExpected: true,
@@ -151,7 +151,7 @@ func TestOpenAIResponsesWebSocket_KeyMovedToAnotherGroupKeepsConnectionGroup(t *
 		secondPayload:    wsGroupPricingSecond,
 		apiKeyService:    apiKeyService,
 		apiKeyCredential: wsGroupPricingKey,
-		afterFirstUpstreamRequest: func(*service.ChannelService) error {
+		afterFirstUpstreamRequest: func() error {
 			return repo.adminUpdate(apiKeyService, func(apiKey *service.APIKey, group *service.Group) {
 				other := wsGroupPricingGroupID + 1
 				apiKey.GroupID = &other
@@ -174,7 +174,7 @@ func TestOpenAIResponsesWebSocket_FailedKeyRefreshKeepsConnectionGroup(t *testin
 		secondPayload:    wsGroupPricingSecond,
 		apiKeyService:    apiKeyService,
 		apiKeyCredential: wsGroupPricingKey,
-		afterFirstUpstreamRequest: func(*service.ChannelService) error {
+		afterFirstUpstreamRequest: func() error {
 			return repo.adminUpdate(apiKeyService, func(_ *service.APIKey, group *service.Group) {
 				group.RateMultiplier = 0.3
 				repo.err = errors.New("auth store unavailable")

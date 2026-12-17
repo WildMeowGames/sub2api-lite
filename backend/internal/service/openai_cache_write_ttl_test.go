@@ -38,12 +38,9 @@ func TestOpenAICacheWriteTTLRecordUsage(t *testing.T) {
 				usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
 				userRepo := &openAIRecordUsageUserRepoStub{}
 				svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, &openAIRecordUsageSubRepoStub{}, nil)
-				var pricing ChannelModelPricing
+				var pricing GroupModelPricing
 				require.NoError(t, json.Unmarshal([]byte(`{"platform":"openai","models":["gpt-6-luna"],"billing_mode":"token","input_price":0.00000065,"output_price":0.00000325,"cache_write_price":0.0000008125,"cache_write_12h_price":0.000001625,"cache_read_price":0.000000065}`), &pricing))
-				channel := Channel{ID: 1, Status: StatusActive, GroupIDs: []int64{groupID}, ModelPricing: []ChannelModelPricing{pricing}, ApplyPricingToAccountStats: true}
-				svc.channelService = &ChannelService{}
-				svc.channelService.cache.Store(populateChannelCache([]Channel{channel}, map[int64]string{groupID: PlatformOpenAI}))
-				svc.resolver = NewModelPricingResolver(svc.channelService, svc.billingService)
+				svc.resolver = NewModelPricingResolver(svc.billingService)
 				svc.cfg.Gateway.MaxLineSize = defaultMaxLineSize
 				account := &Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
 				response := fmt.Sprintf(`{"id":"resp_ttl","object":"response","model":"gpt-6-luna","status":"completed","output":[],"usage":{"input_tokens":2402,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":2399,"cache_write_tokens_details":{"ttl_30m_tokens":%d,"ttl_12h_tokens":%d}},"output_tokens":5,"total_tokens":2407}}`, tc.short, tc.long)
@@ -78,9 +75,9 @@ func TestOpenAICacheWriteTTLRecordUsage(t *testing.T) {
 				require.NotNil(t, usage)
 				err := svc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
 					Result: &OpenAIForwardResult{RequestID: "resp_ttl", Model: "gpt-6-luna", Usage: *usage, Stream: stream},
-					APIKey: &APIKey{ID: 1, GroupID: i64p(groupID), Group: &Group{ID: groupID, Platform: PlatformOpenAI, RateMultiplier: 0.5}},
+					APIKey: &APIKey{ID: 1, GroupID: i64p(groupID), Group: &Group{ModelPricing: []GroupModelPricing{pricing}, ID: groupID, Platform: PlatformOpenAI, RateMultiplier: 0.5}},
 					User:   &User{ID: 1}, Account: account,
-					ChannelUsageFields: ChannelUsageFields{OriginalModel: "gpt-6-luna", BillingModelSource: BillingModelSourceRequested},
+					UsageModelFields: UsageModelFields{OriginalModel: "gpt-6-luna", BillingModelSource: BillingModelSourceRequested},
 				})
 				require.NoError(t, err)
 				log := usageRepo.lastLog
@@ -98,7 +95,9 @@ func TestOpenAICacheWriteTTLRecordUsage(t *testing.T) {
 				assert.InDelta(t, totalCost*0.5, log.ActualCost, 1e-12)
 				assert.InDelta(t, totalCost*0.5, userRepo.lastAmount, 1e-12)
 				require.NotNil(t, log.AccountStatsCost)
-				assert.InDelta(t, totalCost, *log.AccountStatsCost, 1e-12)
+				catalogCost := tryModelFilePricing(svc.billingService, "gpt-6-luna", usage.billingUsageTokens(), "", time.Time{}, true)
+				require.NotNil(t, catalogCost)
+				assert.InDelta(t, *catalogCost, *log.AccountStatsCost, 1e-12)
 			})
 		}
 	}
@@ -159,13 +158,6 @@ func TestCacheWriteTTLProjectionAndPricingCoexist(t *testing.T) {
 			}
 			service := &BillingService{}
 			require.Equal(t, test.cost*2, service.computeCacheCreationCost(pricing, tokens, 3, 2))
-			statsCost := calculateTokenStatsCost(&ChannelModelPricing{
-				CacheWritePrice:    float64Ptr(2),
-				CacheWrite1hPrice:  float64Ptr(4),
-				CacheWrite12hPrice: float64Ptr(7),
-			}, tokens)
-			require.NotNil(t, statsCost)
-			require.Equal(t, test.statsCost, *statsCost)
 		})
 	}
 }
@@ -201,7 +193,7 @@ func TestOpenAICacheWriteTTLPrices(t *testing.T) {
 	})
 	t.Run("legacy flat channel price", func(t *testing.T) {
 		p := *base
-		applyChannelTokenPriceOverrides(&p, &ChannelModelPricing{CacheWritePrice: float64Ptr(0.8125e-6)})
+		applyTokenPriceOverrides(&p, &GroupModelPricing{CacheWritePrice: float64Ptr(0.8125e-6)})
 		cost := service.computeTokenBreakdown(&p, tokens, 1, "", false)
 		require.InDelta(t, 2399*0.8125e-6, cost.CacheCreationCost, 1e-12)
 	})
@@ -211,7 +203,7 @@ func TestOpenAICacheWriteTTLPrices(t *testing.T) {
 	}{{"default", 1}, {"fast", 2}, {"flex", 0.5}} {
 		t.Run(tier.name+"/long context and group rate", func(t *testing.T) {
 			p := *base
-			applyChannelTokenPriceOverrides(&p, &ChannelModelPricing{
+			applyTokenPriceOverrides(&p, &GroupModelPricing{
 				InputPrice: float64Ptr(0.65e-6), OutputPrice: float64Ptr(3.25e-6),
 				CacheWritePrice: float64Ptr(0.8125e-6), CacheWrite12hPrice: float64Ptr(1.625e-6),
 			})
@@ -233,35 +225,28 @@ func TestOpenAICacheWriteTTLPrices(t *testing.T) {
 	})
 	t.Run("explicit free 12h", func(t *testing.T) {
 		p := *base
-		applyChannelTokenPriceOverrides(&p, &ChannelModelPricing{CacheWritePrice: float64Ptr(1e-6), CacheWrite12hPrice: float64Ptr(0)})
+		applyTokenPriceOverrides(&p, &GroupModelPricing{CacheWritePrice: float64Ptr(1e-6), CacheWrite12hPrice: float64Ptr(0)})
 		cost := service.computeTokenBreakdown(&p, tokens, 1, "", false)
 		require.InDelta(t, 9e-6, cost.CacheCreationCost, 1e-12)
 	})
 	t.Run("explicit free 30m with fast 12h", func(t *testing.T) {
 		p := *base
-		applyChannelTokenPriceOverrides(&p, &ChannelModelPricing{InputPrice: float64Ptr(0), CacheWritePrice: float64Ptr(0), CacheWrite12hPrice: float64Ptr(2e-6)})
+		applyTokenPriceOverrides(&p, &GroupModelPricing{InputPrice: float64Ptr(0), CacheWritePrice: float64Ptr(0), CacheWrite12hPrice: float64Ptr(2e-6)})
 		cost := service.computeTokenBreakdown(&p, tokens, 1, "fast", false)
 		require.InDelta(t, 2390*4e-6, cost.CacheCreationCost, 1e-12)
 	})
 	t.Run("missing TTL does not infer a 12h write", func(t *testing.T) {
 		p := *base
-		applyChannelTokenPriceOverrides(&p, &ChannelModelPricing{CacheWritePrice: float64Ptr(1e-6), CacheWrite12hPrice: float64Ptr(2e-6)})
+		applyTokenPriceOverrides(&p, &GroupModelPricing{CacheWritePrice: float64Ptr(1e-6), CacheWrite12hPrice: float64Ptr(2e-6)})
 		cost := service.computeTokenBreakdown(&p, UsageTokens{CacheCreationTokens: 2399}, 1, "", false)
 		require.InDelta(t, 2399e-6, cost.CacheCreationCost, 1e-12)
 	})
 	t.Run("interval scales both write rates", func(t *testing.T) {
 		p := *base
-		applyChannelTokenPriceOverrides(&p, &ChannelModelPricing{CacheWritePrice: float64Ptr(1e-6), CacheWrite12hPrice: float64Ptr(2e-6)})
+		applyTokenPriceOverrides(&p, &GroupModelPricing{CacheWritePrice: float64Ptr(1e-6), CacheWrite12hPrice: float64Ptr(2e-6)})
 		iv := intervalToModelPricing(&PricingInterval{CacheWriteMultiplier: float64Ptr(3)}, &p, nil)
 		cost := service.computeTokenBreakdown(iv, tokens, 1, "fast", false)
 		require.InDelta(t, (9*1e-6+2390*2e-6)*3*2, cost.CacheCreationCost, 1e-12)
 		require.InDelta(t, 2e-6, *p.CacheCreation12hPricePerToken, 1e-12, "the shared base price is immutable")
-	})
-	t.Run("account stats custom TTL prices", func(t *testing.T) {
-		cost := calculateStatsCost(&ChannelModelPricing{
-			BillingMode: BillingModeToken, CacheWritePrice: float64Ptr(1e-6), CacheWrite12hPrice: float64Ptr(2e-6),
-		}, tokens, 1)
-		require.NotNil(t, cost)
-		require.InDelta(t, 9e-6+2390*2e-6, *cost, 1e-12)
 	})
 }

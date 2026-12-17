@@ -6,7 +6,7 @@ import AppSidebar from '../AppSidebar.vue'
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ path: '/' }) }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({
-  sidebarCollapsed: false, mobileOpen: false, cachedPublicSettings: { channel_monitor_enabled: true }
+  sidebarCollapsed: false, mobileOpen: false
 }) }))
 
 describe('personal navigation', () => {
@@ -18,7 +18,7 @@ describe('personal navigation', () => {
     const links = view.findAll('nav a')
     expect(links.map(link => link.attributes('href'))).toEqual([
       '/', '/admin/accounts', '/admin/groups', '/keys', '/usage', '/admin/proxies',
-      '/admin/channels/pricing', '/admin/channels/monitor', '/admin/ops', '/admin/settings'
+      '/admin/ops', '/admin/settings'
     ])
     expect(links[0].text()).toContain('nav.dashboard')
     expect(links[0].classes()).toContain('sidebar-link-active')

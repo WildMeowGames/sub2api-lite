@@ -748,16 +748,16 @@ func (s *OpenAIGatewayService) ForwardImages(
 	account *Account,
 	body []byte,
 	parsed *OpenAIImagesRequest,
-	channelMappedModel string,
+	mappedModel string,
 ) (*OpenAIForwardResult, error) {
 	if parsed == nil {
 		return nil, fmt.Errorf("parsed images request is required")
 	}
 	switch account.Type {
 	case AccountTypeAPIKey:
-		return s.forwardOpenAIImagesAPIKey(ctx, c, account, body, parsed, channelMappedModel)
+		return s.forwardOpenAIImagesAPIKey(ctx, c, account, body, parsed, mappedModel)
 	case AccountTypeOAuth, AccountTypeSetupToken:
-		return s.forwardOpenAIImagesOAuth(ctx, c, account, parsed, channelMappedModel)
+		return s.forwardOpenAIImagesOAuth(ctx, c, account, parsed, mappedModel)
 	default:
 		return nil, fmt.Errorf("unsupported account type: %s", account.Type)
 	}
@@ -769,11 +769,11 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesAPIKey(
 	account *Account,
 	body []byte,
 	parsed *OpenAIImagesRequest,
-	channelMappedModel string,
+	mappedModel string,
 ) (*OpenAIForwardResult, error) {
 	startTime := time.Now()
 	requestModel := strings.TrimSpace(parsed.Model)
-	if mapped := strings.TrimSpace(channelMappedModel); mapped != "" {
+	if mapped := strings.TrimSpace(mappedModel); mapped != "" {
 		requestModel = mapped
 	}
 	if err := validateCompatibleImagesModel(requestModel); err != nil {

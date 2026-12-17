@@ -115,31 +115,6 @@ func TestOpenAIResponsesWebSocket_CompositeModelSwitchRequiresReconnect(t *testi
 	}
 }
 
-func TestOpenAIResponsesWebSocket_CompositeChannelBilling(t *testing.T) {
-	for _, source := range []string{service.BillingModelSourceRequested, service.BillingModelSourceChannelMapped, service.BillingModelSourceUpstream} {
-		t.Run(source, func(t *testing.T) {
-			got := runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
-				firstPayload:      `{"type":"response.create","model":"gpt-5.6-sol"}`,
-				secondPayload:     `{"type":"response.create","model":"gpt-5.6-sol"}`,
-				group:             compositeWSGroup("gpt-5.6-sol"),
-				compositeResolver: service.NewCompositeRouteResolver(&compositeWSRouteRepo{routes: []service.CompositeModelRoute{{PublicModel: "gpt-5.6-sol", MatchType: service.CompositeRouteMatchExact, TargetPlatform: service.PlatformOpenAI, Endpoint: service.CompositeRouteEndpointResponses, UpstreamModel: "route-target"}}}),
-				channelMapping:    map[string]string{"route-target": "gpt-5.4"}, billingModelSource: source,
-				accountModelMapping: map[string]any{"gpt-5.4": "gpt-5.4"},
-			})
-			for i, log := range got.logs {
-				require.Equal(t, "gpt-5.4", gjson.GetBytes(got.upstreamPayloads[i], "model").String())
-				require.Equal(t, "gpt-5.6-sol", log.RequestedModel)
-				require.Equal(t, "gpt-5.6-sol", log.Model)
-				if source == service.BillingModelSourceRequested {
-					require.InDelta(t, 40e-6, log.TotalCost, 1e-12)
-				} else {
-					require.InDelta(t, 20e-6, log.TotalCost, 1e-12)
-				}
-			}
-		})
-	}
-}
-
 func TestOpenAIResponsesWebSocket_CompositeDetectorFallback(t *testing.T) {
 	got := runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
 		firstPayload: `{"type":"response.create","model":"gpt-5.4"}`, group: compositeWSGroup(),

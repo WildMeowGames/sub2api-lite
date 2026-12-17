@@ -61,10 +61,9 @@ func TestGatewayServiceRecordUsage_ResponseModelBillsCheaperResponseModel(t *tes
 		APIKey:  &APIKey{ID: 501, Quota: 100},
 		User:    &User{ID: 601},
 		Account: &Account{ID: 701},
-		ChannelUsageFields: ChannelUsageFields{
-			ChannelID:          9,
+		UsageModelFields: UsageModelFields{
 			OriginalModel:      pricier,
-			ChannelMappedModel: pricier,
+			MappedModel:        pricier,
 			BillingModelSource: BillingModelSourceResponse,
 		},
 	})
@@ -101,10 +100,9 @@ func TestGatewayServiceRecordUsage_ResponseModelRejectsPricierResponseModel(t *t
 		APIKey:  &APIKey{ID: 501, Quota: 100},
 		User:    &User{ID: 601},
 		Account: &Account{ID: 701},
-		ChannelUsageFields: ChannelUsageFields{
-			ChannelID:          9,
+		UsageModelFields: UsageModelFields{
 			OriginalModel:      cheaper,
-			ChannelMappedModel: cheaper,
+			MappedModel:        cheaper,
 			BillingModelSource: BillingModelSourceResponse,
 		},
 	})
@@ -165,10 +163,9 @@ func TestGatewayServiceRecordUsage_ResponseModelSafeFallbacks(t *testing.T) {
 				APIKey:  &APIKey{ID: 501, Quota: 100},
 				User:    &User{ID: 601},
 				Account: &Account{ID: 701},
-				ChannelUsageFields: ChannelUsageFields{
-					ChannelID:          9,
+				UsageModelFields: UsageModelFields{
 					OriginalModel:      pricier,
-					ChannelMappedModel: pricier,
+					MappedModel:        pricier,
 					BillingModelSource: tt.source,
 				},
 			})
@@ -202,10 +199,9 @@ func TestOpenAIGatewayServiceRecordUsage_ResponseModelBillsCheaperResponseModel(
 		APIKey:  &APIKey{ID: 10},
 		User:    &User{ID: 20},
 		Account: &Account{ID: 30},
-		ChannelUsageFields: ChannelUsageFields{
-			ChannelID:          9,
+		UsageModelFields: UsageModelFields{
 			OriginalModel:      pricier,
-			ChannelMappedModel: pricier,
+			MappedModel:        pricier,
 			BillingModelSource: BillingModelSourceResponse,
 		},
 	})
@@ -242,10 +238,9 @@ func TestOpenAIGatewayServiceRecordUsage_ResponseModelRejectsPricierResponseMode
 		APIKey:  &APIKey{ID: 10},
 		User:    &User{ID: 20},
 		Account: &Account{ID: 30},
-		ChannelUsageFields: ChannelUsageFields{
-			ChannelID:          9,
+		UsageModelFields: UsageModelFields{
 			OriginalModel:      cheaper,
-			ChannelMappedModel: cheaper,
+			MappedModel:        cheaper,
 			BillingModelSource: BillingModelSourceResponse,
 		},
 	})
@@ -307,10 +302,9 @@ func TestOpenAIGatewayServiceRecordUsage_ResponseModelSafeFallbacks(t *testing.T
 				APIKey:  &APIKey{ID: 10},
 				User:    &User{ID: 20},
 				Account: &Account{ID: 30},
-				ChannelUsageFields: ChannelUsageFields{
-					ChannelID:          9,
+				UsageModelFields: UsageModelFields{
 					OriginalModel:      pricier,
-					ChannelMappedModel: pricier,
+					MappedModel:        pricier,
 					BillingModelSource: tt.source,
 				},
 			})
@@ -405,10 +399,9 @@ func TestGatewayServiceRecordUsage_ResponseModelRejectsUnidentifiedFamilyName(t 
 		APIKey:  &APIKey{ID: 501, Quota: 100},
 		User:    &User{ID: 601},
 		Account: &Account{ID: 701},
-		ChannelUsageFields: ChannelUsageFields{
-			ChannelID:          9,
+		UsageModelFields: UsageModelFields{
 			OriginalModel:      anthropicPriceyFixtureModel,
-			ChannelMappedModel: anthropicPriceyFixtureModel,
+			MappedModel:        anthropicPriceyFixtureModel,
 			BillingModelSource: BillingModelSourceResponse,
 		},
 	})
@@ -444,10 +437,9 @@ func TestOpenAIGatewayServiceRecordUsage_ResponseModelRejectsUnidentifiedFamilyN
 		APIKey:  &APIKey{ID: 10},
 		User:    &User{ID: 20},
 		Account: &Account{ID: 30},
-		ChannelUsageFields: ChannelUsageFields{
-			ChannelID:          9,
+		UsageModelFields: UsageModelFields{
 			OriginalModel:      openAIPriceyFixtureModel,
-			ChannelMappedModel: openAIPriceyFixtureModel,
+			MappedModel:        openAIPriceyFixtureModel,
 			BillingModelSource: BillingModelSourceResponse,
 		},
 	})
@@ -532,10 +524,9 @@ func TestGatewayServiceRecordUsage_ResponseModelSkippedForSearchSurchargedReques
 		APIKey:  &APIKey{ID: 501, Quota: 100},
 		User:    &User{ID: 601},
 		Account: &Account{ID: 701},
-		ChannelUsageFields: ChannelUsageFields{
-			ChannelID:          9,
+		UsageModelFields: UsageModelFields{
 			OriginalModel:      pricier,
-			ChannelMappedModel: pricier,
+			MappedModel:        pricier,
 			BillingModelSource: BillingModelSourceResponse,
 		},
 	})
@@ -572,10 +563,9 @@ func TestOpenAIGatewayServiceRecordUsage_ResponseModelSkippedForSearchSurcharged
 		APIKey:  &APIKey{ID: 10},
 		User:    &User{ID: 20},
 		Account: &Account{ID: 30},
-		ChannelUsageFields: ChannelUsageFields{
-			ChannelID:          9,
+		UsageModelFields: UsageModelFields{
 			OriginalModel:      pricier,
-			ChannelMappedModel: pricier,
+			MappedModel:        pricier,
 			BillingModelSource: BillingModelSourceResponse,
 		},
 	})
@@ -608,10 +598,9 @@ func TestGrokResponseAuditDefaultSourceKeepsCost(t *testing.T) {
 			APIKey:  &APIKey{ID: 10},
 			User:    &User{ID: 20},
 			Account: &Account{ID: 30, Platform: PlatformGrok},
-			ChannelUsageFields: ChannelUsageFields{
-				ChannelID:          9,
+			UsageModelFields: UsageModelFields{
 				OriginalModel:      "grok-4.7",
-				ChannelMappedModel: "grok-4.7",
+				MappedModel:        "grok-4.7",
 				BillingModelSource: source,
 			},
 		})
@@ -660,10 +649,9 @@ func TestGrokResponseAuditResponseModelRejectsUnknownHigherAndConflict(t *testin
 			APIKey:  &APIKey{ID: 10},
 			User:    &User{ID: 20},
 			Account: &Account{ID: 30, Platform: PlatformGrok},
-			ChannelUsageFields: ChannelUsageFields{
-				ChannelID:          9,
+			UsageModelFields: UsageModelFields{
 				OriginalModel:      baseline,
-				ChannelMappedModel: baseline,
+				MappedModel:        baseline,
 				BillingModelSource: BillingModelSourceResponse,
 			},
 		})
@@ -711,13 +699,11 @@ func TestGrokResponseAuditResponseModelRejectsUnknownHigherAndConflict(t *testin
 }
 
 func TestToUsageFields_ResponseModelSourcePassesThrough(t *testing.T) {
-	r := ChannelMappingResult{
+	r := ModelMappingResult{
 		MappedModel:        "claude-fable-5",
-		ChannelID:          4,
 		Mapped:             false,
 		BillingModelSource: BillingModelSourceResponse,
 	}
 	fields := r.ToUsageFields("claude-fable-5", "claude-fable-5")
-	require.Equal(t, int64(4), fields.ChannelID)
 	require.Equal(t, BillingModelSourceResponse, fields.BillingModelSource)
 }

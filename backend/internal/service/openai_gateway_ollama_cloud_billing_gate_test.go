@@ -41,18 +41,6 @@ func TestFilterCNProviderBillingModelCandidates_OllamaCloud(t *testing.T) {
 		[]string{"totally-unpriced-model"})
 	require.Equal(t, []string{"totally-unpriced-model"}, unpriced)
 
-	// 既有豁免语义回归：运营者显式配置 claude 渠道价时 claude 名保留。
-	const groupID = int64(778)
-	svcWithChannel := &OpenAIGatewayService{billingService: NewBillingService(nil, nil)}
-	svcWithChannel.channelService = newChannelServiceWithPricings(groupID, []ChannelModelPricing{
-		tokenPricingForModels([]string{"claude-sonnet-4-5"}, 3.0),
-	})
-	svcWithChannel.resolver = NewModelPricingResolver(svcWithChannel.channelService, svcWithChannel.billingService)
-	apiKeyWithGroup := &APIKey{Group: &Group{ID: groupID, Platform: PlatformOllamaCloud}}
-	kept := svcWithChannel.filterCNProviderBillingModelCandidates(context.Background(), ollamaAccount, apiKeyWithGroup,
-		[]string{"claude-sonnet-4-5", "gpt-oss:120b-cloud"})
-	require.Equal(t, []string{"claude-sonnet-4-5", "gpt-oss:120b-cloud"}, kept,
-		"显式渠道定价的 claude-* 候选必须保留（既有豁免语义）")
 }
 
 // 请求期定价预检（openai_gateway_ollama_cloud_pricing_preflight.go）成为 ollama_cloud

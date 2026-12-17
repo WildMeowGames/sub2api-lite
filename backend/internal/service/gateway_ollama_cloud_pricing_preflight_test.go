@@ -17,7 +17,7 @@ import (
 func TestGenericGatewayOllamaCloudPricingPreflight(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	billing := NewBillingService(&config.Config{}, nil)
-	svc := &GatewayService{resolver: NewModelPricingResolver(nil, billing)}
+	svc := &GatewayService{resolver: NewModelPricingResolver(billing)}
 	ollama := &Account{ID: 9, Platform: PlatformOllamaCloud, Type: AccountTypeAPIKey,
 		Credentials: map[string]any{"api_key": "sk-ollama"}}
 

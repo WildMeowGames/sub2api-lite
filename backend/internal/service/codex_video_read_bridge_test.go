@@ -41,24 +41,6 @@ func testVideoMP4Bytes() []byte {
 	return bytes.Join([][]byte{ftyp, moov, mdat}, nil)
 }
 
-type videoBridgeTestChannelRepo struct {
-	ChannelRepository
-	channels  []Channel
-	platforms map[int64]string
-	listErr   error
-}
-
-func (r *videoBridgeTestChannelRepo) ListAll(context.Context) ([]Channel, error) {
-	if r.listErr != nil {
-		return nil, r.listErr
-	}
-	return r.channels, nil
-}
-
-func (r *videoBridgeTestChannelRepo) GetGroupPlatforms(context.Context, []int64) (map[int64]string, error) {
-	return r.platforms, nil
-}
-
 type videoBridgeTestAccountRepo struct {
 	AccountRepository
 	accounts            []Account
@@ -321,28 +303,13 @@ func TestCodexVideoReadBridgeFeatureGatePrecedence(t *testing.T) {
 		Group:   &Group{ID: groupID, Platform: PlatformAnthropic},
 	}
 
-	makeService := func(global bool, channelOverride *bool, accounts []Account) *OpenAIGatewayService {
+	makeService := func(global bool, accounts []Account) *OpenAIGatewayService {
 		cfg := &config.Config{}
 		cfg.Gateway.CodexVideoReadBridgeEnabled = global
 
-		var channelSvc *ChannelService
-		if channelOverride != nil {
-			channelSvc = NewChannelService(&videoBridgeTestChannelRepo{
-				channels: []Channel{{
-					ID:       1,
-					Status:   StatusActive,
-					GroupIDs: []int64{groupID},
-					FeaturesConfig: map[string]any{
-						"codex_video_read_bridge": *channelOverride,
-					},
-				}},
-				platforms: map[int64]string{groupID: PlatformOpenAI},
-			}, nil, nil, nil, nil)
-		}
 		return &OpenAIGatewayService{
-			cfg:            cfg,
-			channelService: channelSvc,
-			accountRepo:    &videoBridgeTestAccountRepo{accounts: accounts},
+			cfg:         cfg,
+			accountRepo: &videoBridgeTestAccountRepo{accounts: accounts},
 		}
 	}
 
@@ -367,36 +334,26 @@ func TestCodexVideoReadBridgeFeatureGatePrecedence(t *testing.T) {
 	}
 
 	t.Run("default global false", func(t *testing.T) {
-		svc := makeService(false, nil, nil)
+		svc := makeService(false, nil)
 		require.False(t, svc.IsCodexVideoReadBridgeEnabled(ctx, oauthAccount(nil), openAIKey))
 		require.False(t, svc.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, openAIKey))
 	})
 
 	t.Run("global true", func(t *testing.T) {
-		svc := makeService(true, nil, nil)
+		svc := makeService(true, nil)
 		require.True(t, svc.IsCodexVideoReadBridgeEnabled(ctx, oauthAccount(nil), openAIKey))
 		require.True(t, svc.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, openAIKey))
 		require.False(t, svc.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, anthropicKey))
 	})
 
-	t.Run("channel override beats global", func(t *testing.T) {
-		svcEnable := makeService(false, boolPtr(true), nil)
-		require.True(t, svcEnable.IsCodexVideoReadBridgeEnabled(ctx, oauthAccount(nil), openAIKey))
-		require.True(t, svcEnable.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, openAIKey))
-
-		svcDisable := makeService(true, boolPtr(false), nil)
-		require.False(t, svcDisable.IsCodexVideoReadBridgeEnabled(ctx, oauthAccount(nil), openAIKey))
-		require.False(t, svcDisable.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, openAIKey))
-	})
-
-	t.Run("account override beats channel and global", func(t *testing.T) {
+	t.Run("account override beats global", func(t *testing.T) {
 		optInAcc := *oauthAccount(boolPtr(true))
-		svc := makeService(false, boolPtr(false), []Account{optInAcc})
+		svc := makeService(false, []Account{optInAcc})
 		require.True(t, svc.IsCodexVideoReadBridgeEnabled(ctx, &optInAcc, openAIKey))
 		require.True(t, svc.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, openAIKey))
 
 		optOutAcc := *oauthAccount(boolPtr(false))
-		svcGlobalOn := makeService(true, boolPtr(true), []Account{optOutAcc})
+		svcGlobalOn := makeService(true, []Account{optOutAcc})
 		require.False(t, svcGlobalOn.IsCodexVideoReadBridgeEnabled(ctx, &optOutAcc, openAIKey))
 	})
 
@@ -411,7 +368,7 @@ func TestCodexVideoReadBridgeFeatureGatePrecedence(t *testing.T) {
 			Credentials: map[string]any{"api_key": "sk-test"},
 			Extra:       map[string]any{"codex_video_read_bridge": true},
 		}
-		svc := makeService(false, nil, []Account{apiKeyAcc})
+		svc := makeService(false, []Account{apiKeyAcc})
 		require.False(t, svc.IsCodexVideoReadBridgeEnabledForAPIKey(ctx, openAIKey))
 	})
 }
@@ -826,20 +783,10 @@ func TestForwardOpenAICodexVideoReadRejectsIneligibleBeforeUpload(t *testing.T) 
 	})
 }
 
-func TestCodexVideoReadBridgeChannelErrorFailsClosedAndRateLimitPreservesOptIn(t *testing.T) {
+func TestCodexVideoReadBridgeRateLimitPreservesOptIn(t *testing.T) {
 	gid := int64(501)
 	group := &Group{ID: gid, Platform: PlatformOpenAI, Status: StatusActive}
 	apiKey := &APIKey{ID: 1, GroupID: &gid, Group: group}
-
-	t.Run("channel lookup error fails closed even when global flag is true", func(t *testing.T) {
-		cfg := &config.Config{}
-		cfg.Gateway.CodexVideoReadBridgeEnabled = true
-		chSvc := NewChannelService(&videoBridgeTestChannelRepo{listErr: errors.New("db down")}, nil, nil, nil, nil)
-		svc := &OpenAIGatewayService{cfg: cfg, channelService: chSvc}
-
-		require.False(t, svc.IsCodexVideoReadBridgeEnabled(context.Background(), nil, apiKey))
-		require.False(t, svc.IsCodexVideoReadBridgeEnabledForAPIKey(context.Background(), apiKey))
-	})
 
 	t.Run("transient rate limit on opted-in account keeps api-key feature gate enabled", func(t *testing.T) {
 		cfg := &config.Config{}
@@ -1267,82 +1214,6 @@ func TestCodexVideoReadBridgeRound2Regressions(t *testing.T) {
 		require.Equal(t, 2, repo.listCandidatesCalls)
 	})
 
-	t.Run("composite pool channel mapping resolves Spark before candidate filtering", func(t *testing.T) {
-		gid := int64(620)
-		chRepo := &videoBridgeTestChannelRepo{
-			channels: []Channel{{
-				ID:       1,
-				Name:     "pool-ch",
-				Status:   StatusActive,
-				GroupIDs: []int64{gid},
-				ModelMapping: map[string]map[string]string{
-					PlatformOpenAI: {
-						"pool-public-video": "gpt-5.3-codex-spark",
-						"gpt-5.4":           "gpt-5.3-codex-spark",
-					},
-				},
-			}},
-			platforms: map[int64]string{gid: PlatformComposite},
-		}
-		chSvc := NewChannelService(chRepo, nil, nil, nil, nil)
-		accSparkViaChannelAlias := Account{
-			ID:          21,
-			Platform:    PlatformOpenAI,
-			Type:        AccountTypeOAuth,
-			Status:      StatusActive,
-			Schedulable: true,
-			GroupIDs:    []int64{gid},
-			Credentials: map[string]any{
-				"access_token":       "tok",
-				"chatgpt_account_id": "acct_21",
-				"model_mapping":      map[string]any{"pool-public-video": "gpt-5.4"},
-			},
-		}
-		accSparkViaChannelNative := Account{
-			ID:          22,
-			Platform:    PlatformOpenAI,
-			Type:        AccountTypeOAuth,
-			Status:      StatusActive,
-			Schedulable: true,
-			GroupIDs:    []int64{gid},
-			Credentials: map[string]any{
-				"access_token":       "tok2",
-				"chatgpt_account_id": "acct_22",
-			},
-		}
-		cfg := &config.Config{}
-		cfg.Gateway.CodexVideoReadBridgeEnabled = true
-		svc := &OpenAIGatewayService{
-			cfg:            cfg,
-			channelService: chSvc,
-			accountRepo:    &videoBridgeTestAccountRepo{accounts: []Account{accSparkViaChannelAlias, accSparkViaChannelNative}},
-		}
-
-		poolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformOpenAI, PlatformAnthropic})
-		poolCtx = svc.withOpenAIVideoSchedulingChannelContext(poolCtx, &gid)
-
-		require.True(t, isOpenAIVideoReadModelUnsupportedForAccount(poolCtx, nil, nil, &accSparkViaChannelAlias, "pool-public-video"))
-		reason := openAICompatibleAccountEligibilityFailureReasonBeforeProfit(
-			poolCtx, &accSparkViaChannelAlias, PlatformOpenAI, "pool-public-video", false, OpenAIEndpointCapabilityCodexVideoRead,
-		)
-		require.Equal(t, "video_read_spark_unsupported", reason)
-
-		require.True(t, isOpenAIVideoReadModelUnsupportedForAccount(poolCtx, nil, nil, &accSparkViaChannelNative, "gpt-5.4"))
-		nativeReason := openAICompatibleAccountEligibilityFailureReasonBeforeProfit(
-			poolCtx, &accSparkViaChannelNative, PlatformOpenAI, "gpt-5.4", false, OpenAIEndpointCapabilityCodexVideoRead,
-		)
-		require.Equal(t, "video_read_spark_unsupported", nativeReason)
-
-		apiKey := &APIKey{ID: 2, GroupID: &gid, Group: &Group{ID: gid, Platform: PlatformComposite}}
-		sparkModel, unsupported := svc.OpenAIVideoReadSparkModelUnsupported(poolCtx, apiKey, "pool-public-video")
-		require.True(t, unsupported)
-		require.Equal(t, "gpt-5.3-codex-spark", sparkModel)
-
-		nativeSparkModel, nativeUnsupported := svc.OpenAIVideoReadSparkModelUnsupported(poolCtx, apiKey, "gpt-5.4")
-		require.True(t, nativeUnsupported)
-		require.Equal(t, "gpt-5.3-codex-spark", nativeSparkModel)
-	})
-
 	t.Run("stalled Codex SSE stream enforces stream_data_interval_timeout", func(t *testing.T) {
 		const stagedFileID = "file-00112233445566778899aaaa"
 		const remoteFileID = "file_remote_stalled_sse"
@@ -1409,11 +1280,6 @@ func TestCodexVideoReadBridgeRound2Regressions(t *testing.T) {
 		swapInOpenAILadderCatalog(t, svc)
 
 		gid := int64(630)
-		chRepo := &videoBridgeTestChannelRepo{
-			channels:  []Channel{{ID: 1, Status: StatusActive, GroupIDs: []int64{gid}}},
-			platforms: map[int64]string{gid: PlatformOpenAI},
-		}
-		svc.channelService = NewChannelService(chRepo, nil, nil, nil, nil)
 
 		apiKey := &APIKey{ID: 10, GroupID: &gid, Group: &Group{ID: gid, Platform: PlatformOpenAI, RateMultiplier: 1.0}}
 		user := &User{ID: 20}
@@ -1831,7 +1697,7 @@ func TestCodexVideoReadBridgeRound3Regressions(t *testing.T) {
 			cfg:         cfg,
 			accountRepo: &videoBridgeTestAccountRepo{accounts: []Account{accUnconfigured, accDisabled, accOptIn}},
 		}
-		schedCtx := svc.withOpenAIVideoSchedulingChannelContext(context.Background(), &gid)
+		schedCtx := svc.withVideoSchedulingService(context.Background())
 
 		require.Equal(t, "video_read_bridge_disabled", openAICompatibleAccountEligibilityFailureReasonBeforeProfit(
 			schedCtx, &accUnconfigured, PlatformOpenAI, "gpt-5.4", false, OpenAIEndpointCapabilityCodexVideoRead,
@@ -1978,11 +1844,6 @@ func TestCodexVideoReadBridgeRound3Regressions(t *testing.T) {
 		swapInOpenAILadderCatalog(t, svc)
 
 		gid := int64(740)
-		chRepo := &videoBridgeTestChannelRepo{
-			channels:  []Channel{{ID: 1, Status: StatusActive, GroupIDs: []int64{gid}}},
-			platforms: map[int64]string{gid: PlatformOpenAI},
-		}
-		svc.channelService = NewChannelService(chRepo, nil, nil, nil, nil)
 
 		apiKey := &APIKey{ID: 10, GroupID: &gid, Group: &Group{ID: gid, Platform: PlatformOpenAI, RateMultiplier: 1.0}}
 		user := &User{ID: 20}
@@ -2290,71 +2151,8 @@ func TestCodexVideoReadBridgeRound5Regressions(t *testing.T) {
 		require.Equal(t, int64(3), selected.ID, "legacy selection entrypoint must skip both unconfigured and Spark-mapped accounts")
 	})
 
-	t.Run("round 6: time-pricing PricingAt reservation, retained outgoing buffer lease, coalesced opt-in cache, and zero-copy/leased SSE reader", func(t *testing.T) {
-		// 1. Multi-turn estimate honors frozen PricingAt for channel time-pricing multipliers.
+	t.Run("round 6: retained outgoing buffer lease, coalesced opt-in cache, and zero-copy/leased SSE reader", func(t *testing.T) {
 		gid := int64(766)
-		inPrice := 2.5e-6
-		outPrice := 15e-6
-		chRepo := &videoBridgeTestChannelRepo{
-			channels: []Channel{{
-				ID:       1,
-				Status:   StatusActive,
-				GroupIDs: []int64{gid},
-				ModelPricing: []ChannelModelPricing{{
-					Platform:    PlatformOpenAI,
-					Models:      []string{"gpt-5.4"},
-					BillingMode: BillingModeToken,
-					InputPrice:  &inPrice,
-					OutputPrice: &outPrice,
-					TimePricing: &ChannelTimePricing{
-						Timezone: "UTC",
-						Periods: []ChannelTimePricingPeriod{{
-							StartTime:  "10:00",
-							EndTime:    "12:00",
-							Multiplier: 2.5,
-						}},
-					},
-				}},
-			}},
-			platforms: map[int64]string{gid: PlatformOpenAI},
-		}
-		usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
-		svc := newOpenAIRecordUsageServiceForTest(usageRepo, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{}, nil)
-		svc.channelService = NewChannelService(chRepo, nil, nil, nil, nil)
-		svc.resolver = NewModelPricingResolver(svc.channelService, svc.billingService)
-		svc.cfg.Billing.InflightReservation.Enabled = true
-		svc.cfg.Billing.InflightReservation.DefaultMaxTokens = 8192
-
-		apiKey := &APIKey{
-			ID:      1,
-			GroupID: &gid,
-			Group:   &Group{ID: gid, Platform: PlatformOpenAI, RateMultiplier: 1.0},
-			User:    &User{ID: 2, Balance: 100},
-		}
-		estReq := InflightEstimateRequest{
-			Model:              "gpt-5.4",
-			BodyBytes:          1024,
-			Kind:               InflightEstimateToken,
-			Turns:              openaivideo.MaxInferenceTurns,
-			ExtraTurnBodyBytes: openaivideo.DefaultMaxTurnFrameBytes,
-		}
-		offPeakCtx := context.WithValue(context.Background(), openAIPricingAtCtxKey{}, time.Date(2026, 8, 17, 8, 0, 0, 0, time.UTC))
-		peakCtx := context.WithValue(context.Background(), openAIPricingAtCtxKey{}, time.Date(2026, 8, 17, 11, 0, 0, 0, time.UTC))
-
-		offPeakEst, ok := svc.EstimateInflightReservation(offPeakCtx, apiKey, estReq)
-		require.True(t, ok)
-		peakEst, ok := svc.EstimateInflightReservation(peakCtx, apiKey, estReq)
-		require.True(t, ok)
-		require.InDelta(t, offPeakEst*2.5, peakEst, 1e-6, "multi-turn reservation must apply channel TimePricing at frozen PricingAt")
-
-		// Single-turn requests must also honor channel TimePricing at frozen PricingAt.
-		singleReq := InflightEstimateRequest{Model: "gpt-5.4", BodyBytes: 1024, Kind: InflightEstimateToken}
-		singleOff, ok := svc.EstimateInflightReservation(offPeakCtx, apiKey, singleReq)
-		require.True(t, ok)
-		singlePeak, ok := svc.EstimateInflightReservation(peakCtx, apiKey, singleReq)
-		require.True(t, ok)
-		require.InDelta(t, singleOff*2.5, singlePeak, 1e-6, "single-turn reservation must also apply channel TimePricing at frozen PricingAt")
-
 		// 2. openAIVideoGroupOptInCache coalesces concurrent misses for the same key.
 		var cache openAIVideoGroupOptInCache
 		var loaderCalls atomic.Int32

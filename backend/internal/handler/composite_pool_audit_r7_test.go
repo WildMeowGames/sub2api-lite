@@ -69,7 +69,7 @@ func buildClaudeCodeFallbackCompositeHandler(
 	compositeResolver := service.NewCompositeRouteResolver(nil)
 	gwSvc := service.NewGatewayService(
 		nil, groupRepo, usageRepo, nil, nil, nil, nil, nil, cfg, snap, nil, bs, nil, nil, nil,
-		gwUpstream, nil, nil, nil, nil, nil, nil, nil, nil, nil, compositeResolver, nil, nil,
+		gwUpstream, nil, nil, nil, nil, nil, nil, nil, nil, compositeResolver, nil, nil,
 	)
 	compositeResolver.SetModelOwnershipResolver(func(context.Context, int64, string) (service.CompositeModelOwnership, error) {
 		return ownership, nil

@@ -609,7 +609,7 @@ func TestGPT63PricingAcrossTiersCacheTTLAndLongContext(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, billedModel := range []string{model, "gpt-6.3-astra-2026-12-11"} {
-				for _, resolver := range []*ModelPricingResolver{nil, NewModelPricingResolver(nil, svc)} {
+				for _, resolver := range []*ModelPricingResolver{nil, NewModelPricingResolver(svc)} {
 					enabled := true
 					tokens := UsageTokens{
 						InputTokens:            100,

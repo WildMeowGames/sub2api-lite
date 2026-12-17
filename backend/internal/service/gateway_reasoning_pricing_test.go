@@ -27,7 +27,7 @@ func TestRecordUsage_ReasoningPricingUsesForwardedEffort(t *testing.T) {
 				ID: 10, GroupID: &groupID,
 				Group: &Group{
 					ID: groupID, Platform: platform, Status: StatusActive, Hydrated: true, RateMultiplier: 0.5,
-					ModelPricing: []ChannelModelPricing{{
+					ModelPricing: []GroupModelPricing{{
 						Models: []string{model}, BillingMode: BillingModeToken,
 						InputPrice: &inputPrice, OutputPrice: &outputPrice,
 						ReasoningEffortMultipliers: map[string]float64{"high": 1.5, "max": 3},
@@ -38,7 +38,7 @@ func TestRecordUsage_ReasoningPricingUsesForwardedEffort(t *testing.T) {
 			user := &User{ID: 20}
 			if platform == PlatformAnthropic {
 				svc := newGatewayRecordUsageServiceForTest(usageRepo, userRepo, subRepo)
-				svc.resolver = NewModelPricingResolver(nil, svc.billingService)
+				svc.resolver = NewModelPricingResolver(svc.billingService)
 				require.NoError(t, svc.RecordUsage(context.Background(), &RecordUsageInput{
 					Result: &ForwardResult{
 						RequestID: "reasoning_pricing", Model: model, Duration: time.Second,
@@ -49,7 +49,7 @@ func TestRecordUsage_ReasoningPricingUsesForwardedEffort(t *testing.T) {
 				}))
 			} else {
 				svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, subRepo, nil)
-				svc.resolver = NewModelPricingResolver(nil, svc.billingService)
+				svc.resolver = NewModelPricingResolver(svc.billingService)
 				require.NoError(t, svc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
 					Result: &OpenAIForwardResult{
 						RequestID: "reasoning_pricing", Model: model, Duration: time.Second,

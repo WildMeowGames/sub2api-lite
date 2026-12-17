@@ -9,9 +9,6 @@ const routes: RouteRecordRaw[] = [
   { path: '/usage', name: 'Usage', component: () => import('@/views/user/UsageView.vue'), meta: { titleKey: 'nav.usage' } },
   { path: '/admin/usage', redirect: '/usage' },
   { path: '/admin/proxies', name: 'AdminProxies', component: () => import('@/views/admin/ProxiesView.vue'), meta: { titleKey: 'nav.proxies' } },
-  { path: '/admin/channels', redirect: '/admin/channels/pricing' },
-  { path: '/admin/channels/pricing', name: 'AdminChannels', component: () => import('@/views/admin/ChannelsView.vue'), meta: { titleKey: 'nav.channelPricing' } },
-  { path: '/admin/channels/monitor', name: 'AdminChannelMonitor', component: () => import('@/views/admin/ChannelMonitorView.vue'), meta: { titleKey: 'nav.channelMonitor' } },
   { path: '/admin/ops', name: 'AdminOps', component: () => import('@/views/admin/ops/OpsDashboard.vue'), meta: { titleKey: 'nav.ops' } },
   { path: '/admin/settings', name: 'AdminSettings', component: () => import('@/views/admin/PersonalSettingsView.vue'), meta: { titleKey: 'nav.settings' } },
   { path: '/:pathMatch(.*)*', redirect: '/' }

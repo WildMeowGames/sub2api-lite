@@ -1,24 +1,20 @@
 import { describe, expect, it } from 'vitest'
 
 import enAdminAccounts from '../locales/en/admin/accounts'
-import enAdminChannels from '../locales/en/admin/channels'
 import enAdminOps from '../locales/en/admin/ops'
 import enAdminOverview from '../locales/en/admin/overview'
 import enAdminResources from '../locales/en/admin/resources'
 import enAdminSettings from '../locales/en/admin/settings'
 import enCommon from '../locales/en/common'
 import enDashboard from '../locales/en/dashboard'
-import enLanding from '../locales/en/landing'
 import enMisc from '../locales/en/misc'
 import zhAdminAccounts from '../locales/zh/admin/accounts'
-import zhAdminChannels from '../locales/zh/admin/channels'
 import zhAdminOps from '../locales/zh/admin/ops'
 import zhAdminOverview from '../locales/zh/admin/overview'
 import zhAdminResources from '../locales/zh/admin/resources'
 import zhAdminSettings from '../locales/zh/admin/settings'
 import zhCommon from '../locales/zh/common'
 import zhDashboard from '../locales/zh/dashboard'
-import zhLanding from '../locales/zh/landing'
 import zhMisc from '../locales/zh/misc'
 
 // locales/{zh,en}/index.ts 与 admin/index.ts 使用对象展开聚合各域模块，
@@ -42,14 +38,13 @@ function collisions(modules: Modules): string[] {
 }
 
 const roots: Record<string, Modules> = {
-  zh: { landing: zhLanding, common: zhCommon, dashboard: zhDashboard, misc: zhMisc },
-  en: { landing: enLanding, common: enCommon, dashboard: enDashboard, misc: enMisc }
+  zh: { common: zhCommon, dashboard: zhDashboard, misc: zhMisc },
+  en: { common: enCommon, dashboard: enDashboard, misc: enMisc }
 }
 
 const admins: Record<string, Modules> = {
   zh: {
     overview: zhAdminOverview,
-    channels: zhAdminChannels,
     accounts: zhAdminAccounts,
     resources: zhAdminResources,
     ops: zhAdminOps,
@@ -57,7 +52,6 @@ const admins: Record<string, Modules> = {
   },
   en: {
     overview: enAdminOverview,
-    channels: enAdminChannels,
     accounts: enAdminAccounts,
     resources: enAdminResources,
     ops: enAdminOps,

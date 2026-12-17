@@ -113,7 +113,7 @@ func TestGPT62PricingAtRequestTime(t *testing.T) {
 		}
 		for name, svc := range map[string]*BillingService{"fallback": newTestBillingService(), "catalog fallback": NewBillingService(nil, newStubPricingServiceFromJSON(t, `{"other":{"input_cost_per_token":1}}`))} {
 			t.Run(model+name, func(t *testing.T) {
-				for _, resolver := range []*ModelPricingResolver{nil, NewModelPricingResolver(nil, svc)} {
+				for _, resolver := range []*ModelPricingResolver{nil, NewModelPricingResolver(svc)} {
 					enabled := true
 					input := CostInput{Model: model, Tokens: UsageTokens{InputTokens: 100, OutputTokens: 50, CacheCreationTokens: 40, CacheReadTokens: 20}, RateMultiplier: 1, PricingAt: before, Resolver: resolver, LongContextBillingEnabled: &enabled}
 					for _, tc := range []struct {
@@ -211,7 +211,7 @@ func TestGPT62RecordUsageUsesRequestPricingAt(t *testing.T) {
 			repo := &openAIRecordUsageLogRepoStub{inserted: true}
 			svc := newOpenAIRecordUsageServiceForTest(repo, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{}, nil)
 			if withResolver {
-				svc.resolver = NewModelPricingResolver(nil, svc.billingService)
+				svc.resolver = NewModelPricingResolver(svc.billingService)
 			} else {
 				svc.resolver = nil
 			}

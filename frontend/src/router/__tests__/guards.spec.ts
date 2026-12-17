@@ -10,6 +10,7 @@ describe('personal workspace', () => {
   })
 
   it.each(['/login', '/register', '/setup', '/profile', '/admin/users',
+    '/admin/channels', '/admin/channels/pricing', '/admin/channels/monitor',
     '/admin/subscriptions', '/payment', '/redeem', '/affiliate', '/admin/dashboard'
   ])('sends obsolete route %s home', path => {
     const match = router.resolve(path).matched.at(-1)

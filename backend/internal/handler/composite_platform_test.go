@@ -300,8 +300,8 @@ func TestClientRequestedModelUsesCompositePublicModel(t *testing.T) {
 	require.Equal(t, "public-alias", input.Model)
 	require.Equal(t, service.PlatformOpenAI, input.Provider)
 
-	fields := clientRequestedUsageFields(c, service.ChannelMappingResult{MappedModel: "gpt-5"}, "gpt-5", "gpt-5")
+	fields := clientRequestedUsageFields(c, service.ModelMappingResult{MappedModel: "gpt-5"}, "gpt-5", "gpt-5")
 	require.Equal(t, "public-alias", fields.OriginalModel)
-	require.Equal(t, "public-alias", fields.ChannelMappedModel)
+	require.Equal(t, "public-alias", fields.MappedModel)
 	require.Equal(t, "public-alias\u2192gpt-5", fields.ModelMappingChain)
 }

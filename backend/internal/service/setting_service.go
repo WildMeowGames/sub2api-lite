@@ -145,13 +145,8 @@ type SettingService struct {
 	panelRateLimitCache atomic.Value
 	panelRateLimitSF    singleflight.Group
 
-	// registrationEmailBlacklistCache 精确邮箱黑名单进程内缓存（*registrationEmailBlacklistIndex，60s TTL）。
 	// 公开的注册与发码接口每次请求都会读取，禁止在热路径上直接访问 DB。
-	// registrationEmailBlacklistMu 串行化刷新时的「读 DB + 写缓存」与保存后的写缓存，
 	// 避免进行中的刷新用旧名单覆盖刚保存的名单。
-	registrationEmailBlacklistMu    sync.Mutex
-	registrationEmailBlacklistCache atomic.Value
-	registrationEmailBlacklistSF    singleflight.Group
 
 	// openAIQuotaAutoPauseSettingsCache holds the most recently observed quota auto-pause
 	// settings. GetOpenAIQuotaAutoPauseSettings reads this atomic.Value on the request hot
@@ -163,8 +158,6 @@ type SettingService struct {
 	openAIQuotaAutoPauseSettingsSF    singleflight.Group
 	openAIAPIKeyHealthBreakerCache    atomic.Value // *cachedOpenAIAPIKeyHealthBreakerSettings
 
-	channelMonitorRuntimeListenersMu sync.Mutex
-	channelMonitorRuntimeListeners   []func()
 }
 
 // DefaultPlatformQuotaSetting 单 platform 三档限额（nil = 沿用上层；0 = 显式禁用；>0 = 上限）
@@ -392,52 +385,6 @@ func (s *SettingService) GetAllSettings(ctx context.Context) (*SystemSettings, e
 // This is used for cache invalidation (e.g., HTML cache in frontend server)
 func (s *SettingService) SetOnUpdateCallback(callback func()) {
 	s.onUpdate = callback
-}
-
-// SubscribeChannelMonitorRuntime registers a listener that is invoked after
-// settings are successfully persisted (and process caches refreshed).
-// Used by ChannelMonitorRunner / ChannelMonitorV2Aggregator for immediate
-// mode flips without waiting for poll intervals.
-func (s *SettingService) SubscribeChannelMonitorRuntime(listener func()) (unsubscribe func()) {
-	if s == nil || listener == nil {
-		return func() {}
-	}
-	s.channelMonitorRuntimeListenersMu.Lock()
-	s.channelMonitorRuntimeListeners = append(s.channelMonitorRuntimeListeners, listener)
-	idx := len(s.channelMonitorRuntimeListeners) - 1
-	s.channelMonitorRuntimeListenersMu.Unlock()
-	return func() {
-		s.channelMonitorRuntimeListenersMu.Lock()
-		defer s.channelMonitorRuntimeListenersMu.Unlock()
-		if idx < 0 || idx >= len(s.channelMonitorRuntimeListeners) {
-			return
-		}
-		s.channelMonitorRuntimeListeners[idx] = nil
-	}
-}
-
-func (s *SettingService) notifyChannelMonitorRuntimeListeners() {
-	if s == nil {
-		return
-	}
-	s.channelMonitorRuntimeListenersMu.Lock()
-	listeners := make([]func(), 0, len(s.channelMonitorRuntimeListeners))
-	for _, l := range s.channelMonitorRuntimeListeners {
-		if l != nil {
-			listeners = append(listeners, l)
-		}
-	}
-	s.channelMonitorRuntimeListenersMu.Unlock()
-	for _, l := range listeners {
-		func(fn func()) {
-			defer func() {
-				if recovered := recover(); recovered != nil {
-					_ = recovered // keep settings path healthy
-				}
-			}()
-			fn()
-		}(l)
-	}
 }
 
 // SetVersion sets the application version for injection into public settings

@@ -68,59 +68,6 @@ func TestSettingService_GetPublicSettings_ExposesTablePreferences(t *testing.T) 
 	require.Equal(t, []int{20, 50, 100}, settings.TablePageSizeOptions)
 }
 
-func TestSettingService_ChannelMonitorHideThroughputDefaultsToPrivate(t *testing.T) {
-	missing := NewSettingService(&settingPublicRepoStub{values: map[string]string{}}, &config.Config{}).GetChannelMonitorRuntime(context.Background())
-	require.True(t, missing.HideThroughput)
-	public, err := NewSettingService(&settingPublicRepoStub{values: map[string]string{}}, &config.Config{}).GetPublicSettings(context.Background())
-	require.NoError(t, err)
-	require.True(t, public.ChannelMonitorHideThroughput)
-
-	for _, value := range []string{"false", "0", "off", "disabled"} {
-		runtime := NewSettingService(&settingPublicRepoStub{values: map[string]string{
-			SettingKeyChannelMonitorHideThroughput: value,
-		}}, &config.Config{}).GetChannelMonitorRuntime(context.Background())
-		require.False(t, runtime.HideThroughput, "value=%q", value)
-	}
-}
-
-func TestSettingService_ChannelMonitorShowQuotaFailsClosed(t *testing.T) {
-	// 缺省（迁移插入 'false' / 老库无行）一律不展示。
-	missingRuntime := NewSettingService(&settingPublicRepoStub{values: map[string]string{}}, &config.Config{}).GetChannelMonitorRuntime(context.Background())
-	require.False(t, missingRuntime.ShowQuota)
-	missingPublic, err := NewSettingService(&settingPublicRepoStub{values: map[string]string{}}, &config.Config{}).
-		GetPublicSettings(context.Background())
-	require.NoError(t, err)
-	require.False(t, missingPublic.ChannelMonitorShowQuota)
-
-	// 仅字面 "true" 视为开启；其余值（含异常值）fail-closed。
-	runtime := NewSettingService(&settingPublicRepoStub{values: map[string]string{
-		SettingKeyChannelMonitorShowQuota: "true",
-	}}, &config.Config{}).GetChannelMonitorRuntime(context.Background())
-	require.True(t, runtime.ShowQuota)
-
-	for _, value := range []string{"false", "TRUE", "1", "yes", "on", "garbage"} {
-		rt := NewSettingService(&settingPublicRepoStub{values: map[string]string{
-			SettingKeyChannelMonitorShowQuota: value,
-		}}, &config.Config{}).GetChannelMonitorRuntime(context.Background())
-		require.False(t, rt.ShowQuota, "value=%q", value)
-	}
-}
-
-func TestSettingService_LocalConsoleHidesUserRanking(t *testing.T) {
-	missing := NewSettingService(&settingPublicRepoStub{values: map[string]string{}}, &config.Config{}).GetChannelMonitorRuntime(context.Background())
-	require.False(t, missing.HideUserRanking)
-	public, err := NewSettingService(&settingPublicRepoStub{values: map[string]string{}}, &config.Config{}).GetPublicSettings(context.Background())
-	require.NoError(t, err)
-	require.True(t, public.ChannelMonitorHideUserRanking)
-
-	for _, value := range []string{"true", "1", "on", "enabled"} {
-		runtime := NewSettingService(&settingPublicRepoStub{values: map[string]string{
-			SettingKeyChannelMonitorHideUserRanking: value,
-		}}, &config.Config{}).GetChannelMonitorRuntime(context.Background())
-		require.True(t, runtime.HideUserRanking, "value=%q", value)
-	}
-}
-
 func TestSettingService_GetPublicSettings_ExposesAllowUserViewErrorRequests(t *testing.T) {
 	repo := &settingPublicRepoStub{
 		values: map[string]string{
@@ -137,7 +84,7 @@ func TestSettingService_GetPublicSettings_ExposesAllowUserViewErrorRequests(t *t
 func TestLocalWorkspaceIgnoresLegacyWebsiteSettings(t *testing.T) {
 	repo := &settingPublicRepoStub{values: map[string]string{
 		SettingKeyRegistrationEnabled: "true", SettingKeySubscriptionEnabled: "true",
-		SettingPaymentEnabled: "true", SettingKeyAffiliateEnabled: "true",
+		"payment_enabled": "true", SettingKeyAffiliateEnabled: "true",
 		SettingKeyTotpEnabled: "true", SettingKeyPasswordResetEnabled: "true",
 		SettingKeyCompactHomeEnabled: "true", SettingKeyInvitationCodeEnabled: "true",
 		SettingKeySiteName: "old portal", SettingKeyHomeContent: "old homepage",
@@ -146,20 +93,13 @@ func TestLocalWorkspaceIgnoresLegacyWebsiteSettings(t *testing.T) {
 	public, err := svc.GetPublicSettings(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, "Sub2API Lite", public.SiteName)
-	require.Empty(t, public.HomeContent)
-	require.False(t, public.CompactHomeEnabled)
-	require.False(t, public.PaymentEnabled)
-	require.False(t, public.RegistrationEnabled)
-	require.False(t, public.SubscriptionEnabled)
-	require.False(t, public.TotpEnabled)
-	require.False(t, public.PasswordResetEnabled)
-	require.False(t, public.AffiliateEnabled)
-	require.False(t, public.InvitationCodeEnabled)
 	injected, err := svc.GetPublicSettingsForInjection(context.Background())
 	require.NoError(t, err)
 	data, err := json.Marshal(injected)
 	require.NoError(t, err)
 	require.NotContains(t, string(data), "old homepage")
 	require.Contains(t, string(data), "Sub2API Lite")
-	require.NotContains(t, string(data), "\"registration_enabled\":true")
+	for _, key := range []string{"registration_enabled", "payment_enabled", "channel_monitor", "available_channels", "subscription_enabled", "affiliate_enabled", "password_reset_enabled"} {
+		require.NotContains(t, string(data), key)
+	}
 }

@@ -1,9 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { defineComponent } from 'vue'
 
 import UserUsageView from '@/views/user/UsageView.vue'
-import AdminUsageView from '@/views/admin/UsageView.vue'
 
 const {
   userQuery,
@@ -12,11 +10,6 @@ const {
   userGetDashboardSnapshotV2,
   userKeysList,
   userGroupsGetAvailable,
-  adminList,
-  adminGetStats,
-  adminGetSnapshotV2,
-  adminGetModelStats,
-  adminGetById,
   listErrorLogs,
 } = vi.hoisted(() => ({
   userQuery: vi.fn(),
@@ -25,11 +18,6 @@ const {
   userGetDashboardSnapshotV2: vi.fn(),
   userKeysList: vi.fn(),
   userGroupsGetAvailable: vi.fn(),
-  adminList: vi.fn(),
-  adminGetStats: vi.fn(),
-  adminGetSnapshotV2: vi.fn(),
-  adminGetModelStats: vi.fn(),
-  adminGetById: vi.fn(),
   listErrorLogs: vi.fn(),
 }))
 
@@ -38,23 +26,6 @@ const messages: Record<string, string> = {
   'admin.dashboard.granularity': 'Granularity',
   'admin.dashboard.day': 'Day',
   'admin.dashboard.hour': 'Hour',
-  'admin.users.columnSettings': 'Columns',
-  'admin.usage.group': 'Group',
-  'admin.usage.user': 'User',
-  'admin.usage.account': 'Account',
-  'admin.usage.billingType': 'Billing type',
-  'admin.usage.billingMode': 'Billing mode',
-  'admin.usage.allTypes': 'All types',
-  'admin.usage.allBillingTypes': 'All billing types',
-  'admin.usage.billingTypeBalance': 'Balance',
-  'admin.usage.billingTypeSubscription': 'Subscription',
-  'admin.usage.allBillingModes': 'All billing modes',
-  'admin.usage.billingModeToken': 'Token',
-  'admin.usage.billingModePerRequest': 'Per request',
-  'admin.usage.billingModeImage': 'Image',
-  'admin.usage.allGroups': 'All groups',
-  'admin.usage.allModels': 'All models',
-  'admin.usage.ipAddress': 'IP',
   'usage.allApiKeys': 'All API Keys',
   'usage.apiKeyFilter': 'API Key',
   'usage.model': 'Model',
@@ -93,28 +64,6 @@ vi.mock('@/api', () => ({
   },
 }))
 
-vi.mock('@/api/admin', () => ({
-  adminAPI: {
-    usage: {
-      list: adminList,
-      getStats: adminGetStats,
-    },
-    dashboard: {
-      getSnapshotV2: adminGetSnapshotV2,
-      getModelStats: adminGetModelStats,
-    },
-    users: {
-      getById: adminGetById,
-    },
-  },
-}))
-
-vi.mock('@/api/admin/usage', () => ({
-  adminUsageAPI: {
-    list: adminList,
-  },
-}))
-
 vi.mock('@/api/admin/ops', () => ({
   listErrorLogs,
 }))
@@ -145,10 +94,6 @@ vi.mock('vue-router', () => ({
 const layoutStub = { template: '<div><slot /></div>' }
 const chartStub = { template: '<div />' }
 const iconStub = { template: '<span />' }
-const adminFiltersStub = defineComponent({
-  template: '<div><slot name="after-reset" /></div>',
-})
-
 const emptyStats = {
   total_requests: 1,
   total_input_tokens: 10,
@@ -189,15 +134,6 @@ const userMappedLog = {
   api_key: { name: 'user-key' },
 }
 
-const adminMappedLog = {
-  ...userMappedLog,
-  request_id: 'req-admin-mapped',
-  user_id: 7,
-  user: { email: 'liu.jialin@code-dance.com' },
-  account: { name: 'codex-wang' },
-  upstream_reasoning_effort: 'xhigh',
-}
-
 const sharedPageStubs = {
   AppLayout: layoutStub,
   Pagination: true,
@@ -234,11 +170,6 @@ describe('usage reasoning effort page display', () => {
     userKeysList.mockReset().mockResolvedValue({ items: [{ id: 1, name: 'user-key' }] })
     userGroupsGetAvailable.mockReset().mockResolvedValue([{ id: 1, name: 'default' }])
 
-    adminList.mockReset().mockResolvedValue({ items: [adminMappedLog], total: 1, pages: 1 })
-    adminGetStats.mockReset().mockResolvedValue(emptyStats)
-    adminGetSnapshotV2.mockReset().mockResolvedValue({ trend: [], models: [], groups: [] })
-    adminGetModelStats.mockReset().mockResolvedValue({ models: [] })
-    adminGetById.mockReset().mockResolvedValue({ id: 7, email: 'liu.jialin@code-dance.com' })
     listErrorLogs.mockReset().mockResolvedValue({ items: [], total: 0 })
   })
 
@@ -257,66 +188,5 @@ describe('usage reasoning effort page display', () => {
     expect(cell).not.toContain('XHigh')
     expect(cell).not.toContain('↳')
     expect(wrapper.text()).not.toContain('XHigh')
-  })
-
-  it('admin usage page shows requested and mapped effort after the column is enabled', async () => {
-    const wrapper = mount(AdminUsageView, {
-      global: {
-        stubs: {
-          ...sharedPageStubs,
-          UsageFilters: adminFiltersStub,
-          UsageExportProgress: true,
-          UsageCleanupDialog: true,
-          UserBalanceHistoryModal: true,
-          UserTokenRanking: true,
-          OpsErrorLogTable: true,
-          OpsErrorDetailModal: true,
-        },
-      },
-    })
-    await flushPromises()
-
-    expect(wrapper.find('[data-testid="reasoning-effort-cell"]').exists()).toBe(false)
-
-    await wrapper.get('[data-testid="usage-column-settings"]').trigger('click')
-    await wrapper.get('[data-testid="usage-column-toggle-reasoning_effort"]').trigger('click')
-    await flushPromises()
-
-    const cell = reasoningCellText(wrapper)
-    expect(cell).toContain('Max')
-    expect(cell).toContain('XHigh')
-    expect(cell).toContain('↳')
-  })
-
-  it('admin usage page shows a single value when reasoning effort was not mapped', async () => {
-    adminList.mockResolvedValue({
-      items: [{ ...adminMappedLog, request_id: 'req-admin-plain', reasoning_effort: 'high', upstream_reasoning_effort: null }],
-      total: 1,
-      pages: 1,
-    })
-
-    const wrapper = mount(AdminUsageView, {
-      global: {
-        stubs: {
-          ...sharedPageStubs,
-          UsageFilters: adminFiltersStub,
-          UsageExportProgress: true,
-          UsageCleanupDialog: true,
-          UserBalanceHistoryModal: true,
-          UserTokenRanking: true,
-          OpsErrorLogTable: true,
-          OpsErrorDetailModal: true,
-        },
-      },
-    })
-    await flushPromises()
-
-    await wrapper.get('[data-testid="usage-column-settings"]').trigger('click')
-    await wrapper.get('[data-testid="usage-column-toggle-reasoning_effort"]').trigger('click')
-    await flushPromises()
-
-    const cell = reasoningCellText(wrapper)
-    expect(cell).toContain('High')
-    expect(cell).not.toContain('↳')
   })
 })

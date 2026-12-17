@@ -33,7 +33,7 @@ func TestCompositePoolPublicAliasBilling_BothChainsBillConcreteModel(t *testing.
 			usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
 			svc := newGatewayRecordUsageServiceForTest(usageRepo, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{})
 			svc.billingService = bs
-			svc.resolver = NewModelPricingResolver(nil, bs)
+			svc.resolver = NewModelPricingResolver(bs)
 
 			err := svc.RecordUsage(context.Background(), &RecordUsageInput{
 				Result: &ForwardResult{
@@ -62,7 +62,7 @@ func TestCompositePoolPublicAliasBilling_BothChainsBillConcreteModel(t *testing.
 			usageLogRepo:   usageRepo,
 			userRepo:       &openAIRecordUsageUserRepoStub{},
 			billingService: bs,
-			resolver:       NewModelPricingResolver(nil, bs),
+			resolver:       NewModelPricingResolver(bs),
 		}
 		err := oaSvc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
 			Result: &OpenAIForwardResult{
@@ -76,9 +76,9 @@ func TestCompositePoolPublicAliasBilling_BothChainsBillConcreteModel(t *testing.
 			User:          apiKey.User,
 			Account:       &Account{ID: 12, Platform: PlatformOllamaCloud, Type: AccountTypeAPIKey},
 			QuotaPlatform: PlatformOllamaCloud,
-			ChannelUsageFields: ChannelUsageFields{
+			UsageModelFields: UsageModelFields{
 				OriginalModel:      "gemini-flash-experimental",
-				ChannelMappedModel: "gemini-flash-experimental",
+				MappedModel:        "gemini-flash-experimental",
 				BillingModelSource: BillingModelSourceRequested,
 			},
 		})
@@ -88,18 +88,11 @@ func TestCompositePoolPublicAliasBilling_BothChainsBillConcreteModel(t *testing.
 		require.InDelta(t, 0.096, usageRepo.lastLog.TotalCost, 1e-9)
 	})
 
-	t.Run("hosted_model_with_wildcard_multiplier_card_keeps_upstream_price", func(t *testing.T) {
-		chSvc := newChannelServiceWithPricings(groupID, []ChannelModelPricing{{
-			Platform:                   PlatformOllamaCloud,
-			Models:                     []string{"*"},
-			BillingMode:                BillingModeToken,
-			ReasoningEffortMultipliers: map[string]float64{"high": 1.0},
-		}})
+	t.Run("hosted_model_keeps_upstream_price", func(t *testing.T) {
 		usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
 		svc := newGatewayRecordUsageServiceForTest(usageRepo, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{})
 		svc.billingService = bs
-		svc.channelService = chSvc
-		svc.resolver = NewModelPricingResolver(chSvc, bs)
+		svc.resolver = NewModelPricingResolver(bs)
 
 		err := svc.RecordUsage(context.Background(), &RecordUsageInput{
 			Result: &ForwardResult{
@@ -113,9 +106,9 @@ func TestCompositePoolPublicAliasBilling_BothChainsBillConcreteModel(t *testing.
 			APIKey:        apiKey,
 			User:          apiKey.User,
 			Account:       &Account{ID: 13, Platform: PlatformOllamaCloud, Type: AccountTypeAPIKey},
-			ChannelUsageFields: ChannelUsageFields{
+			UsageModelFields: UsageModelFields{
 				OriginalModel:      "gpt-5.4",
-				ChannelMappedModel: "gpt-5.4",
+				MappedModel:        "gpt-5.4",
 				BillingModelSource: BillingModelSourceChannelMapped,
 			},
 		})
@@ -128,14 +121,14 @@ func TestCompositePoolPublicAliasBilling_BothChainsBillConcreteModel(t *testing.
 func TestOllamaCloudPricingPreflight_WildcardMultiplierCardDoesNotBypassUnpricedModel(t *testing.T) {
 	const groupID = int64(602)
 	bs := NewBillingService(nil, nil)
-	chSvc := newChannelServiceWithPricings(groupID, []ChannelModelPricing{{
+	groupPricing := []GroupModelPricing{{
 		Platform:                   PlatformOllamaCloud,
 		Models:                     []string{"*"},
 		BillingMode:                BillingModeToken,
 		ReasoningEffortMultipliers: map[string]float64{"high": 1.5},
-	}})
-	resolver := NewModelPricingResolver(chSvc, bs)
-	group := &Group{ID: groupID, Platform: PlatformOllamaCloud, Status: StatusActive, Hydrated: true}
+	}}
+	resolver := NewModelPricingResolver(bs)
+	group := &Group{ModelPricing: groupPricing, ID: groupID, Platform: PlatformOllamaCloud, Status: StatusActive, Hydrated: true}
 	ctx := context.WithValue(context.Background(), ctxkey.Group, group)
 
 	require.True(t, ollamaCloudModelUnpricedForBilling(ctx, resolver, "qwen3.5:32b-unpriced"),
@@ -211,7 +204,7 @@ func TestOllamaCloudBlankMappingTarget_DeniedInSchedulingAndPreflight(t *testing
 	require.True(t, acc.IsModelSupported("allowed-any"))
 
 	upstream := &httpUpstreamRecorder{}
-	svc := newPricingPreflightTestService(upstream, 0, nil)
+	svc := newPricingPreflightTestService(upstream)
 	body := []byte(`{"model":"   ","input":"hi","stream":false}`)
 	c, rec, ctx := pricingPreflightContext("/v1/responses", body, nil)
 	err := svc.enforceOllamaCloudRequestPricingPreflight(ctx, c, acc, body)
@@ -219,71 +212,8 @@ func TestOllamaCloudBlankMappingTarget_DeniedInSchedulingAndPreflight(t *testing
 	require.Equal(t, 400, rec.Code)
 }
 
-// H4：composite 候选池在途预留按实际候选平台解析渠道映射，不被非池平台映射误导低估。
-func TestEstimateInflightReservation_CompositePoolScopesChannelMappingPerCandidate(t *testing.T) {
-	cfg := &config.Config{RunMode: config.RunModeStandard}
-	cfg.Default.RateMultiplier = 1
-	cfg.Billing.InflightReservation.Enabled = true
-	cfg.Billing.InflightReservation.DefaultMaxTokens = 1000
-	cfg.Billing.InflightReservation.MaxInputTokens = 10000
-	cfg.Billing.InflightReservation.MaxOutputTokens = 10000
-
-	catalog := `{
-		"claude-3-haiku": {"input_cost_per_token": 0.25e-06, "output_cost_per_token": 1.25e-06, "litellm_provider": "anthropic", "mode": "chat"},
-		"gpt-5.5-pro": {"input_cost_per_token": 15e-06, "output_cost_per_token": 120e-06, "litellm_provider": "openai", "mode": "chat"}
-	}`
-	billing := NewBillingService(cfg, newStubPricingServiceFromJSON(t, catalog))
-
-	groupID := int64(605)
-	ch := Channel{
-		ID:                 1,
-		Status:             StatusActive,
-		GroupIDs:           []int64{groupID},
-		BillingModelSource: BillingModelSourceChannelMapped,
-		ModelMapping: map[string]map[string]string{
-			// 非池内 anthropic 平台映射到廉价模型，不得遮蔽池内 openai 账号的昂贵映射。
-			PlatformAnthropic: {"pro-alias": "claude-3-haiku"},
-		},
-	}
-	chSvc := newTestChannelService(makeStandardRepo(ch, map[int64]string{groupID: PlatformComposite}))
-	resolver := NewModelPricingResolver(chSvc, billing)
-
-	snap := &inflightSnapshotCacheStub{byBucket: make(map[string][]Account)}
-	snap.set(groupID, PlatformOpenAI, []Account{{
-		ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
-		Credentials: map[string]any{"api_key": "sk-oa", "model_mapping": map[string]any{"pro-alias": "gpt-5.5-pro"}},
-	}})
-	snap.set(groupID, PlatformDeepseek, []Account{{
-		ID: 2, Platform: PlatformDeepseek, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
-		Credentials: map[string]any{"api_key": "sk-ds", "model_mapping": map[string]any{"pro-alias": "deepseek-v4-pro"}},
-	}})
-	repo := &inflightCountingAccountRepo{}
-	oaSvc := &OpenAIGatewayService{
-		cfg:               cfg,
-		billingService:    billing,
-		channelService:    chSvc,
-		resolver:          resolver,
-		accountRepo:       repo,
-		schedulerSnapshot: NewSchedulerSnapshotService(snap, nil, repo, nil, cfg),
-	}
-	apiKey := &APIKey{
-		ID: 1, UserID: 1, GroupID: &groupID,
-		Group: &Group{ID: groupID, Platform: PlatformComposite, RateMultiplier: 1},
-		User:  &User{ID: 1, Balance: 100},
-	}
-	poolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek, PlatformOpenAI})
-	cost, ok := oaSvc.EstimateInflightReservation(poolCtx, apiKey, InflightEstimateRequest{
-		Model:     "pro-alias",
-		BodyBytes: 4000, // 1000 input tokens
-		MaxTokens: 1000,
-	})
-	require.True(t, ok)
-	// gpt-5.5-pro: 1000 * $15e-6 + 1000 * $120e-6 = $0.135（远高于 claude-3-haiku 的 $0.0015）
-	require.InDelta(t, 0.135, cost, 1e-9)
-}
-
 // M1 + M3a + M2 + M4 + M8 + C3 防护单元测试。
-func TestAuditR6_OAuthGPTOSS_TagRestriction_AdminGates_MonitorAndCyber(t *testing.T) {
+func TestAuditR6_OAuthGPTOSS_AdminGatesAndCyber(t *testing.T) {
 	// M1: OpenAI OAuth 不冒领 gpt-oss:120b，但 DetectModelPlatform 保持原契约。
 	require.False(t, isOpenAIOAuthServableModel("gpt-oss:120b"))
 	require.False(t, isOpenAIOAuthServableModel("gpt-oss-120b"))
@@ -295,19 +225,6 @@ func TestAuditR6_OAuthGPTOSS_TagRestriction_AdminGates_MonitorAndCyber(t *testin
 
 	// M3a: 渠道按基础名配价并开启 RestrictModels 时，带 :tag 的同款模型放行。
 	groupID := int64(606)
-	chSvc := newTestChannelService(makeStandardRepo(Channel{
-		ID:             2,
-		Status:         StatusActive,
-		GroupIDs:       []int64{groupID},
-		RestrictModels: true,
-		ModelPricing: []ChannelModelPricing{{
-			Platform: PlatformOllamaCloud,
-			Models:   []string{"deepseek-v4-flash"},
-		}},
-	}, map[int64]string{groupID: PlatformComposite}))
-	ctx := WithResolvedTargetPlatform(context.Background(), PlatformOllamaCloud)
-	require.False(t, chSvc.IsModelRestricted(ctx, groupID, "deepseek-v4-flash:0731"))
-	require.True(t, chSvc.IsModelRestricted(ctx, groupID, "unlisted-model:0731"))
 
 	// M2: ClearAccountError 拒绝恢复未定价的 ollama_cloud 账号，且仅允许 apikey 类型。
 	repo := newOllamaGateAdminRepoStub()
@@ -334,24 +251,6 @@ func TestAuditR6_OAuthGPTOSS_TagRestriction_AdminGates_MonitorAndCyber(t *testin
 	require.Error(t, err)
 	require.Nil(t, req)
 
-	// M8: ollama_credits 余额为 $0.00 或负数时置 BalanceLow=true。
-	now := time.Now().UTC()
-	fetcher := &ChannelMonitorQuotaFetcher{balanceThreshold: 5.0}
-	creditsAcc := &Account{
-		ID: 77, Platform: PlatformOllamaCloud, Type: AccountTypeAPIKey,
-		Credentials: map[string]any{"api_key": "sk", "base_url": "https://ollama.com/v1", "account_mode": AccountModeOllamaCredits},
-		Extra: map[string]any{
-			OllamaCloudUsageSnapshotExtraKey: &OllamaCloudUsageSnapshot{
-				Status:    OllamaCloudUsageStatusOK,
-				FetchedAt: &now,
-				Data:      &OllamaCloudUsageData{Balance: "$0.00"},
-			},
-		},
-	}
-	snap := fetcher.fetchOllamaCloudQuota(creditsAcc, now)
-	require.True(t, snap.Success)
-	require.True(t, snap.BalanceLow)
-
 	// M4: RecordCyberPolicyUsageLog 解析账号级映射模型计费，而非按未定价公开别名落 $0。
 	usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
 	cyberCatalog := `{"gpt-5.5-pro": {"input_cost_per_token": 15e-06, "output_cost_per_token": 120e-06, "litellm_provider": "openai", "mode": "chat"}}`
@@ -361,7 +260,7 @@ func TestAuditR6_OAuthGPTOSS_TagRestriction_AdminGates_MonitorAndCyber(t *testin
 		usageLogRepo:   usageRepo,
 		userRepo:       &openAIRecordUsageUserRepoStub{},
 		billingService: cyberBS,
-		resolver:       NewModelPricingResolver(nil, cyberBS),
+		resolver:       NewModelPricingResolver(cyberBS),
 	}
 	compGroup := &Group{ID: groupID, Platform: PlatformComposite, RateMultiplier: 1}
 	oaSvc.RecordCyberPolicyUsageLog(context.Background(), CyberPolicyUsageInput{

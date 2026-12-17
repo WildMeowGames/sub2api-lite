@@ -73,10 +73,8 @@ func TestGeminiCachedContentStorageOnlyIsNotARequest(t *testing.T) {
 	svc, usageRepo := newGeminiCacheBillingGatewayForTest(t)
 	groupID := int64(34)
 	perRequest := 0.05
-	pricing := []ChannelModelPricing{{Models: []string{"gemini-3.8-flash"}, BillingMode: BillingModePerRequest, PerRequestPrice: &perRequest}}
-	svc.channelService = newTestChannelServiceForStats(t, &Channel{ID: 1, Status: StatusActive,
-		AccountStatsPricingRules: []AccountStatsPricingRule{{GroupIDs: []int64{groupID}, Pricing: pricing}}}, groupID, PlatformGemini)
-	svc.resolver = NewModelPricingResolver(svc.channelService, svc.billingService)
+	pricing := []GroupModelPricing{{Models: []string{"gemini-3.8-flash"}, BillingMode: BillingModePerRequest, PerRequestPrice: &perRequest}}
+	svc.resolver = NewModelPricingResolver(svc.billingService)
 	apiKey := &APIKey{ID: 822, GroupID: &groupID, User: &User{ID: 622},
 		Group: &Group{ID: groupID, Platform: PlatformGemini, RateMultiplier: 1, Hydrated: true, ModelPricing: pricing}}
 	tokenHours := 20000.0
@@ -94,7 +92,7 @@ func TestGeminiCachedContentStorageOnlyIsNotARequest(t *testing.T) {
 	created := record(10000)
 	require.InDelta(t, perRequest+storage, created.TotalCost, 1e-12, "创建是一次请求：按次价 + 存储费")
 	require.NotNil(t, created.AccountStatsCost)
-	require.InDelta(t, perRequest+storage, *created.AccountStatsCost, 1e-12)
+	require.InDelta(t, 10000*0.75e-6+storage, *created.AccountStatsCost, 1e-12, "上游成本按目录价和存储费统计")
 
 	extended := record(0)
 	require.InDelta(t, storage, extended.TotalCost, 1e-12, "延长有效期不算一次请求，只收存储费")

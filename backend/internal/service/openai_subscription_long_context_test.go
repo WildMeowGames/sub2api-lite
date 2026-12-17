@@ -72,7 +72,6 @@ func TestOpenAIGatewayServiceRecordUsage_GPT61SolSubscriptionLongContext(t *test
 								apiKey = openAIRecordUsageAPIKeyWithGroup(svc, 1, groupMode == "分组开启")
 								apiKey.GroupID = i64p(1)
 								apiKey.Group.RateMultiplier = 1.1
-								svc.channelService = newTestChannelServiceForStats(t, &Channel{ID: 1, Status: StatusActive}, 1, PlatformOpenAI)
 							}
 							account := &Account{ID: 3, Platform: PlatformOpenAI, Type: accountType,
 								Extra: map[string]any{openAILongContextBillingEnabledKey: accountEnabled}}
@@ -163,7 +162,7 @@ func TestCalculateCostUnified_ModelLongContextExemptionPreservesCustomIntervals(
 			LongContextBillingEnabled: boolPtr(true), DisableModelLongContextPricing: true}
 		if withResolver {
 			input.Ctx = context.Background()
-			input.Resolver = NewModelPricingResolver(nil, service)
+			input.Resolver = NewModelPricingResolver(service)
 		}
 		cost, err := service.CalculateCostUnified(input)
 		require.NoError(t, err)
@@ -172,7 +171,7 @@ func TestCalculateCostUnified_ModelLongContextExemptionPreservesCustomIntervals(
 		if withResolver {
 			input.Resolved = &ResolvedPricing{
 				BasePricing:               &ModelPricing{InputPricePerToken: 2e-6},
-				Intervals:                 []PricingInterval{{MinTokens: 272000, InputMultiplier: pricingMultiplier(3)}},
+				Intervals:                 []PricingInterval{{MinTokens: 272000, InputMultiplier: testPtrFloat64(3)}},
 				longContextPricingEnabled: true,
 			}
 			cost, err = service.CalculateCostUnified(input)
@@ -219,7 +218,6 @@ func TestOpenAIGatewayServiceRecordUsage_GPT61SolExemptionSurvivesRepricing(t *t
 	apiKey.Group.Platform = PlatformOpenAI
 	apiKey.Group.RateMultiplier = 1.1
 	apiKey.Group.FreeOpenAIFast = true
-	svc.channelService = newTestChannelServiceForStats(t, &Channel{ID: 1, Status: StatusActive}, 1, PlatformOpenAI)
 	tier := "priority"
 	err := svc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
 		Result: &OpenAIForwardResult{
@@ -230,7 +228,7 @@ func TestOpenAIGatewayServiceRecordUsage_GPT61SolExemptionSurvivesRepricing(t *t
 		APIKey: apiKey, User: &User{ID: 2},
 		Account: &Account{ID: 3, Platform: PlatformOpenAI, Type: AccountTypeOAuth,
 			Extra: map[string]any{openAILongContextBillingEnabledKey: true}},
-		ChannelUsageFields: ChannelUsageFields{BillingModelSource: BillingModelSourceResponse},
+		UsageModelFields: UsageModelFields{BillingModelSource: BillingModelSourceResponse},
 	})
 	require.NoError(t, err)
 	// 响应模型改用较低的缓存价；免费 Fast 再按标准档扣款，两次重算均须保留豁免。

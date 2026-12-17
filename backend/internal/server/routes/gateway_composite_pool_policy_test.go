@@ -281,7 +281,7 @@ func newCompositePoolPolicyTestRouter(t *testing.T, in poolPolicyRouterInput) (*
 	genericGateway := service.NewGatewayService(
 		repo, groupRepo, nil, nil, nil, nil, nil, nil, cfg, nil,
 		concurrencyService, billingService, nil, billingCache, nil,
-		in.upstream, deferred, nil, nil, nil, nil, nil, nil, nil, nil,
+		in.upstream, deferred, nil, nil, nil, nil, nil, nil, nil,
 		compositeResolver, nil, nil,
 	)
 	openAIGateway := service.NewOpenAIGatewayService(
@@ -318,7 +318,6 @@ func newCompositePoolPolicyTestRouter(t *testing.T, in poolPolicyRouterInput) (*
 			c.Set(string(servermiddleware.ContextKeyUser), servermiddleware.AuthSubject{UserID: poolPolicyUserID, Concurrency: 1})
 			c.Next()
 		}),
-		nil,
 		nil,
 		nil,
 		nil,

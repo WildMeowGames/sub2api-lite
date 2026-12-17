@@ -56,7 +56,7 @@ type RecordUsageInput struct {
 	APIKeyService      APIKeyQuotaUpdater // 可选：用于更新API Key配额
 	QuotaPlatform      string             // user×platform 配额计量平台：handler 在请求 ctx 内经 QuotaPlatform() 算定后传入（后扣运行在 worker 池 background ctx 上，取不到 ForcePlatform）
 
-	ChannelUsageFields // 渠道映射信息（由 handler 在 Forward 前解析）
+	UsageModelFields // 渠道映射信息（由 handler 在 Forward 前解析）
 }
 
 // APIKeyQuotaUpdater defines the interface for updating API Key quota and rate limit usage
@@ -85,10 +85,9 @@ type postUsageBillingParams struct {
 	AccountRateMultiplier float64
 	APIKeyService         APIKeyQuotaUpdater
 	Platform              string // 来自 APIKey 关联 Group 的平台标识
-	// SimpleModeKeyRateLimitOnly opts the request into the simple-mode billing
-	// path that records only API-key 5h/1d/7d window usage. It must not trigger
-	// balance, subscription, account, platform, or lifetime-key-quota effects.
-	SimpleModeKeyRateLimitOnly bool
+	// In Lite, only API key limits can consume usage. The owner has no balance or subscription.
+	KeyLimitsOnly   bool
+	TrackKeyWindows bool
 	// DeductionKey identifies the committed billing request for balance-low
 	// notification dedup. It is set from the billing command so replays of the
 	// same deduction keep one notification key, while a later deduction that
@@ -325,8 +324,11 @@ func buildUsageBillingCommand(requestID string, usageLog *UsageLog, p *postUsage
 		}
 	}
 
-	if p.SimpleModeKeyRateLimitOnly {
-		if p.Cost.ActualCost > 0 && p.APIKey.HasRateLimits() {
+	if p.KeyLimitsOnly {
+		if p.Cost.ActualCost > 0 && p.APIKey.Quota > 0 {
+			cmd.APIKeyQuotaCost = p.Cost.ActualCost
+		}
+		if p.TrackKeyWindows && p.Cost.ActualCost > 0 && p.APIKey.HasRateLimits() {
 			cmd.APIKeyRateLimitCost = p.Cost.ActualCost
 		}
 		cmd.Normalize()
@@ -370,7 +372,7 @@ func applyUsageBilling(ctx context.Context, requestID string, usageLog *UsageLog
 		p.DeductionKey = balanceNotifyDeductionKey(cmd.APIKeyID, cmd.RequestID)
 	}
 	if cmd == nil || cmd.RequestID == "" || repo == nil {
-		if p.SimpleModeKeyRateLimitOnly {
+		if p.KeyLimitsOnly {
 			return false, ErrSimpleModeKeyRateLimitBillingUnavailable
 		}
 		// The legacy path is only a fallback for standard billing. Simple mode
@@ -410,12 +412,12 @@ func finalizePostUsageBilling(ctx context.Context, p *postUsageBillingParams, de
 		return
 	}
 
-	if p.SimpleModeKeyRateLimitOnly {
+	if p.KeyLimitsOnly {
 		// Simple-mode key windows are DB-authoritative during preflight. Clear
 		// any Redis snapshot after the committed increment as a best-effort aid
 		// when switching back to standard mode. Enforcement here never relies on
 		// successful cache invalidation.
-		if p.APIKey != nil && deps.billingCacheService != nil {
+		if p.TrackKeyWindows && p.APIKey != nil && deps.billingCacheService != nil {
 			if err := deps.billingCacheService.InvalidateAPIKeyRateLimit(ctx, p.APIKey.ID); err != nil {
 				logger.LegacyPrintf("service.gateway", "Warning: invalidate simple-mode api key rate-limit cache failed for key %d: %v", p.APIKey.ID, err)
 			}
@@ -695,7 +697,7 @@ func (s *GatewayService) RecordUsage(ctx context.Context, input *RecordUsageInpu
 		ForceCacheBilling:  input.ForceCacheBilling,
 		APIKeyService:      input.APIKeyService,
 		QuotaPlatform:      input.QuotaPlatform,
-		ChannelUsageFields: input.ChannelUsageFields,
+		UsageModelFields:   input.UsageModelFields,
 	})
 }
 
@@ -716,7 +718,7 @@ type recordUsageCoreInput struct {
 	ForceCacheBilling  bool
 	APIKeyService      APIKeyQuotaUpdater
 	QuotaPlatform      string
-	ChannelUsageFields
+	UsageModelFields
 }
 
 // responseModelBillingCostEpsilon 吸收两次成本计算之间的浮点末位误差，
@@ -847,7 +849,7 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 	}
 
 	multiplier, imageMultiplier, pricingAt := s.recordUsageMultipliers(ctx, apiKey, user, input.PricingAt)
-	billingModel := s.recordUsageBillingModel(ctx, apiKey, account, result, input.ChannelUsageFields)
+	billingModel := s.recordUsageBillingModel(ctx, apiKey, account, result, input.UsageModelFields)
 	cacheStorageCost := s.cacheStorageCost(result, billingModel)
 
 	// 确定 RequestedModel（渠道映射前的原始模型）
@@ -871,7 +873,7 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 		if identified, responseChannelPriced := s.hasIdentifiedResponseModelPricing(ctx, responseModel, apiKey); identified &&
 			(!accountServesHostedModels(account) || !strings.Contains(strings.ToLower(responseModel), "claude") || responseChannelPriced) {
 			responseCost := s.calculateRecordUsageCost(ctx, result, apiKey, responseModel, multiplier, imageMultiplier, pricingAt)
-			baselineChannelPriced := s.resolveChannelPricing(ctx, billingModel, apiKey) != nil
+			baselineChannelPriced := s.resolveGroupPricing(ctx, billingModel, apiKey) != nil
 			if responseModelBillingAdoptable(cost, responseCost, baselineChannelPriced, responseChannelPriced) {
 				// billingModel 到此为止只是定价查表的入参，后续流程只消费 cost，
 				// 因此这里不改写它，改由日志记录实际生效的计费基准。
@@ -896,7 +898,7 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 	// 计算账号统计定价费用（使用最终上游模型匹配自定义规则）。纯存储费不是一次模型请求，
 	// 账号统计成本回落 total_cost（官方存储价）。
 	if apiKey.GroupID != nil && !isCacheStorageOnlyResult(result) {
-		applyAccountStatsCost(ctx, usageLog, s.channelService, s.billingService,
+		applyAccountStatsCost(ctx, usageLog, s.billingService,
 			account.ID, *apiKey.GroupID, result.UpstreamModel, result.Model,
 			// Anthropic's input_tokens excludes cache_read and cache_creation (billed separately);
 			// OpenAI gateway uses actualInputTokens which also excludes cache_read for the same reason.
@@ -907,8 +909,9 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 		addCacheStorageToAccountStatsCost(usageLog, cacheStorageCost)
 	}
 
-	simpleModeKeyRateLimitOnly := simpleModeKeyRateLimitBillingEnabled(s.cfg, apiKey)
-	if s.cfg != nil && s.cfg.RunMode == config.RunModeSimple && !simpleModeKeyRateLimitOnly {
+	keyLimitsOnly := s.cfg != nil && s.cfg.RunMode == config.RunModeSimple
+	trackKeyWindows := simpleModeKeyRateLimitBillingEnabled(s.cfg, apiKey)
+	if keyLimitsOnly && !trackKeyWindows && apiKey.Quota <= 0 {
 		writeUsageLogBestEffort(ctx, s.usageLogRepo, usageLog, "service.gateway")
 		logger.LegacyPrintf("service.gateway", "[SIMPLE MODE] Usage recorded (not billed): user=%d, tokens=%d", usageLog.UserID, usageLog.TotalTokens())
 		s.deferredService.ScheduleLastUsedUpdate(account.ID)
@@ -917,17 +920,17 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 
 	requestID := usageLog.RequestID
 	_, billingErr := applyUsageBilling(ctx, requestID, usageLog, &postUsageBillingParams{
-		Cost:                       cost,
-		User:                       user,
-		APIKey:                     apiKey,
-		Account:                    account,
-		Subscription:               subscription,
-		RequestPayloadHash:         resolveUsageBillingPayloadFingerprint(ctx, input.RequestPayloadHash),
-		IsSubscriptionBill:         isSubscriptionBilling && !simpleModeKeyRateLimitOnly,
-		AccountRateMultiplier:      accountRateMultiplier,
-		APIKeyService:              input.APIKeyService,
-		Platform:                   quotaPlatform,
-		SimpleModeKeyRateLimitOnly: simpleModeKeyRateLimitOnly,
+		Cost:                  cost,
+		User:                  user,
+		APIKey:                apiKey,
+		Account:               account,
+		Subscription:          subscription,
+		RequestPayloadHash:    resolveUsageBillingPayloadFingerprint(ctx, input.RequestPayloadHash),
+		IsSubscriptionBill:    isSubscriptionBilling && !keyLimitsOnly,
+		AccountRateMultiplier: accountRateMultiplier,
+		APIKeyService:         input.APIKeyService,
+		Platform:              quotaPlatform,
+		KeyLimitsOnly:         keyLimitsOnly, TrackKeyWindows: trackKeyWindows,
 	}, s.billingDeps(), s.usageBillingRepo)
 
 	if billingErr != nil {
@@ -964,7 +967,7 @@ func (s *GatewayService) recordUsageMultipliers(ctx context.Context, apiKey *API
 // recordUsageBillingModel 按计费模型来源、composite 规则与无价兜底确定计费模型。
 // account 用于识别托管模型上游（CN 供应商 / OpenCode Go / Ollama Cloud，见
 // accountServesHostedModels）：其请求名只是入站别名，计费须按实际转发的模型。
-func (s *GatewayService) recordUsageBillingModel(ctx context.Context, apiKey *APIKey, account *Account, result *ForwardResult, fields ChannelUsageFields) string {
+func (s *GatewayService) recordUsageBillingModel(ctx context.Context, apiKey *APIKey, account *Account, result *ForwardResult, fields UsageModelFields) string {
 	isCompositeGroup := apiKey != nil && apiKey.Group != nil && apiKey.Group.Platform == PlatformComposite
 	concreteBillingModel := forwardResultBillingModel(result.Model, result.UpstreamModel)
 	hostedModels := accountServesHostedModels(account)
@@ -981,14 +984,14 @@ func (s *GatewayService) recordUsageBillingModel(ctx context.Context, apiKey *AP
 		concreteBillingModel = strings.TrimSpace(result.UpstreamModel)
 	}
 	billingModel := concreteBillingModel
-	if fields.BillingModelSource == BillingModelSourceChannelMapped && fields.ChannelMappedModel != "" &&
-		(!hostedModels || fields.ChannelMappedModel != fields.OriginalModel) {
-		billingModel = fields.ChannelMappedModel
+	if fields.BillingModelSource == BillingModelSourceChannelMapped && fields.MappedModel != "" &&
+		(!hostedModels || fields.MappedModel != fields.OriginalModel) {
+		billingModel = fields.MappedModel
 	}
 	if fields.BillingModelSource == BillingModelSourceRequested && fields.OriginalModel != "" {
 		billingModel = fields.OriginalModel
 	}
-	// composite 分组的公开别名（如 all/claude）会经 OriginalModel/ChannelMappedModel
+	// composite 分组的公开别名（如 all/claude）会经 OriginalModel/MappedModel
 	// 进入上面的来源覆盖：任意别名查无价会静默落 $0，含家族词的别名则被价格表的
 	// 家族模糊匹配错计（如 Opus 流量按 Sonnet 兜底价）。除非管理员为别名显式配置了
 	// 渠道定价（OpenRouter 式自定价），composite 请求一律按实际转发的具体模型计费。
@@ -1005,7 +1008,7 @@ func (s *GatewayService) recordUsageBillingModel(ctx context.Context, apiKey *AP
 		billingModel = firstUsageBillingModel(dropUnpricedClaudeBillingCandidates(
 			usageBillingModelCandidates(billingModel, concreteBillingModel),
 			func(model string) bool {
-				return hasExplicitChannelOrGroupRate(s.resolveChannelPricing(ctx, model, apiKey))
+				return hasExplicitGroupRate(s.resolveGroupPricing(ctx, model, apiKey))
 			},
 		))
 	}
@@ -1046,7 +1049,7 @@ func isCacheStorageOnlyResult(result *ForwardResult) bool {
 
 // CacheStoragePriced 判断 RecordUsage 对 input.Result 采用的计费模型（含回退候选）是否配置了显式缓存存储单价。
 func (s *GatewayService) CacheStoragePriced(ctx context.Context, input *RecordUsageInput) bool {
-	billingModel := s.recordUsageBillingModel(ctx, input.APIKey, input.Account, input.Result, input.ChannelUsageFields)
+	billingModel := s.recordUsageBillingModel(ctx, input.APIKey, input.Account, input.Result, input.UsageModelFields)
 	return s.cacheStoragePrice(input.Result, billingModel) > 0
 }
 
@@ -1057,7 +1060,7 @@ func (s *GatewayService) QuoteUsageCost(ctx context.Context, input *RecordUsageI
 		user = input.APIKey.User
 	}
 	multiplier, imageMultiplier, pricingAt := s.recordUsageMultipliers(ctx, input.APIKey, user, input.PricingAt)
-	billingModel := s.recordUsageBillingModel(ctx, input.APIKey, input.Account, input.Result, input.ChannelUsageFields)
+	billingModel := s.recordUsageBillingModel(ctx, input.APIKey, input.Account, input.Result, input.UsageModelFields)
 	cost := s.calculateRecordUsageCost(ctx, input.Result, input.APIKey, billingModel, multiplier, imageMultiplier, pricingAt)
 	if cost == nil {
 		return 0
@@ -1081,7 +1084,7 @@ func (s *GatewayService) upstreamPriceFactorApplies(ctx context.Context, result 
 	if result.upstreamPriceFactor() == 1 {
 		return false
 	}
-	return s.resolveChannelPricing(ctx, billingModel, apiKey) == nil
+	return s.resolveGroupPricing(ctx, billingModel, apiKey) == nil
 }
 
 // applyUpstreamPriceFactor 把上游端点价格倍数作用于按 token 计费的费用，按次等其他计费模式不受影响。
@@ -1106,7 +1109,7 @@ func (s *GatewayService) calculateRecordUsageCost(
 	// 分组按张计费开关只对专用图片端点生效，混合请求仍按 token 计费。
 	if result.ImageCount > 0 {
 		if !imageCountBillingApplies(apiKey, result.ImageEndpoint) {
-			if resolved := s.resolveChannelPricing(ctx, billingModel, apiKey); resolved != nil && resolved.Mode == BillingModeToken {
+			if resolved := s.resolveGroupPricing(ctx, billingModel, apiKey); resolved != nil && resolved.Mode == BillingModeToken {
 				// resolved 来自分组价或渠道价，是管理员配置的最终价，不叠加上游端点价格倍数。
 				return s.calculateTokenCost(ctx, result, apiKey, billingModel, multiplier, pricingAt)
 			}
@@ -1116,7 +1119,7 @@ func (s *GatewayService) calculateRecordUsageCost(
 
 	// Voice audio (TTS / STT / realtime) when present on the forward result.
 	if result.AudioUsage != nil {
-		if resolved := s.resolveChannelPricing(ctx, billingModel, apiKey); resolved != nil &&
+		if resolved := s.resolveGroupPricing(ctx, billingModel, apiKey); resolved != nil &&
 			resolved.Mode == BillingModePerRequest {
 			gid := apiKey.Group.ID
 			cost, err := s.billingService.CalculateCostUnified(CostInput{
@@ -1168,8 +1171,8 @@ func (s *GatewayService) calculateRecordUsageCost(
 	return tokenCost
 }
 
-// channelModelPricingHasExplicitRate 判断渠道/分组定价卡片是否显式配置了单价（而非仅配置倍率）。
-func channelModelPricingHasExplicitRate(chPricing *ChannelModelPricing) bool {
+// groupModelPricingHasExplicitRate 判断渠道/分组定价卡片是否显式配置了单价（而非仅配置倍率）。
+func groupModelPricingHasExplicitRate(chPricing *GroupModelPricing) bool {
 	if chPricing == nil {
 		return false
 	}
@@ -1184,27 +1187,27 @@ func channelModelPricingHasExplicitRate(chPricing *ChannelModelPricing) bool {
 	return false
 }
 
-// hasExplicitChannelOrGroupRate 判断解析到的定价是否来自显式填写了单价（含按次价与区间单价、
+// hasExplicitGroupRate 判断解析到的定价是否来自显式填写了单价（含按次价与区间单价、
 // 排除纯倍率卡）的分组或渠道定价卡。用于托管模型上游对 claude-* 的门禁：只要分组/渠道显式给了
 // 单价（包括带单价的 "*" 统一计价卡），计费就走该卡而不会落入全局 Claude 目录价。
-func hasExplicitChannelOrGroupRate(resolved *ResolvedPricing) bool {
-	if resolved == nil || (resolved.Source != PricingSourceGroup && resolved.Source != PricingSourceChannel) {
+func hasExplicitGroupRate(resolved *ResolvedPricing) bool {
+	if resolved == nil || (resolved.Source != PricingSourceGroup) {
 		return false
 	}
-	return channelModelPricingHasExplicitRate(resolved.channelPricing)
+	return groupModelPricingHasExplicitRate(resolved.configuredPricing)
 }
 
-// compositeAliasHasExplicitChannelPrice 判断公开别名是否具备针对该模型显式配置的渠道/分组定价
+// compositeAliasHasExplicitPrice 判断公开别名是否具备针对该模型显式配置的渠道/分组定价
 // （排除裸 "*" 全局通配卡片与无单价的纯倍率卡片，避免 "*" 卡片把别名误留作计费模型）。
 // 与 lookupChannelPricingNormalized 对齐：同时支持字面名、Codex 归一化名与剥 ":tag" 名。
-func compositeAliasHasExplicitChannelPrice(resolved *ResolvedPricing, model string) bool {
-	if !hasExplicitChannelOrGroupRate(resolved) {
+func compositeAliasHasExplicitPrice(resolved *ResolvedPricing, model string) bool {
+	if !hasExplicitGroupRate(resolved) {
 		return false
 	}
-	chPricing := resolved.channelPricing
+	chPricing := resolved.configuredPricing
 	targets := make([]string, 0, 3)
 	appendTarget := func(name string) {
-		normalized := normalizeChannelPricingModelName(name)
+		normalized := normalizePricingModelName(name)
 		if normalized == "" {
 			return
 		}
@@ -1223,7 +1226,7 @@ func compositeAliasHasExplicitChannelPrice(resolved *ResolvedPricing, model stri
 		appendTarget(stripped)
 	}
 	for _, pattern := range chPricing.Models {
-		p := normalizeChannelPricingModelName(pattern)
+		p := normalizePricingModelName(pattern)
 		if p == "" || p == "*" {
 			continue
 		}
@@ -1247,7 +1250,7 @@ func (s *GatewayService) compositeBillableModel(ctx context.Context, apiKey *API
 	if concreteBillingModel == "" || billingModel == concreteBillingModel {
 		return billingModel
 	}
-	if compositeAliasHasExplicitChannelPrice(s.resolveChannelPricing(ctx, billingModel, apiKey), billingModel) {
+	if compositeAliasHasExplicitPrice(s.resolveGroupPricing(ctx, billingModel, apiKey), billingModel) {
 		return billingModel
 	}
 	logger.LegacyPrintf("service.gateway", "[Billing] composite billing model %q has no explicit channel pricing, billing by concrete model %q", billingModel, concreteBillingModel)
@@ -1279,7 +1282,7 @@ func (s *GatewayService) hasResolvableTokenPricing(ctx context.Context, model st
 	if strings.TrimSpace(model) == "" {
 		return false
 	}
-	if s.resolveChannelPricing(ctx, model, apiKey) != nil {
+	if s.resolveGroupPricing(ctx, model, apiKey) != nil {
 		return true
 	}
 	if s.billingService == nil {
@@ -1299,21 +1302,21 @@ func (s *GatewayService) hasIdentifiedResponseModelPricing(ctx context.Context, 
 	if strings.TrimSpace(model) == "" {
 		return false, false
 	}
-	if s.resolveChannelPricing(ctx, model, apiKey) != nil {
+	if s.resolveGroupPricing(ctx, model, apiKey) != nil {
 		return true, true
 	}
 	return s.billingService.HasIdentifiedTokenPricing(model), false
 }
 
-// resolveChannelPricing 检查指定模型是否存在渠道级别定价。
+// resolveGroupPricing 检查指定模型是否存在渠道级别定价。
 // 返回非 nil 的 ResolvedPricing 表示有渠道定价，nil 表示走默认定价路径。
-func (s *GatewayService) resolveChannelPricing(ctx context.Context, billingModel string, apiKey *APIKey) *ResolvedPricing {
+func (s *GatewayService) resolveGroupPricing(ctx context.Context, billingModel string, apiKey *APIKey) *ResolvedPricing {
 	if s.resolver == nil || apiKey.Group == nil {
 		return nil
 	}
 	gid := apiKey.Group.ID
 	resolved := s.resolver.Resolve(ctx, PricingInput{Model: billingModel, GroupID: &gid, Group: apiKey.Group})
-	if resolved.Source == PricingSourceGroup || resolved.Source == PricingSourceChannel {
+	if resolved.Source == PricingSourceGroup {
 		return resolved
 	}
 	return nil
@@ -1328,8 +1331,7 @@ func (s *GatewayService) calculateImageCost(
 	multiplier float64,
 ) *CostBreakdown {
 	sizeTier := NormalizeImageBillingTierOrDefault(result.ImageSize)
-	forcePerImage := imageCountBillingApplies(apiKey, result.ImageEndpoint)
-	resolved := s.resolveChannelPricing(ctx, billingModel, apiKey)
+	resolved := s.resolveGroupPricing(ctx, billingModel, apiKey)
 	// 分组定价只有按次/图片模式才能按张结算。token 模式缺少 token 输入时会算出
 	// $0，必须回落到分组图片价或默认图片价，避免开关开启后图片完全免费。
 	if resolved != nil && resolved.Source == PricingSourceGroup &&
@@ -1346,62 +1348,6 @@ func (s *GatewayService) calculateImageCost(
 		}
 	}
 	groupConfig := imagePriceConfigFromAPIKey(apiKey)
-	if apiKeyHasConfiguredImagePrice(apiKey, sizeTier) {
-		return s.billingService.CalculateImageCost(billingModel, sizeTier, result.ImageCount, groupConfig, multiplier)
-	}
-	if resolved != nil && resolved.Source == PricingSourceChannel {
-		tokens := UsageTokens{
-			InputTokens:       result.Usage.InputTokens,
-			OutputTokens:      result.Usage.OutputTokens,
-			ImageOutputTokens: result.Usage.ImageOutputTokens,
-		}
-		switch {
-		case resolved.Mode == BillingModePerRequest || resolved.Mode == BillingModeImage:
-			// 按次/图片模式按请求张数结算。Tokens 不参与计价，但尺寸档未命中时
-			// calculatePerRequestCost 要用它匹配按上下文分档的单价，不能省略。
-			gid := apiKey.Group.ID
-			cost, err := s.billingService.CalculateCostUnified(CostInput{
-				Ctx:             ctx,
-				Model:           billingModel,
-				GroupID:         &gid,
-				Group:           apiKey.Group,
-				Tokens:          tokens,
-				RequestCount:    result.ImageCount,
-				SizeTier:        sizeTier,
-				ReasoningEffort: optionalStringValue(result.ReasoningEffort),
-				RateMultiplier:  multiplier,
-				Resolver:        s.resolver,
-				Resolved:        resolved,
-			})
-			if err != nil {
-				logger.LegacyPrintf("service.gateway", "Calculate image channel cost failed: %v", err)
-				return &CostBreakdown{ActualCost: 0}
-			}
-			return cost
-		case !forcePerImage:
-			// token 模式且开关未强制按张：保持原 token 计费。
-			gid := apiKey.Group.ID
-			cost, err := s.billingService.CalculateCostUnified(CostInput{
-				Ctx:             ctx,
-				Model:           billingModel,
-				GroupID:         &gid,
-				Group:           apiKey.Group,
-				Tokens:          tokens,
-				RequestCount:    result.ImageCount,
-				SizeTier:        sizeTier,
-				ReasoningEffort: optionalStringValue(result.ReasoningEffort),
-				RateMultiplier:  multiplier,
-				Resolver:        s.resolver,
-				Resolved:        resolved,
-			})
-			if err != nil {
-				logger.LegacyPrintf("service.gateway", "Calculate image token cost failed: %v", err)
-				return &CostBreakdown{ActualCost: 0}
-			}
-			return cost
-		}
-		// token 模式 + 开关强制按张：跳过 token 分支，落到下面的按张计费。
-	}
 
 	return s.billingService.CalculateImageCost(billingModel, sizeTier, result.ImageCount, groupConfig, multiplier)
 }
@@ -1526,7 +1472,6 @@ func (s *GatewayService) buildRecordUsageLog(
 		ImageSizeSource:          optionalTrimmedStringPtr(result.ImageSizeSource),
 		ImageSizeBreakdown:       result.ImageSizeBreakdown,
 		CacheTTLOverridden:       cacheTTLOverridden,
-		ChannelID:                optionalInt64Ptr(input.ChannelID),
 		ModelMappingChain:        optionalTrimmedStringPtr(input.ModelMappingChain),
 		UserAgent:                optionalTrimmedStringPtr(input.UserAgent),
 		IPAddress:                optionalTrimmedStringPtr(input.IPAddress),

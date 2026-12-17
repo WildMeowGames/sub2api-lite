@@ -82,7 +82,7 @@ func TestIsDeepSeekModel(t *testing.T) {
 
 func TestCalculateCostUnified_DeepseekDefaultCardPeakMultiplier(t *testing.T) {
 	bs := newTestBillingService()
-	resolver := NewModelPricingResolver(nil, bs)
+	resolver := NewModelPricingResolver(bs)
 
 	tokens := UsageTokens{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 1000}
 	// 低谷成本（2026-09-10 官方新价）：1000*1.5e-7 + 500*6e-7 + 1000*3e-9 = 4.53e-4
@@ -107,7 +107,7 @@ func TestCalculateCostUnified_DeepseekDefaultCardPeakMultiplier(t *testing.T) {
 
 func TestCalculateCostUnified_DeepseekProDefaultCardPeakMultiplier(t *testing.T) {
 	bs := newTestBillingService()
-	resolver := NewModelPricingResolver(nil, bs)
+	resolver := NewModelPricingResolver(bs)
 
 	tokens := UsageTokens{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 1000}
 	offPeakTotal := 1000*6.6e-7 + 500*1.98e-6 + 1000*2.2e-8
@@ -131,7 +131,7 @@ func TestCalculateCostUnified_DeepseekProDefaultCardPeakMultiplier(t *testing.T)
 
 func TestCalculateCostUnified_DeepseekVersionedNamePeakMultiplier(t *testing.T) {
 	bs := newTestBillingService()
-	resolver := NewModelPricingResolver(nil, bs)
+	resolver := NewModelPricingResolver(bs)
 
 	tokens := UsageTokens{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 1000}
 	offPeakTotal := 1000*1.5e-7 + 500*6e-7 + 1000*3e-9
@@ -155,13 +155,13 @@ func TestCalculateCostUnified_DeepseekVersionedNamePeakMultiplier(t *testing.T) 
 
 func TestCalculateCostUnified_DeepseekGroupPricingNotScaledByPeak(t *testing.T) {
 	bs := newTestBillingService()
-	resolver := NewModelPricingResolver(nil, bs)
+	resolver := NewModelPricingResolver(bs)
 
 	inputPrice := 1e-6
 	outputPrice := 2e-6
 	group := &Group{
 		ID: 1, Name: "ds-group", Platform: PlatformDeepseek, Status: StatusActive,
-		ModelPricing: []ChannelModelPricing{{
+		ModelPricing: []GroupModelPricing{{
 			Models: []string{"deepseek-v4-flash"}, BillingMode: BillingModeToken,
 			InputPrice: &inputPrice, OutputPrice: &outputPrice,
 		}},
@@ -189,7 +189,7 @@ func TestCalculateCostUnified_DeepseekGroupPricingNotScaledByPeak(t *testing.T) 
 
 func TestCalculateCostUnified_NonDeepseekDefaultCardNotScaledByPeak(t *testing.T) {
 	bs := newTestBillingService()
-	resolver := NewModelPricingResolver(nil, bs)
+	resolver := NewModelPricingResolver(bs)
 
 	tokens := UsageTokens{InputTokens: 1000, OutputTokens: 500}
 	total := 1000*3e-6 + 500*15e-6 // claude-sonnet-4 fallback
@@ -210,7 +210,7 @@ func TestCalculateCostUnified_NonDeepseekDefaultCardNotScaledByPeak(t *testing.T
 
 func TestCalculateCostUnified_DeepseekPricingAtZeroFallsBackToNow(t *testing.T) {
 	bs := newTestBillingService()
-	resolver := NewModelPricingResolver(nil, bs)
+	resolver := NewModelPricingResolver(bs)
 
 	tokens := UsageTokens{InputTokens: 1000, OutputTokens: 500}
 	base := CostInput{
@@ -386,7 +386,7 @@ func TestDeepseekPricingFileMatchesOfficialRates(t *testing.T) {
 
 func TestCalculateCostUnified_DeepseekFlashAndLegacyFlashShareNewRates(t *testing.T) {
 	bs := newTestBillingService()
-	resolver := NewModelPricingResolver(nil, bs)
+	resolver := NewModelPricingResolver(bs)
 
 	tokens := UsageTokens{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 1000}
 	// 2026-09-10 官方新低谷价：1000*1.5e-7 + 500*6e-7 + 1000*3e-9 = 4.53e-4
@@ -407,7 +407,7 @@ func TestCalculateCostUnified_DeepseekFlashAndLegacyFlashShareNewRates(t *testin
 
 func TestCalculateCostUnified_DeepseekProRetainsRatesAfterSeptember14(t *testing.T) {
 	bs := newTestBillingService()
-	resolver := NewModelPricingResolver(nil, bs)
+	resolver := NewModelPricingResolver(bs)
 
 	tokens := UsageTokens{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 1000}
 	proTotal := 1000*6.6e-7 + 500*1.98e-6 + 1000*2.2e-8
@@ -490,7 +490,7 @@ func TestDeepseekOverrideFileTokenPrices(t *testing.T) {
 			require.NoError(t, os.WriteFile(svc.getPricingFilePath(), catalog, 0644))
 			require.NoError(t, svc.loadPricingData(svc.getPricingFilePath()))
 			billing := NewBillingService(cfg, svc)
-			resolver := NewModelPricingResolver(nil, billing)
+			resolver := NewModelPricingResolver(billing)
 			tokens := UsageTokens{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 2000}
 			for _, slot := range []struct {
 				name string
@@ -535,7 +535,7 @@ func TestDeepseekOverrideFileReloadRestoresOfficialPolicy(t *testing.T) {
 	svc := newHotReloadPricingService(t, `{"deepseek-flash":{"input_cost_per_token":0.00001,"output_cost_per_token":0.00002}}`,
 		`{"deepseek-flash":{"input_cost_per_token":0.000002,"output_cost_per_token":0.000003,"cache_read_input_token_cost":0}}`)
 	billing := NewBillingService(svc.cfg, svc)
-	resolver := NewModelPricingResolver(nil, billing)
+	resolver := NewModelPricingResolver(billing)
 	check := func(wantInput, wantOutput, wantCacheRead float64) {
 		t.Helper()
 		cost, err := billing.CalculateCostUnified(CostInput{Ctx: context.Background(), Model: "deepseek-flash",

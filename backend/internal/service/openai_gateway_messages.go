@@ -47,7 +47,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	ClearActualOpenAIUpstreamEndpoint(c)
 	// Web Search 模拟：Chat Completions 转换会丢掉 web_search 工具，纯 web_search
 	// 请求在此直接调用搜索 API 构造 Anthropic 响应，不访问上游。
-	if groupID := getOpenAIGroupIDFromContext(c); shouldEmulateWebSearchFor(ctx, s.settingService, s.channelService, account, &groupID, body) {
+	if shouldEmulateWebSearchFor(ctx, s.settingService, account, body) {
 		stream := gjson.GetBytes(body, "stream").Bool()
 		res, err := writeEmulatedWebSearch(ctx, c, account, body, gjson.GetBytes(body, "model").String(), stream)
 		if err != nil {

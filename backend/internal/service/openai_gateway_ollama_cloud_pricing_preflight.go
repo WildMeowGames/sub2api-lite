@@ -190,7 +190,7 @@ func ollamaCloudModelUnpricedForBilling(ctx context.Context, resolver *ModelPric
 	// 与 RecordUsage 的 dropUnpricedClaudeBillingCandidates 对齐：ollama_cloud 上游不按全局
 	// Claude 价卡对 claude-* 出站名计费，仅分组/渠道显式配置了单价卡（排除纯倍率卡）时放行。
 	if strings.Contains(strings.ToLower(strings.TrimSpace(model)), "claude") &&
-		!hasExplicitChannelOrGroupRate(resolved) {
+		!hasExplicitGroupRate(resolved) {
 		return true
 	}
 	// 与 CalculateCostUnified 的模式分发一致：按次/图片/视频模式由

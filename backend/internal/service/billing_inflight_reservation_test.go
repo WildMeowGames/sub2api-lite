@@ -73,7 +73,7 @@ func TestReserveInflightBalance_SimpleModeDisabled(t *testing.T) {
 // estimate: same model / resolver as billing
 // ---------------------------------------------------------------------------
 
-func newInflightEstimateGateway(t *testing.T, channelService *ChannelService) *GatewayService {
+func newInflightEstimateGateway(t *testing.T) *GatewayService {
 	t.Helper()
 	cfg := &config.Config{}
 	cfg.Billing.InflightReservation = config.InflightReservationConfig{Enabled: true, DefaultMaxTokens: 1000, MaxInputTokens: 200000, MaxOutputTokens: 128000}
@@ -82,8 +82,7 @@ func newInflightEstimateGateway(t *testing.T, channelService *ChannelService) *G
 	svc := &GatewayService{
 		cfg:                cfg,
 		billingService:     billing,
-		resolver:           NewModelPricingResolver(channelService, billing),
-		channelService:     channelService,
+		resolver:           NewModelPricingResolver(billing),
 		userGroupRateCache: gocache.New(userGroupRateTTL, 0),
 	}
 	// Match NewGatewayService's shared resolver. Leaving it nil creates a new
@@ -95,39 +94,13 @@ func newInflightEstimateGateway(t *testing.T, channelService *ChannelService) *G
 	return svc
 }
 
-func TestInflightEstimate_ChannelAliasUsesMappedModel(t *testing.T) {
-	groupID := int64(10)
-	ch := Channel{
-		ID:       1,
-		Status:   StatusActive,
-		GroupIDs: []int64{groupID},
-		ModelMapping: map[string]map[string]string{
-			"anthropic": {"my-alias": "claude-sonnet-4-5"},
-		},
-	}
-	cs := newTestChannelService(makeStandardRepo(ch, map[int64]string{groupID: "anthropic"}))
-	svc := newInflightEstimateGateway(t, cs)
-	apiKey := &APIKey{User: &User{ID: 1}, GroupID: &groupID, Group: &Group{ID: groupID, Platform: PlatformAnthropic, RateMultiplier: 1}}
-
-	// Old estimate (client model, base pricing only) → 0 → reservation bypassed.
-	_, ok := EstimateInflightReservationCost(svc.billingService, svc.cfg.Billing.InflightReservation, "my-alias", 4000, 1000, 1)
-	require.False(t, ok, "precondition: alias has no base pricing")
-
-	est, priced := svc.EstimateInflightReservation(context.Background(), apiKey, InflightEstimateRequest{Model: "my-alias", BodyBytes: 4000, MaxTokens: 1000})
-	require.True(t, priced)
-	require.Greater(t, est, 0.0)
-
-	direct, _ := svc.EstimateInflightReservation(context.Background(), apiKey, InflightEstimateRequest{Model: "claude-sonnet-4-5", BodyBytes: 4000, MaxTokens: 1000})
-	require.InDelta(t, direct, est, 1e-12, "alias must be estimated as the channel-mapped billing model")
-}
-
 func TestInflightEstimate_GroupPerRequestPricing(t *testing.T) {
 	groupID := int64(20)
 	price := 0.5
-	group := &Group{ID: groupID, Platform: PlatformAnthropic, RateMultiplier: 2, ModelPricing: []ChannelModelPricing{
+	group := &Group{ID: groupID, Platform: PlatformAnthropic, RateMultiplier: 2, ModelPricing: []GroupModelPricing{
 		{Models: []string{"custom-per-request"}, BillingMode: BillingModePerRequest, PerRequestPrice: &price},
 	}}
-	svc := newInflightEstimateGateway(t, nil)
+	svc := newInflightEstimateGateway(t)
 	apiKey := &APIKey{User: &User{ID: 1}, GroupID: &groupID, Group: group}
 
 	est, priced := svc.EstimateInflightReservation(context.Background(), apiKey, InflightEstimateRequest{Model: "custom-per-request", BodyBytes: 100})
@@ -136,14 +109,14 @@ func TestInflightEstimate_GroupPerRequestPricing(t *testing.T) {
 
 	// Wildcard group token pricing is honored as well.
 	in, out := 1e-6, 2e-6
-	group.ModelPricing = []ChannelModelPricing{{Models: []string{"wild-*"}, BillingMode: BillingModeToken, InputPrice: &in, OutputPrice: &out}}
+	group.ModelPricing = []GroupModelPricing{{Models: []string{"wild-*"}, BillingMode: BillingModeToken, InputPrice: &in, OutputPrice: &out}}
 	est, priced = svc.EstimateInflightReservation(context.Background(), apiKey, InflightEstimateRequest{Model: "wild-x", BodyBytes: 4000, MaxTokens: 500})
 	require.True(t, priced)
 	require.InDelta(t, (1000*in+500*out)*2, est, 1e-12)
 }
 
 func TestInflightEstimate_UnpricedIsReportedAndNonMeteredIsNot(t *testing.T) {
-	svc := newInflightEstimateGateway(t, nil)
+	svc := newInflightEstimateGateway(t)
 	apiKey := &APIKey{User: &User{ID: 1}}
 	est, priced := svc.EstimateInflightReservation(context.Background(), apiKey, InflightEstimateRequest{Model: "totally-unknown-model-xyz"})
 	require.False(t, priced)
@@ -159,7 +132,7 @@ func TestInflightEstimate_MediaKinds(t *testing.T) {
 	p4k := 0.3
 	search := 1000.0
 	group := &Group{ID: groupID, Platform: PlatformOpenAI, RateMultiplier: 1, ImagePrice4K: &p4k, SearchPricePer1k: &search}
-	svc := newInflightEstimateGateway(t, nil)
+	svc := newInflightEstimateGateway(t)
 	apiKey := &APIKey{User: &User{ID: 1}, GroupID: &groupID, Group: group}
 
 	est, priced := svc.EstimateInflightReservation(context.Background(), apiKey, InflightEstimateRequest{Model: "gpt-image-1", Kind: InflightEstimateImage, Units: 2})
@@ -338,39 +311,11 @@ func TestSyncBalanceCacheAfterDeduction_SynchronousWhenInflightEnabled(t *testin
 	require.InDelta(t, 0.75, bal, 1e-12)
 }
 
-// 计费侧：requested 来源下别名本身无价 → billableModelWithFallback 回退到映射模型。
-// 准入估算必须同口径地 > 0，且等于按回退模型的估算。
-func TestInflightEstimate_RequestedSourceUnpricedAliasFallsBackLikeBilling(t *testing.T) {
-	groupID := int64(30)
-	ch := Channel{
-		ID:                 3,
-		Status:             StatusActive,
-		GroupIDs:           []int64{groupID},
-		BillingModelSource: BillingModelSourceRequested,
-		ModelMapping: map[string]map[string]string{
-			"anthropic": {"req-alias": "claude-sonnet-4-5"},
-		},
-	}
-	cs := newTestChannelService(makeStandardRepo(ch, map[int64]string{groupID: "anthropic"}))
-	svc := newInflightEstimateGateway(t, cs)
-	apiKey := &APIKey{User: &User{ID: 1}, GroupID: &groupID, Group: &Group{ID: groupID, Platform: PlatformAnthropic, RateMultiplier: 1}}
-	ctx := context.Background()
-
-	billed := svc.billableModelWithFallback(ctx, apiKey, "req-alias", "claude-sonnet-4-5", "req-alias")
-	require.Equal(t, "claude-sonnet-4-5", billed, "precondition: billing falls back to the mapped model")
-
-	est, priced := svc.EstimateInflightReservation(ctx, apiKey, InflightEstimateRequest{Model: "req-alias", BodyBytes: 4000, MaxTokens: 1000})
-	require.True(t, priced)
-	require.Greater(t, est, 0.0)
-	direct, _ := svc.EstimateInflightReservation(ctx, apiKey, InflightEstimateRequest{Model: billed, BodyBytes: 4000, MaxTokens: 1000})
-	require.InDelta(t, direct, est, 1e-12)
-}
-
 // 计费侧：别名仅在账号级映射（无渠道映射）→ UpstreamModel 为账号映射模型，计费回退到它。
 // 准入时账号未选定：按分组内候选账号映射模型的最高估算。
 func TestInflightEstimate_AccountLevelMappingFallsBackLikeBilling(t *testing.T) {
 	groupID := int64(31)
-	svc := newInflightEstimateGateway(t, nil)
+	svc := newInflightEstimateGateway(t)
 	snap := &inflightSnapshotCacheStub{byBucket: map[string][]Account{inflightBucketKey(groupID, PlatformAnthropic): {
 		{ID: 1, Platform: PlatformAnthropic, Status: StatusActive, Schedulable: true, Credentials: map[string]any{"model_mapping": map[string]any{"acct-alias-31": "claude-sonnet-4-5"}}},
 		{ID: 2, Platform: PlatformAnthropic, Status: StatusActive, Schedulable: true, Credentials: map[string]any{"model_mapping": map[string]any{"acct-alias-31": "claude-opus-4-1"}}},
@@ -463,7 +408,7 @@ func TestInflightEstimate_AccountMappingNoDBAndBoundedMemory(t *testing.T) {
 	}
 
 	groupID := int64(40)
-	svc := newInflightEstimateGateway(t, nil)
+	svc := newInflightEstimateGateway(t)
 	snap := &inflightSnapshotCacheStub{byBucket: map[string][]Account{inflightBucketKey(groupID, PlatformAnthropic): {
 		{ID: 1, Platform: PlatformAnthropic, Credentials: map[string]any{"model_mapping": map[string]any{"acct-alias-40": "claude-sonnet-4-5"}}},
 	}}}
@@ -498,7 +443,7 @@ func TestInflightEstimate_AccountMappingNoDBAndBoundedMemory(t *testing.T) {
 
 // 无分组 API Key：使用调度器的未分组账号池，估算与计费回退的账号映射模型同口径。
 func TestInflightEstimate_NoGroupKeyUsesUngroupedAccountMapping(t *testing.T) {
-	svc := newInflightEstimateGateway(t, nil)
+	svc := newInflightEstimateGateway(t)
 	snap := &inflightSnapshotCacheStub{byBucket: map[string][]Account{inflightBucketKey(0, PlatformAnthropic): {
 		{ID: 1, Platform: PlatformAnthropic, Status: StatusActive, Schedulable: true, Credentials: map[string]any{"model_mapping": map[string]any{"acct-alias-nog": "claude-opus-4-1"}}},
 	}}}
@@ -516,7 +461,7 @@ func TestInflightEstimate_NoGroupKeyUsesUngroupedAccountMapping(t *testing.T) {
 // 管理员新增账号映射后立即生效（不缓存负结果）。
 func TestInflightEstimate_AccountMappingNoNegativeCaching(t *testing.T) {
 	groupID := int64(41)
-	svc := newInflightEstimateGateway(t, nil)
+	svc := newInflightEstimateGateway(t)
 	snap := &inflightSnapshotCacheStub{byBucket: map[string][]Account{}}
 	attachInflightSnapshot(svc, snap)
 	apiKey := &APIKey{User: &User{ID: 1}, GroupID: &groupID, Group: &Group{ID: groupID, Platform: PlatformAnthropic, RateMultiplier: 1}}

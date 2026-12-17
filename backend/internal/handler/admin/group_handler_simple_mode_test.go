@@ -5,40 +5,22 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
-	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
 
 func newSimpleModeGroupRouter(svc *stubAdminService) *gin.Engine {
-	h := NewGroupHandlerWithConfig(svc, nil, nil, &config.Config{RunMode: config.RunModeSimple})
+	h := NewGroupHandler(svc)
 	r := gin.New()
 	r.GET("/groups", h.List)
 	r.GET("/groups/all", h.GetAll)
-	r.GET("/groups/live-capability", h.GetLiveCapability)
-	r.GET("/groups/usage-summary", h.GetUsageSummary)
-	r.GET("/groups/capacity-summary", h.GetCapacitySummary)
-	r.PUT("/groups/sort-order", h.UpdateSortOrder)
 	r.GET("/groups/:id", h.GetByID)
-	r.GET("/groups/:id/stats", h.GetStats)
-	r.GET("/groups/:id/api-keys", h.GetGroupAPIKeys)
-	r.GET("/groups/:id/model-allowlist-candidates", h.GetGroupModelAllowlistCandidates)
 	r.POST("/groups", h.Create)
 	r.PUT("/groups/:id", h.Update)
-	r.POST("/groups/:id/duplicate", h.Duplicate)
-	r.GET("/groups/:id/composite-routes", h.ListCompositeRoutes)
-	r.POST("/groups/:id/composite-routes", h.CreateCompositeRoute)
-	r.POST("/groups/:id/composite-routes/preview", h.PreviewCompositeRoute)
-	r.PUT("/groups/:id/composite-routes/:route_id", h.UpdateCompositeRoute)
-	r.DELETE("/groups/:id/composite-routes/:route_id", h.DeleteCompositeRoute)
-	r.GET("/groups/:id/rate-multipliers", h.GetGroupRateMultipliers)
-	r.PUT("/groups/:id/rate-multipliers", h.BatchSetGroupRateMultipliers)
-	r.DELETE("/groups/:id/rate-multipliers", h.ClearGroupRateMultipliers)
-	r.PUT("/groups/:id/rpm-overrides", h.BatchSetGroupRPMOverrides)
-	r.DELETE("/groups/:id/rpm-overrides", h.ClearGroupRPMOverrides)
 	r.DELETE("/groups/:id", h.Delete)
 	return r
 }
@@ -150,7 +132,7 @@ func TestGroupHandlerSimpleModeResponseUsesFieldAllowlist(t *testing.T) {
 		AccountCount: 3, ActiveAccountCount: 2, RateLimitedAccountCount: 1,
 		Status: service.StatusActive, RateMultiplier: 9, RPMLimit: 42,
 		LongContextPricingEnabled: true,
-		ModelPricing:              []service.ChannelModelPricing{{Models: []string{"claude"}}},
+		ModelPricing:              []service.GroupModelPricing{{Models: []string{"claude"}}},
 		AllowBatchImageGeneration: true, VideoPrice720P: float64PtrForSimpleModeTest(2),
 		WebSearchPricePerCall: float64PtrForSimpleModeTest(3), AudioRealtimePricePerMin: float64PtrForSimpleModeTest(4),
 		ModelRouting: map[string][]int64{"claude": {2}},
@@ -214,7 +196,7 @@ func TestGroupHandlerSimpleModeAllReadAndWriteResponsesUseFieldAllowlist(t *test
 		ID: 1, Name: "basic", Description: "allowed", Platform: service.PlatformAnthropic, AccountCount: 3,
 		Status: service.StatusActive, RateMultiplier: 9, RPMLimit: 42,
 		LongContextPricingEnabled: true,
-		ModelPricing:              []service.ChannelModelPricing{{Models: []string{"claude"}}},
+		ModelPricing:              []service.GroupModelPricing{{Models: []string{"claude"}}},
 	}}
 	r := newSimpleModeGroupRouter(svc)
 
@@ -302,7 +284,12 @@ func TestGroupHandlerSimpleModeBlocksAdvancedOperations(t *testing.T) {
 			req := httptest.NewRequest(tt.method, tt.path, bytes.NewBufferString(tt.body))
 			req.Header.Set("Content-Type", "application/json")
 			r.ServeHTTP(res, req)
-			require.Equal(t, http.StatusForbidden, res.Code)
+			// One path segment resolves to the remaining /:id handler.
+			want := http.StatusNotFound
+			if strings.Count(tt.path, "/") == 2 {
+				want = http.StatusBadRequest
+			}
+			require.Equal(t, want, res.Code)
 			require.Zero(t, svc.advancedGroupOperationCalls)
 		})
 	}

@@ -9,24 +9,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBuildUsageBillingCommandSimpleModeOnlyChargesAPIKeyWindows(t *testing.T) {
+func TestBuildUsageBillingCommandSimpleModeOnlyUpdatesKeyLimits(t *testing.T) {
 	apiKey := &APIKey{ID: 13, Quota: 100, RateLimit5h: 10}
 	user := &User{ID: 7}
 	account := &Account{ID: 9, Type: AccountTypeAPIKey}
 	p := &postUsageBillingParams{
-		Cost:                       &CostBreakdown{ActualCost: 3.25, TotalCost: 2.5},
-		User:                       user,
-		APIKey:                     apiKey,
-		Account:                    account,
-		APIKeyService:              &apiKeyQuotaUpdaterStub{},
-		SimpleModeKeyRateLimitOnly: true,
+		Cost:          &CostBreakdown{ActualCost: 3.25, TotalCost: 2.5},
+		User:          user,
+		APIKey:        apiKey,
+		Account:       account,
+		APIKeyService: &apiKeyQuotaUpdaterStub{},
+		KeyLimitsOnly: true, TrackKeyWindows: true,
 	}
 
 	cmd := buildUsageBillingCommand("simple-req", nil, p)
 	require.NotNil(t, cmd)
 	require.Zero(t, cmd.BalanceCost)
 	require.Zero(t, cmd.SubscriptionCost)
-	require.Zero(t, cmd.APIKeyQuotaCost)
+	require.Equal(t, 3.25, cmd.APIKeyQuotaCost)
 	require.Zero(t, cmd.AccountQuotaCost)
 	require.Equal(t, 3.25, cmd.APIKeyRateLimitCost)
 }
@@ -60,12 +60,12 @@ func (s *simpleModeUsageBillingRepoStub) Apply(_ context.Context, cmd *UsageBill
 func TestApplyUsageBillingSimpleModeDeduplicatesWithoutBalanceEffects(t *testing.T) {
 	repo := &simpleModeUsageBillingRepoStub{}
 	p := &postUsageBillingParams{
-		Cost:                       &CostBreakdown{ActualCost: 3.25, TotalCost: 3.25},
-		User:                       &User{ID: 7, Balance: 0},
-		APIKey:                     &APIKey{ID: 13, Quota: 100, RateLimit5h: 10},
-		Account:                    &Account{ID: 9, Type: AccountTypeAPIKey},
-		APIKeyService:              &apiKeyQuotaUpdaterStub{},
-		SimpleModeKeyRateLimitOnly: true,
+		Cost:          &CostBreakdown{ActualCost: 3.25, TotalCost: 3.25},
+		User:          &User{ID: 7, Balance: 0},
+		APIKey:        &APIKey{ID: 13, Quota: 100, RateLimit5h: 10},
+		Account:       &Account{ID: 9, Type: AccountTypeAPIKey},
+		APIKeyService: &apiKeyQuotaUpdaterStub{},
+		KeyLimitsOnly: true, TrackKeyWindows: true,
 	}
 
 	first, err := applyUsageBilling(context.Background(), "simple-req", nil, p, &billingDeps{deferredService: &DeferredService{}}, repo)
@@ -78,7 +78,7 @@ func TestApplyUsageBillingSimpleModeDeduplicatesWithoutBalanceEffects(t *testing
 	for _, cmd := range repo.cmds {
 		require.Zero(t, cmd.BalanceCost)
 		require.Zero(t, cmd.SubscriptionCost)
-		require.Zero(t, cmd.APIKeyQuotaCost)
+		require.Equal(t, 3.25, cmd.APIKeyQuotaCost)
 		require.Zero(t, cmd.AccountQuotaCost)
 		require.Equal(t, 3.25, cmd.APIKeyRateLimitCost)
 	}
@@ -87,12 +87,12 @@ func TestApplyUsageBillingSimpleModeDeduplicatesWithoutBalanceEffects(t *testing
 func TestApplyUsageBillingSetsBalanceNotifyDeductionKey(t *testing.T) {
 	repo := &simpleModeUsageBillingRepoStub{}
 	p := &postUsageBillingParams{
-		Cost:                       &CostBreakdown{ActualCost: 3.25, TotalCost: 3.25},
-		User:                       &User{ID: 7},
-		APIKey:                     &APIKey{ID: 13, Quota: 100, RateLimit5h: 10},
-		Account:                    &Account{ID: 9, Type: AccountTypeAPIKey},
-		APIKeyService:              &apiKeyQuotaUpdaterStub{},
-		SimpleModeKeyRateLimitOnly: true,
+		Cost:          &CostBreakdown{ActualCost: 3.25, TotalCost: 3.25},
+		User:          &User{ID: 7},
+		APIKey:        &APIKey{ID: 13, Quota: 100, RateLimit5h: 10},
+		Account:       &Account{ID: 9, Type: AccountTypeAPIKey},
+		APIKeyService: &apiKeyQuotaUpdaterStub{},
+		KeyLimitsOnly: true, TrackKeyWindows: true,
 	}
 
 	_, err := applyUsageBilling(context.Background(), "req-42", nil, p, &billingDeps{deferredService: &DeferredService{}}, repo)
@@ -106,7 +106,7 @@ func TestApplyUsageBillingSimpleModeRejectsLegacyFallback(t *testing.T) {
 			p := &postUsageBillingParams{
 				Cost: &CostBreakdown{ActualCost: 1}, User: &User{ID: 7},
 				APIKey: &APIKey{ID: 13, RateLimit5h: 10}, Account: &Account{ID: 9},
-				SimpleModeKeyRateLimitOnly: true,
+				KeyLimitsOnly: true, TrackKeyWindows: true,
 			}
 			var repo UsageBillingRepository = &simpleModeUsageBillingRepoStub{}
 			requestID := "simple-req"
@@ -145,7 +145,7 @@ func TestFinalizeSimpleModePreservesLastUsedWithoutFinancialCacheWrites(t *testi
 				Cost: &CostBreakdown{ActualCost: 3}, User: &User{ID: 7},
 				APIKey:  &APIKey{ID: 13, GroupID: &groupID, RateLimit5h: 10},
 				Account: &Account{ID: 9}, IsSubscriptionBill: subscription,
-				SimpleModeKeyRateLimitOnly: true,
+				KeyLimitsOnly: true, TrackKeyWindows: true,
 			}
 			finalizePostUsageBilling(context.Background(), p, &billingDeps{
 				billingCacheService: &BillingCacheService{cache: cache, cacheWriteChan: writes},

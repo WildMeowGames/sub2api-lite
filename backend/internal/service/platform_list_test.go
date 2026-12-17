@@ -88,8 +88,6 @@ func legacyIsConcreteRequestPlatform(platform string) bool {
 func TestPlatformListDerivedListsMatchLegacy(t *testing.T) {
 	require.Equal(t, legacyAllPlatforms, AllowedQuotaPlatforms)
 	require.Equal(t, legacySchedulerSnapshotPlatforms, schedulerSnapshotPlatforms())
-	require.Equal(t, legacyCompositeMatchingPlatforms, matchingPlatforms(PlatformComposite))
-	require.Equal(t, []string{PlatformKimi}, matchingPlatforms(PlatformKimi))
 
 	var multiProtocol []string
 	for _, platform := range legacyAllPlatforms {

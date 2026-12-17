@@ -133,7 +133,7 @@ func assertConvertedReasoningPrice(t *testing.T, result *OpenAIForwardResult, wa
 	t.Helper()
 	require.Equal(t, 1_000_000, result.Usage.InputTokens)
 	billing := NewBillingService(rawChatCompletionsTestConfig(), nil)
-	group := &Group{ID: 1, Platform: PlatformOpenAI, ModelPricing: []ChannelModelPricing{{
+	group := &Group{ID: 1, Platform: PlatformOpenAI, ModelPricing: []GroupModelPricing{{
 		Models: []string{result.BillingModel}, BillingMode: BillingModeToken,
 		InputPrice: testPtrFloat64(1e-6), OutputPrice: testPtrFloat64(0),
 		ReasoningEffortMultipliers: map[string]float64{"medium": 1.5, "high": 2, "xhigh": 2, "max": 3},
@@ -142,7 +142,7 @@ func assertConvertedReasoningPrice(t *testing.T, result *OpenAIForwardResult, wa
 		Ctx: context.Background(), Model: result.BillingModel, Group: group,
 		Tokens:          UsageTokens{InputTokens: result.Usage.InputTokens, OutputTokens: result.Usage.OutputTokens},
 		ReasoningEffort: optionalStringValue(result.ReasoningEffort), RateMultiplier: 1,
-		Resolver: NewModelPricingResolver(nil, billing),
+		Resolver: NewModelPricingResolver(billing),
 	})
 	require.NoError(t, err)
 	require.InDelta(t, wantCost, cost.TotalCost, 1e-12)

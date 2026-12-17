@@ -263,59 +263,6 @@ func TestLegacySchedulerDecision_PreviousResponseRouting(t *testing.T) {
 		require.Contains(t, released, int64(38102), "the owning account's slot must be released after the transport check fails")
 	})
 
-	t.Run("channel-restricted request model fails before routing", func(t *testing.T) {
-		released := make([]int64, 0)
-		svc := newLegacySchedulerDecisionTestService(newLegacySchedulerDecisionTestAccounts(groupID, true), true, schedulerTestConcurrencyCache{releasedIDs: &released})
-		svc.channelService = newTestChannelService(makeStandardRepo(Channel{
-			ID:                 38111,
-			Status:             StatusActive,
-			GroupIDs:           []int64{groupID},
-			RestrictModels:     true,
-			BillingModelSource: BillingModelSourceChannelMapped,
-			ModelPricing:       []ChannelModelPricing{{Platform: PlatformOpenAI, Models: []string{"gpt-4o"}}},
-			ModelMapping:       map[string]map[string]string{PlatformOpenAI: {"gpt-5.1": "o3-mini"}},
-		}, map[int64]string{groupID: PlatformOpenAI}))
-		require.NoError(t, svc.getOpenAIWSStateStore().BindResponseAccount(ctx, groupID, responseID, 38102, time.Hour))
-
-		selection, _, err := svc.SelectAccountWithSchedulerForCapability(
-			ctx, &groupID, responseID, "", "gpt-5.1", nil,
-			OpenAIUpstreamTransportAny, OpenAIEndpointCapabilityChatCompletions, false, true, true,
-		)
-		require.ErrorIs(t, err, ErrNoAvailableAccounts)
-		require.Contains(t, err.Error(), "channel pricing restriction")
-		require.Nil(t, selection)
-		require.Empty(t, released, "the owning account's slot must not be touched for a channel-restricted model")
-	})
-
-	t.Run("channel-restricted upstream model of the owner releases its slot and falls back", func(t *testing.T) {
-		released := make([]int64, 0)
-		accounts := newLegacySchedulerDecisionTestAccounts(groupID, true)
-		accounts[1].Credentials = map[string]any{"model_mapping": map[string]any{"gpt-5.1": "o3-mini"}}
-		svc := newLegacySchedulerDecisionTestService(accounts, true, schedulerTestConcurrencyCache{releasedIDs: &released})
-		svc.channelService = newTestChannelService(makeStandardRepo(Channel{
-			ID:                 38112,
-			Status:             StatusActive,
-			GroupIDs:           []int64{groupID},
-			RestrictModels:     true,
-			BillingModelSource: BillingModelSourceUpstream,
-			ModelPricing:       []ChannelModelPricing{{Platform: PlatformOpenAI, Models: []string{"gpt-5.1"}}},
-		}, map[int64]string{groupID: PlatformOpenAI}))
-		require.NoError(t, svc.getOpenAIWSStateStore().BindResponseAccount(ctx, groupID, responseID, 38102, time.Hour))
-
-		selection, decision, err := svc.SelectAccountWithSchedulerForCapability(
-			ctx, &groupID, responseID, "", "gpt-5.1", nil,
-			OpenAIUpstreamTransportAny, OpenAIEndpointCapabilityChatCompletions, false, true, true,
-		)
-		require.NoError(t, err)
-		require.NotNil(t, selection)
-		require.NotNil(t, selection.Account)
-		releaseLegacySchedulerDecisionSelection(selection)
-		require.Equal(t, int64(38101), selection.Account.ID)
-		require.Equal(t, openAIAccountScheduleLayerLoadBalance, decision.Layer)
-		require.False(t, decision.StickyPreviousHit)
-		require.Contains(t, released, int64(38102), "the owning account's slot must be released after the upstream model restriction check fails")
-	})
-
 	t.Run("quarantined owner proxy releases its slot and falls back", func(t *testing.T) {
 		released := make([]int64, 0)
 		healthyProxy, quarantinedProxy := int64(38113), int64(38114)

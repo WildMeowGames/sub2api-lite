@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"gopkg.in/yaml.v3"
 	"os"
 	"strconv"
 	"strings"
@@ -21,7 +22,6 @@ import (
 	"github.com/lib/pq"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
-	"gopkg.in/yaml.v3"
 )
 
 // Config paths
@@ -80,7 +80,6 @@ func GetInstallLockPath() string {
 type SetupConfig struct {
 	Database                DatabaseConfig `json:"database" yaml:"database"`
 	Redis                   RedisConfig    `json:"redis" yaml:"redis"`
-	Admin                   AdminConfig    `json:"admin" yaml:"-"` // Not stored in config file
 	Server                  ServerConfig   `json:"server" yaml:"server"`
 	JWT                     JWTConfig      `json:"jwt" yaml:"jwt"`
 	Timezone                string         `json:"timezone" yaml:"timezone"` // e.g. "Asia/Shanghai", "UTC"
@@ -103,11 +102,6 @@ type RedisConfig struct {
 	Password  string `json:"password" yaml:"password"`
 	DB        int    `json:"db" yaml:"db"`
 	EnableTLS bool   `json:"enable_tls" yaml:"enable_tls"`
-}
-
-type AdminConfig struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
 }
 
 type ServerConfig struct {
@@ -464,47 +458,6 @@ func bootstrapAdminUser(ctx context.Context, db *sql.DB, cfg *SetupConfig) (bool
 		return false, "", err
 	}
 	return true, decision.reason, nil
-}
-
-// prepareAdminCredentials fills in missing admin credentials with random values
-// and rejects invalid user-supplied emails and weak passwords. It only runs
-// when an admin is actually about to be created, so existing deployments are
-// never affected. A random email keeps fresh installs off the well-known
-// default username that brute-force scanners target (issue #7850).
-func prepareAdminCredentials(admin *AdminConfig) (emailGenerated, passwordGenerated bool, err error) {
-	admin.Email = strings.TrimSpace(admin.Email)
-	if admin.Email == "" {
-		email, genErr := generateAdminEmail()
-		if genErr != nil {
-			return false, false, genErr
-		}
-		admin.Email = email
-		emailGenerated = true
-	} else if !validateEmail(admin.Email) {
-		return false, false, fmt.Errorf("invalid admin email: %q is not a valid login email", admin.Email)
-	}
-
-	if strings.TrimSpace(admin.Password) == "" {
-		password, genErr := generateSecret(16)
-		if genErr != nil {
-			return false, false, fmt.Errorf("failed to generate admin password: %w", genErr)
-		}
-		admin.Password = password
-		passwordGenerated = true
-	} else if validateErr := validatePassword(admin.Password); validateErr != nil {
-		return false, false, fmt.Errorf("invalid admin password: %w", validateErr)
-	}
-
-	return emailGenerated, passwordGenerated, nil
-}
-
-// generateAdminEmail returns a random, non-guessable admin login email.
-func generateAdminEmail() (string, error) {
-	suffix, err := generateSecret(6)
-	if err != nil {
-		return "", fmt.Errorf("failed to generate admin email: %w", err)
-	}
-	return fmt.Sprintf("admin-%s@sub2api.local", suffix), nil
 }
 
 func writeConfigFile(cfg *SetupConfig) error {

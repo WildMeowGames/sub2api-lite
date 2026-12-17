@@ -13,7 +13,7 @@ import (
 
 func TestRecordUsage_ImageReasoningPricing(t *testing.T) {
 	for _, platform := range []string{PlatformAnthropic, PlatformOpenAI} {
-		for _, source := range []string{PricingSourceChannel, PricingSourceGroup} {
+		for _, source := range []string{PricingSourceGroup} {
 			for _, mode := range []BillingMode{BillingModeImage, BillingModePerRequest} {
 				for _, independent := range []bool{false, true} {
 					for _, effort := range []string{"high", "low", ""} {
@@ -25,21 +25,17 @@ func TestRecordUsage_ImageReasoningPricing(t *testing.T) {
 							groupID := int64(77)
 							model := "gemini-3-pro-image-preview"
 							price := 0.25
-							pricing := ChannelModelPricing{
+							pricing := GroupModelPricing{
 								Models: []string{model}, BillingMode: mode, PerRequestPrice: &price,
 								ReasoningEffortMultipliers: map[string]float64{"high": 2},
 							}
-							resolver := newOpenAIImageChannelPricingResolverForTest(t, groupID, model, price)
-							cache := resolver.channelService.cache.Load().(*channelCache)
-							cache.pricingByGroupModel[channelModelKey{groupID: groupID, model: model}] = &pricing
+							resolver := NewModelPricingResolver(newTestBillingService())
 							group := &Group{
 								ID: groupID, Platform: platform, Status: StatusActive, Hydrated: true,
 								RateMultiplier: 0.5, ImageRateIndependent: independent, ImageRateMultiplier: 0.25,
 							}
 							if source == PricingSourceGroup {
-								group.ModelPricing = []ChannelModelPricing{pricing}
-								// A matching group card owns the multiplier; the channel must not stack on top.
-								pricing.ReasoningEffortMultipliers = map[string]float64{"high": 3}
+								group.ModelPricing = []GroupModelPricing{pricing}
 							}
 							apiKey := &APIKey{ID: 10, GroupID: &groupID, Group: group}
 							account := &Account{ID: 30, Platform: platform, Type: AccountTypeAPIKey}
@@ -93,15 +89,14 @@ func TestRecordUsage_ImageReasoningPricing(t *testing.T) {
 }
 
 func TestCalculateRecordUsageCost_MediaReasoningPricing(t *testing.T) {
-	for _, source := range []string{PricingSourceChannel, PricingSourceGroup} {
+	for _, source := range []string{PricingSourceGroup} {
 		for _, media := range []string{"gateway_audio", "openai_audio", "openai_video"} {
 			t.Run(source+"/"+media, func(t *testing.T) {
 				groupID := int64(77)
 				model, effort := "media-model", "high"
 				price := 0.25
-				resolver := newOpenAIImageChannelPricingResolverForTest(t, groupID, model, price)
-				cache := resolver.channelService.cache.Load().(*channelCache)
-				pricing := cache.pricingByGroupModel[channelModelKey{groupID: groupID, model: model}]
+				resolver := NewModelPricingResolver(newTestBillingService())
+				pricing := &GroupModelPricing{PerRequestPrice: &price}
 				pricing.BillingMode = BillingModePerRequest
 				pricing.ReasoningEffortMultipliers = map[string]float64{"high": 2}
 				wantTotal := 1.0 // Two units at $0.25, with high=2.
@@ -112,8 +107,7 @@ func TestCalculateRecordUsageCost_MediaReasoningPricing(t *testing.T) {
 				apiKey := &APIKey{GroupID: &groupID, Group: &Group{ID: groupID, Hydrated: true}}
 				if source == PricingSourceGroup {
 					pricing.Models = []string{model}
-					apiKey.Group.ModelPricing = []ChannelModelPricing{*pricing}
-					pricing.ReasoningEffortMultipliers = map[string]float64{"high": 3}
+					apiKey.Group.ModelPricing = []GroupModelPricing{*pricing}
 				}
 				var cost *CostBreakdown
 				if media == "gateway_audio" {

@@ -30,11 +30,6 @@ describe('GroupSelector simple-mode binding policy', () => {
     expect(wrapper.text()).not.toContain('Composite')
   })
 
-  it('keeps composite groups available in advanced mode', () => {
-    const wrapper = mountSelector()
-    expect(wrapper.text()).toContain('Composite')
-  })
-
   it('cleans hidden historical composite IDs while preserving visible selections', () => {
     authState.isSimpleMode = true
     const wrapper = mountSelector([1, 2])

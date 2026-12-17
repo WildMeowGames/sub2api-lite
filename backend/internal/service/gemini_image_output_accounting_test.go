@@ -267,11 +267,11 @@ func TestHandleNativeNonStreamingResponse_FileDataImageBilling(t *testing.T) {
 	groupID := int64(128)
 	svc := &GatewayService{
 		billingService: NewBillingService(&config.Config{}, nil),
-		resolver:       newOpenAIImageChannelPricingResolverForTest(t, groupID, model, 0.25),
+		resolver:       NewModelPricingResolver(newTestBillingService()),
 	}
 	cost := svc.calculateRecordUsageCost(context.Background(),
 		&ForwardResult{Model: model, ImageCount: count, ImageSize: "1K"},
-		&APIKey{GroupID: i64p(groupID), Group: &Group{ID: groupID}},
+		&APIKey{GroupID: i64p(groupID), Group: &Group{ID: groupID, ModelPricing: []GroupModelPricing{{Models: []string{model}, BillingMode: BillingModeImage, PerRequestPrice: testPtrFloat64(0.25)}}}},
 		model, 0.15, 1.0, time.Time{})
 	require.NotNil(t, cost)
 	require.Equal(t, string(BillingModeImage), cost.BillingMode)

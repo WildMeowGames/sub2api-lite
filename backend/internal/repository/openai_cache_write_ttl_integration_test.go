@@ -70,13 +70,13 @@ func TestChannelCacheWriteTTLPricesRoundTrip(t *testing.T) {
 	short, long, statsLong, intervalLong := 0.8125e-6, 1.625e-6, 0.75e-6, 3.25e-6
 	channel := &service.Channel{
 		Name: t.Name(), Status: service.StatusActive, BillingModelSource: service.BillingModelSourceRequested,
-		ModelPricing: []service.ChannelModelPricing{{
+		ModelPricing: []service.GroupModelPricing{{
 			Platform: service.PlatformOpenAI, Models: []string{"gpt-6-luna"}, BillingMode: service.BillingModeToken,
 			CacheWritePrice: &short, CacheWrite12hPrice: &long,
 			Intervals: []service.PricingInterval{{MinTokens: 100, CacheWrite12hPrice: &intervalLong}},
 		}},
 		AccountStatsPricingRules: []service.AccountStatsPricingRule{{
-			Name: "TTL accounting", GroupIDs: []int64{}, AccountIDs: []int64{}, Pricing: []service.ChannelModelPricing{{
+			Name: "TTL accounting", GroupIDs: []int64{}, AccountIDs: []int64{}, Pricing: []service.GroupModelPricing{{
 				Platform: service.PlatformOpenAI, Models: []string{"gpt-6-luna"}, BillingMode: service.BillingModeToken,
 				CacheWritePrice: &short, CacheWrite12hPrice: &statsLong,
 				Intervals: []service.PricingInterval{{MinTokens: 100, CacheWrite12hPrice: &intervalLong}},
@@ -109,7 +109,7 @@ func TestChannelCacheWriteTTLPricesRoundTrip(t *testing.T) {
 	require.Zero(t, *listed[0].CacheWrite12hPrice)
 
 	pricing.CacheWrite12hPrice = nil
-	require.NoError(t, repo.ReplaceModelPricing(ctx, channel.ID, []service.ChannelModelPricing{*pricing}))
+	require.NoError(t, repo.ReplaceModelPricing(ctx, channel.ID, []service.GroupModelPricing{*pricing}))
 	listed, err = repo.ListModelPricing(ctx, channel.ID)
 	require.NoError(t, err)
 	require.Nil(t, listed[0].CacheWrite12hPrice)

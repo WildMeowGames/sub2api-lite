@@ -33,7 +33,7 @@ func TestHostedModels_WildcardExplicitRateCardBillsExplicitRateNotZero(t *testin
 			Status:         StatusActive,
 			Hydrated:       true,
 			RateMultiplier: 1,
-			ModelPricing: []ChannelModelPricing{{
+			ModelPricing: []GroupModelPricing{{
 				Models:          []string{"*"},
 				BillingMode:     BillingModePerRequest,
 				PerRequestPrice: &perReq,
@@ -46,7 +46,7 @@ func TestHostedModels_WildcardExplicitRateCardBillsExplicitRateNotZero(t *testin
 			usageLogRepo:   usageRepo,
 			userRepo:       &openAIRecordUsageUserRepoStub{},
 			billingService: bs,
-			resolver:       NewModelPricingResolver(nil, bs),
+			resolver:       NewModelPricingResolver(bs),
 		}
 		err := oaSvc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
 			Result: &OpenAIForwardResult{
@@ -76,14 +76,14 @@ func TestHostedModels_WildcardExplicitRateCardBillsExplicitRateNotZero(t *testin
 			Status:         StatusActive,
 			Hydrated:       true,
 			RateMultiplier: 1,
-			ModelPricing: []ChannelModelPricing{{
+			ModelPricing: []GroupModelPricing{{
 				Models:      []string{"*"},
 				BillingMode: BillingModeToken,
 				InputPrice:  &inRate,
 				OutputPrice: &outRate,
 			}},
 		}
-		resolver := NewModelPricingResolver(nil, bs)
+		resolver := NewModelPricingResolver(bs)
 		ctx := context.WithValue(context.Background(), ctxkey.Group, group)
 		require.False(t, ollamaCloudModelUnpricedForBilling(ctx, resolver, "claude-sonnet-4-5"),
 			"explicit token rate on '*' card must pass preflight")
@@ -116,18 +116,11 @@ func TestHostedModels_WildcardExplicitRateCardBillsExplicitRateNotZero(t *testin
 		compGroup := &Group{ID: groupID, Platform: PlatformComposite, Status: StatusActive, Hydrated: true, RateMultiplier: 1}
 		specificIn, specificOut := 0.5e-6, 2.0e-6
 		wildIn, wildOut := 5.0e-6, 15.0e-6
-		ch := Channel{
-			ID:       9610,
-			Status:   StatusActive,
-			GroupIDs: []int64{groupID},
-			ModelPricing: []ChannelModelPricing{
-				{Platform: PlatformOllamaCloud, Models: []string{"qwen3.5:397b"}, BillingMode: BillingModeToken, InputPrice: &specificIn, OutputPrice: &specificOut},
-				{Platform: PlatformOllamaCloud, Models: []string{"*"}, BillingMode: BillingModeToken, InputPrice: &wildIn, OutputPrice: &wildOut},
-			},
+		compGroup.ModelPricing = []GroupModelPricing{
+			{Platform: PlatformOllamaCloud, Models: []string{"qwen3.5:397b"}, BillingMode: BillingModeToken, InputPrice: &specificIn, OutputPrice: &specificOut},
+			{Platform: PlatformOllamaCloud, Models: []string{"*"}, BillingMode: BillingModeToken, InputPrice: &wildIn, OutputPrice: &wildOut},
 		}
-		chSvc := &ChannelService{}
-		chSvc.cache.Store(populateChannelCache([]Channel{ch}, map[int64]string{groupID: PlatformComposite}))
-		resolver := NewModelPricingResolver(chSvc, bs)
+		resolver := NewModelPricingResolver(bs)
 		apiKey := &APIKey{ID: 3, GroupID: &groupID, Group: compGroup, User: &User{ID: 1}}
 		usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
 		oaSvc := &OpenAIGatewayService{
@@ -135,7 +128,6 @@ func TestHostedModels_WildcardExplicitRateCardBillsExplicitRateNotZero(t *testin
 			usageLogRepo:   usageRepo,
 			userRepo:       &openAIRecordUsageUserRepoStub{},
 			billingService: bs,
-			channelService: chSvc,
 			resolver:       resolver,
 		}
 		err := oaSvc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
@@ -150,9 +142,9 @@ func TestHostedModels_WildcardExplicitRateCardBillsExplicitRateNotZero(t *testin
 			User:          apiKey.User,
 			Account:       &Account{ID: 23, Platform: PlatformOllamaCloud, Type: AccountTypeAPIKey},
 			QuotaPlatform: PlatformOllamaCloud,
-			ChannelUsageFields: ChannelUsageFields{
+			UsageModelFields: UsageModelFields{
 				OriginalModel:      "claude-sonnet-4-5",
-				ChannelMappedModel: "claude-sonnet-4-5",
+				MappedModel:        "claude-sonnet-4-5",
 				BillingModelSource: BillingModelSourceRequested,
 			},
 		})

@@ -95,7 +95,7 @@ func TestGatewayAnthropicCompatReasoningPricingUsesForwardedEffort(t *testing.T)
 					}
 
 					billing := NewBillingService(&config.Config{}, nil)
-					group := &Group{ID: 1, Platform: PlatformAnthropic, ModelPricing: []ChannelModelPricing{{
+					group := &Group{ID: 1, Platform: PlatformAnthropic, ModelPricing: []GroupModelPricing{{
 						Models: []string{tc.model}, BillingMode: BillingModeToken,
 						InputPrice: testPtrFloat64(1e-6), OutputPrice: testPtrFloat64(2e-6),
 						ReasoningEffortMultipliers: map[string]float64{"xhigh": 2, "max": 3, "high": 1.5},
@@ -104,7 +104,7 @@ func TestGatewayAnthropicCompatReasoningPricingUsesForwardedEffort(t *testing.T)
 						Ctx: context.Background(), Model: result.Model, Group: group,
 						Tokens:          UsageTokens{InputTokens: result.Usage.InputTokens, OutputTokens: result.Usage.OutputTokens},
 						ReasoningEffort: optionalStringValue(result.ReasoningEffort), RateMultiplier: 1,
-						Resolver: NewModelPricingResolver(nil, billing),
+						Resolver: NewModelPricingResolver(billing),
 					})
 					require.NoError(t, err)
 					require.InDelta(t, 20e-6*tc.multiplier, cost.TotalCost, 1e-12)

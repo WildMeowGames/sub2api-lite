@@ -69,15 +69,6 @@ func platformBoolOverride(values map[string]any, key string, platform string) *b
 	return nil
 }
 
-// CodexImageGenerationBridgeOverride returns the channel-level override for Codex
-// image_generation bridge injection. Nil means follow the global/account policy.
-func (c *Channel) CodexImageGenerationBridgeOverride(platform string) *bool {
-	if c == nil {
-		return nil
-	}
-	return platformBoolOverride(c.FeaturesConfig, featureKeyCodexImageGenerationBridge, platform)
-}
-
 // CodexImageGenerationBridgeOverride returns the account-level override for Codex
 // image_generation bridge injection. Nil means follow the channel/global policy.
 func (a *Account) CodexImageGenerationBridgeOverride() *bool {

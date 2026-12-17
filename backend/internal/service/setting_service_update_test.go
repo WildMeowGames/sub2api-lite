@@ -397,7 +397,7 @@ func TestSettingService_UpdateSettings_TablePreferences(t *testing.T) {
 	require.Equal(t, "[20,100]", repo.updates[SettingKeyTablePageSizeOptions])
 }
 
-func TestSettingService_UpdateSettings_PaymentVisibleMethodsAndAdvancedScheduler(t *testing.T) {
+func TestSettingService_UpdateSettings_AdvancedScheduler(t *testing.T) {
 	resetOpenAIAdvancedSchedulerSettingCacheForTest()
 	defer resetOpenAIAdvancedSchedulerSettingCacheForTest()
 
@@ -405,10 +405,6 @@ func TestSettingService_UpdateSettings_PaymentVisibleMethodsAndAdvancedScheduler
 	svc := NewSettingService(repo, &config.Config{})
 
 	err := svc.UpdateSettings(context.Background(), &SystemSettings{
-		PaymentVisibleMethodAlipaySource:                   "alipay",
-		PaymentVisibleMethodWxpaySource:                    "easypay",
-		PaymentVisibleMethodAlipayEnabled:                  true,
-		PaymentVisibleMethodWxpayEnabled:                   false,
 		OpenAILowUpstreamRatePriorityEnabled:               true,
 		OpenAIOAuthSchedulingRateMultiplier:                testPtrFloat64(0.05),
 		OpenAIAdvancedSchedulerEnabled:                     true,
@@ -427,10 +423,6 @@ func TestSettingService_UpdateSettings_PaymentVisibleMethodsAndAdvancedScheduler
 		OpenAIAdvancedSchedulerWeightSessionSticky:         "4",
 	})
 	require.NoError(t, err)
-	require.Equal(t, VisibleMethodSourceOfficialAlipay, repo.updates[SettingPaymentVisibleMethodAlipaySource])
-	require.Equal(t, VisibleMethodSourceEasyPayWechat, repo.updates[SettingPaymentVisibleMethodWxpaySource])
-	require.Equal(t, "true", repo.updates[SettingPaymentVisibleMethodAlipayEnabled])
-	require.Equal(t, "false", repo.updates[SettingPaymentVisibleMethodWxpayEnabled])
 	require.Equal(t, "true", repo.updates[SettingKeyOpenAILowUpstreamRatePriorityEnabled])
 	require.Equal(t, "0.05", repo.updates[SettingKeyOpenAIOAuthSchedulingRateMultiplier])
 	require.Equal(t, "true", repo.updates[openAIAdvancedSchedulerSettingKey])
@@ -851,47 +843,6 @@ func TestSettingService_GetAntigravityUserAgentVersion_Precedence(t *testing.T) 
 
 		require.Equal(t, antigravity.GetDefaultUserAgentVersion(), svc.GetAntigravityUserAgentVersion(context.Background()))
 	})
-}
-
-func TestSettingService_UpdateSettings_RejectsInvalidPaymentVisibleMethodSource(t *testing.T) {
-	repo := &settingUpdateRepoStub{}
-	svc := NewSettingService(repo, &config.Config{})
-
-	err := svc.UpdateSettings(context.Background(), &SystemSettings{
-		PaymentVisibleMethodAlipaySource: "not-a-provider",
-	})
-	require.Error(t, err)
-	require.Equal(t, "INVALID_PAYMENT_VISIBLE_METHOD_SOURCE", infraerrors.Reason(err))
-	require.Nil(t, repo.updates)
-}
-
-func TestSettingService_PasskeySwitchPersistsAndDefaultsToConfigured(t *testing.T) {
-	cfg := &config.Config{WebAuthn: config.WebAuthnConfig{
-		Enabled:   true,
-		RPID:      "sub3.nebula-spaces.com",
-		RPOrigins: []string{"https://sub3.nebula-spaces.com"},
-	}}
-	runtimeRepo := &forwardedIPMigrationRepoStub{values: map[string]string{}}
-	runtimeService := NewSettingService(runtimeRepo, cfg)
-
-	enabled, err := runtimeService.PasskeyEnabled(context.Background())
-	require.NoError(t, err)
-	require.True(t, enabled)
-
-	updateRepo := &settingUpdateRepoStub{}
-	updateService := NewSettingService(updateRepo, cfg)
-	require.NoError(t, updateService.UpdateSettings(context.Background(), &SystemSettings{
-		PasskeyEnabled: false,
-	}))
-	require.Equal(t, "false", updateRepo.updates[SettingKeyPasskeyEnabled])
-
-	runtimeRepo.values[SettingKeyPasskeyEnabled] = "false"
-	enabled, err = runtimeService.PasskeyEnabled(context.Background())
-	require.NoError(t, err)
-	require.False(t, enabled)
-	publicSettings, err := runtimeService.GetPublicSettings(context.Background())
-	require.NoError(t, err)
-	require.False(t, publicSettings.PasskeyEnabled)
 }
 
 // 移除 WebAuthn 配置后，残留的 passkey_enabled="true" 不得再让 GetAllSettings

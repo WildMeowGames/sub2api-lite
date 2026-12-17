@@ -113,11 +113,11 @@ func TestGeminiNativeReasoningPricingUsesExplicitForwardedLevel(t *testing.T) {
 					usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
 					userRepo := &openAIRecordUsageUserRepoStub{}
 					billing := newGatewayRecordUsageServiceForTest(usageRepo, userRepo, &openAIRecordUsageSubRepoStub{})
-					billing.resolver = NewModelPricingResolver(nil, billing.billingService)
+					billing.resolver = NewModelPricingResolver(billing.billingService)
 					groupID := int64(77)
 					apiKey := &APIKey{ID: 10, GroupID: &groupID, Group: &Group{
 						ID: groupID, Platform: account.Platform, Status: StatusActive, Hydrated: true, RateMultiplier: 0.5,
-						ModelPricing: []ChannelModelPricing{{
+						ModelPricing: []GroupModelPricing{{
 							Models: []string{model}, BillingMode: BillingModeToken,
 							InputPrice: testPtrFloat64(0.05), OutputPrice: testPtrFloat64(0.1),
 							ReasoningEffortMultipliers: map[string]float64{"minimal": 1.1, "low": 1.2, "medium": 1.5, "high": 2},
@@ -175,14 +175,14 @@ func TestGeminiChatCompatReasoningPricingUsesForwardedEffort(t *testing.T) {
 			billing := NewBillingService(&config.Config{}, nil)
 			cost, err := billing.CalculateTokenCostForRequest(TokenCostRequest{
 				Ctx: context.Background(), Model: model,
-				Group: &Group{ID: 77, Platform: PlatformGemini, ModelPricing: []ChannelModelPricing{{
+				Group: &Group{ID: 77, Platform: PlatformGemini, ModelPricing: []GroupModelPricing{{
 					Models: []string{model}, BillingMode: BillingModeToken,
 					InputPrice: testPtrFloat64(0.05), OutputPrice: testPtrFloat64(0.1),
 					ReasoningEffortMultipliers: map[string]float64{"high": 2},
 				}}},
 				Tokens:          UsageTokens{InputTokens: result.Usage.InputTokens, OutputTokens: result.Usage.OutputTokens},
 				ReasoningEffort: optionalStringValue(result.ReasoningEffort), RateMultiplier: 1,
-				Resolver: NewModelPricingResolver(nil, billing),
+				Resolver: NewModelPricingResolver(billing),
 			})
 			require.NoError(t, err)
 			require.InDelta(t, 2, cost.TotalCost, 1e-12)

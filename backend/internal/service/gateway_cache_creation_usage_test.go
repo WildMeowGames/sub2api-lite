@@ -253,54 +253,38 @@ func assertAnthropicCacheCreationResultCosts(t *testing.T, result *ForwardResult
 
 func assertAnthropicCacheCreationOverrideCosts(t *testing.T, result *ForwardResult, wantCacheCost float64, account *Account, settings *SettingService, wantOverridden bool) {
 	t.Helper()
-	for _, customStats := range []bool{false, true} {
-		usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
-		billingRepo := &openAIRecordUsageBillingRepoStub{}
-		svc := newGatewayRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{})
-		svc.settingService = settings
-		svc.billingService = newTestBillingServiceWithPrices(map[string]*ModelPricing{
-			"claude-sonnet-4": {
-				InputPricePerToken: 0.001, OutputPricePerToken: 0.002,
-				CacheCreationPricePerToken: 0.002, SupportsCacheBreakdown: true,
-				CacheCreation5mPrice: 0.002, CacheCreation1hPrice: 0.004,
-			},
-		})
-		channel := &Channel{ID: 1, Status: StatusActive}
-		statsMultiplier := 1.0
-		if customStats {
-			statsMultiplier = 10
-			channel.AccountStatsPricingRules = []AccountStatsPricingRule{{
-				AccountIDs: []int64{701},
-				Pricing: []ChannelModelPricing{{
-					Platform: PlatformAnthropic, Models: []string{"claude-sonnet-4"}, BillingMode: BillingModeToken,
-					InputPrice: float64Ptr(0.01), OutputPrice: float64Ptr(0.02),
-					CacheWritePrice: float64Ptr(0.02), CacheWrite1hPrice: float64Ptr(0.04),
-				}},
-			}}
-		}
-		svc.channelService = newTestChannelServiceForStats(t, channel, 10, PlatformAnthropic)
-		svc.resolver = NewModelPricingResolver(svc.channelService, svc.billingService)
-		groupID := int64(10)
-		require.NoError(t, svc.RecordUsage(context.Background(), &RecordUsageInput{
-			Result: result,
-			APIKey: &APIKey{ID: 501, GroupID: &groupID, Group: &Group{ID: groupID, Platform: PlatformAnthropic, RateMultiplier: 0.5}},
-			User:   &User{ID: 601}, Account: account,
-		}))
-		require.NotNil(t, usageRepo.lastLog)
-		require.Equal(t, wantOverridden, usageRepo.lastLog.CacheTTLOverridden)
-		require.Equal(t, result.Usage.CacheCreationInputTokens, usageRepo.lastLog.CacheCreationTokens)
-		require.Equal(t, result.Usage.CacheCreation5mTokens, usageRepo.lastLog.CacheCreation5mTokens)
-		require.Equal(t, result.Usage.CacheCreation1hTokens, usageRepo.lastLog.CacheCreation1hTokens)
-		require.InDelta(t, wantCacheCost, usageRepo.lastLog.CacheCreationCost, 1e-12)
-		wantTotalCost := float64(result.Usage.InputTokens)*0.001 + float64(result.Usage.OutputTokens)*0.002 + wantCacheCost
-		require.Equal(t, result.Usage.InputTokens, usageRepo.lastLog.InputTokens)
-		require.InDelta(t, wantTotalCost, usageRepo.lastLog.TotalCost, 1e-12)
-		require.InDelta(t, wantTotalCost*0.5, usageRepo.lastLog.ActualCost, 1e-12)
-		require.Equal(t, 1, billingRepo.calls)
-		require.InDelta(t, wantTotalCost*0.5, billingRepo.lastCmd.BalanceCost, 1e-12)
-		require.NotNil(t, usageRepo.lastLog.AccountStatsCost)
-		require.InDelta(t, wantTotalCost*statsMultiplier, *usageRepo.lastLog.AccountStatsCost, 1e-12)
-	}
+	usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
+	billingRepo := &openAIRecordUsageBillingRepoStub{}
+	svc := newGatewayRecordUsageServiceWithBillingRepoForTest(usageRepo, billingRepo, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{})
+	svc.settingService = settings
+	svc.billingService = newTestBillingServiceWithPrices(map[string]*ModelPricing{
+		"claude-sonnet-4": {
+			InputPricePerToken: 0.001, OutputPricePerToken: 0.002,
+			CacheCreationPricePerToken: 0.002, SupportsCacheBreakdown: true,
+			CacheCreation5mPrice: 0.002, CacheCreation1hPrice: 0.004,
+		},
+	})
+	svc.resolver = NewModelPricingResolver(svc.billingService)
+	groupID := int64(10)
+	require.NoError(t, svc.RecordUsage(context.Background(), &RecordUsageInput{
+		Result: result,
+		APIKey: &APIKey{ID: 501, GroupID: &groupID, Group: &Group{ID: groupID, Platform: PlatformAnthropic, RateMultiplier: 0.5}},
+		User:   &User{ID: 601}, Account: account,
+	}))
+	require.NotNil(t, usageRepo.lastLog)
+	require.Equal(t, wantOverridden, usageRepo.lastLog.CacheTTLOverridden)
+	require.Equal(t, result.Usage.CacheCreationInputTokens, usageRepo.lastLog.CacheCreationTokens)
+	require.Equal(t, result.Usage.CacheCreation5mTokens, usageRepo.lastLog.CacheCreation5mTokens)
+	require.Equal(t, result.Usage.CacheCreation1hTokens, usageRepo.lastLog.CacheCreation1hTokens)
+	require.InDelta(t, wantCacheCost, usageRepo.lastLog.CacheCreationCost, 1e-12)
+	wantTotalCost := float64(result.Usage.InputTokens)*0.001 + float64(result.Usage.OutputTokens)*0.002 + wantCacheCost
+	require.Equal(t, result.Usage.InputTokens, usageRepo.lastLog.InputTokens)
+	require.InDelta(t, wantTotalCost, usageRepo.lastLog.TotalCost, 1e-12)
+	require.InDelta(t, wantTotalCost*0.5, usageRepo.lastLog.ActualCost, 1e-12)
+	require.Equal(t, 1, billingRepo.calls)
+	require.InDelta(t, wantTotalCost*0.5, billingRepo.lastCmd.BalanceCost, 1e-12)
+	require.NotNil(t, usageRepo.lastLog.AccountStatsCost)
+	require.InDelta(t, wantTotalCost, *usageRepo.lastLog.AccountStatsCost, 1e-12)
 }
 
 func TestHandleNonStreamingResponse_CacheCreationRecordUsageBoundary(t *testing.T) {

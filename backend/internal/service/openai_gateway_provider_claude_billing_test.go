@@ -17,7 +17,7 @@ func TestOpenAIGatewayServiceRecordUsage_AggregatorClaudeUsesDefaultPricing(t *t
 				usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
 				userRepo := &openAIRecordUsageUserRepoStub{}
 				svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, &openAIRecordUsageSubRepoStub{}, nil)
-				svc.resolver = NewModelPricingResolver(nil, svc.billingService)
+				svc.resolver = NewModelPricingResolver(svc.billingService)
 				group := &Group{ID: 1, Platform: platform, RateMultiplier: 1.1}
 				usage := OpenAIUsage{InputTokens: 1000, OutputTokens: 200}
 				expected := expectedOpenAICost(t, svc, model, usage, group.RateMultiplier)
@@ -45,7 +45,7 @@ func TestOpenAIGatewayServiceRecordUsage_CNAndOpenCodeClaudeRequireExplicitPrici
 			usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
 			userRepo := &openAIRecordUsageUserRepoStub{}
 			svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, &openAIRecordUsageSubRepoStub{}, nil)
-			svc.resolver = NewModelPricingResolver(nil, svc.billingService)
+			svc.resolver = NewModelPricingResolver(svc.billingService)
 			group := &Group{ID: 1, Platform: platform, RateMultiplier: 1.1}
 			usage := OpenAIUsage{InputTokens: 1000, OutputTokens: 200}
 
@@ -66,29 +66,19 @@ func TestOpenAIGatewayServiceRecordUsage_CNAndOpenCodeClaudeRequireExplicitPrici
 func TestOpenAIGatewayServiceRecordUsage_CNAndOpenCodeClaudeHonorExplicitPricing(t *testing.T) {
 	const model = "claude-sonnet-4-6"
 	for _, platform := range []string{PlatformKimi, PlatformOpenCodeGo} {
-		for _, source := range []string{PricingSourceGroup, PricingSourceChannel} {
+		for _, source := range []string{PricingSourceGroup} {
 			t.Run(platform+"/"+source, func(t *testing.T) {
 				usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
 				userRepo := &openAIRecordUsageUserRepoStub{}
 				svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, &openAIRecordUsageSubRepoStub{}, nil)
 				group := &Group{ID: 1, Platform: platform, RateMultiplier: 1.25}
 				inputPrice, outputPrice := 1e-6, 2e-6
-				pricing := ChannelModelPricing{
+				pricing := GroupModelPricing{
 					Models: []string{model}, BillingMode: BillingModeToken,
 					InputPrice: &inputPrice, OutputPrice: &outputPrice,
 				}
-				if source == PricingSourceGroup {
-					group.ModelPricing = []ChannelModelPricing{pricing}
-				} else {
-					cache := newEmptyChannelCache()
-					cache.pricingByGroupModel[channelModelKey{groupID: group.ID, platform: platform, model: model}] = &pricing
-					cache.channelByGroupID[group.ID] = &Channel{ID: 1, Status: StatusActive}
-					cache.groupPlatform[group.ID] = platform
-					cache.loadedAt = time.Now()
-					svc.channelService = &ChannelService{}
-					svc.channelService.cache.Store(cache)
-				}
-				svc.resolver = NewModelPricingResolver(svc.channelService, svc.billingService)
+				group.ModelPricing = []GroupModelPricing{pricing}
+				svc.resolver = NewModelPricingResolver(svc.billingService)
 				usage := OpenAIUsage{InputTokens: 1000, OutputTokens: 200}
 				expectedTotal := float64(usage.InputTokens)*inputPrice + float64(usage.OutputTokens)*outputPrice
 				expectedActual := expectedTotal * group.RateMultiplier

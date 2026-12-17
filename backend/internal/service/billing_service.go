@@ -262,11 +262,11 @@ func reasoningEffortBillingMultiplier(effort string, multipliers map[string]floa
 	return multiplier
 }
 
-func resolvedChannelTimeMultiplier(resolved *ResolvedPricing, at time.Time) float64 {
-	if resolved == nil || resolved.Source != PricingSourceChannel || resolved.channelPricing == nil {
+func resolvedTimeMultiplier(resolved *ResolvedPricing, at time.Time) float64 {
+	if resolved == nil || resolved.Source != PricingSourceGroup || resolved.configuredPricing == nil {
 		return 1
 	}
-	return resolved.channelPricing.TimePricing.MultiplierAt(at)
+	return resolved.configuredPricing.TimePricing.MultiplierAt(at)
 }
 
 // ErrModelPricingUnavailable indicates that none of the configured pricing
@@ -1785,25 +1785,25 @@ func (s *BillingService) getModelPricingAtOnce(model string, pricingAt time.Time
 	return nil, fmt.Errorf("%w for model: %s", ErrModelPricingUnavailable, model)
 }
 
-// GetModelPricingWithChannel 获取模型定价，渠道配置的价格覆盖默认值。
-// 与其他 token 字段一致，渠道留空的图片输入/输出价沿用目录价，见 applyChannelImagePriceOverrides。
-func (s *BillingService) GetModelPricingWithChannel(model string, channelPricing *ChannelModelPricing) (*ModelPricing, error) {
+// GetModelPricingWithOverrides 获取模型定价，渠道配置的价格覆盖默认值。
+// 与其他 token 字段一致，渠道留空的图片输入/输出价沿用目录价，见 applyImagePriceOverrides。
+func (s *BillingService) GetModelPricingWithOverrides(model string, configuredPricing *GroupModelPricing) (*ModelPricing, error) {
 	pricing, err := s.GetModelPricing(model)
 	if err != nil {
 		return nil, err
 	}
-	if channelPricing == nil {
+	if configuredPricing == nil {
 		return pricing, nil
 	}
 	// 防止修改 fallbackPrices 中的共享指针
 	cloned := *pricing
 	pricing = &cloned
-	applyChannelTokenPriceOverrides(pricing, channelPricing)
-	pricing.FastMultiplier = channelPricing.FastMultiplier
-	pricing.FlexMultiplier = channelPricing.FlexMultiplier
-	pricing.UltrafastMultiplierOverride = channelPricing.UltrafastMultiplier
-	pricing.ReasoningEffortMultipliers = maps.Clone(channelPricing.ReasoningEffortMultipliers)
-	applyChannelImagePriceOverrides(channelPricing, pricing)
+	applyTokenPriceOverrides(pricing, configuredPricing)
+	pricing.FastMultiplier = configuredPricing.FastMultiplier
+	pricing.FlexMultiplier = configuredPricing.FlexMultiplier
+	pricing.UltrafastMultiplierOverride = configuredPricing.UltrafastMultiplier
+	pricing.ReasoningEffortMultipliers = maps.Clone(configuredPricing.ReasoningEffortMultipliers)
+	applyImagePriceOverrides(configuredPricing, pricing)
 	return pricing, nil
 }
 
@@ -1817,45 +1817,45 @@ func channelTierOverridePrice(baseStandard, baseTier, channelStandard float64) f
 	return 0
 }
 
-func applyChannelTokenPriceOverrides(pricing *ModelPricing, channelPricing *ChannelModelPricing) {
-	if pricing == nil || channelPricing == nil {
+func applyTokenPriceOverrides(pricing *ModelPricing, configuredPricing *GroupModelPricing) {
+	if pricing == nil || configuredPricing == nil {
 		return
 	}
-	if channelPricing.InputPrice != nil {
-		priority := channelTierOverridePrice(pricing.InputPricePerToken, pricing.InputPricePerTokenPriority, *channelPricing.InputPrice)
-		pricing.InputPricePerToken = *channelPricing.InputPrice
+	if configuredPricing.InputPrice != nil {
+		priority := channelTierOverridePrice(pricing.InputPricePerToken, pricing.InputPricePerTokenPriority, *configuredPricing.InputPrice)
+		pricing.InputPricePerToken = *configuredPricing.InputPrice
 		pricing.InputPricePerTokenPriority = priority
 	}
-	if channelPricing.OutputPrice != nil {
-		priority := channelTierOverridePrice(pricing.OutputPricePerToken, pricing.OutputPricePerTokenPriority, *channelPricing.OutputPrice)
-		pricing.OutputPricePerToken = *channelPricing.OutputPrice
+	if configuredPricing.OutputPrice != nil {
+		priority := channelTierOverridePrice(pricing.OutputPricePerToken, pricing.OutputPricePerTokenPriority, *configuredPricing.OutputPrice)
+		pricing.OutputPricePerToken = *configuredPricing.OutputPrice
 		pricing.OutputPricePerTokenPriority = priority
 	}
-	if channelPricing.CacheWritePrice != nil {
-		priority := channelTierOverridePrice(pricing.CacheCreationPricePerToken, pricing.CacheCreationPricePerTokenPriority, *channelPricing.CacheWritePrice)
-		pricing.CacheCreationPricePerToken = *channelPricing.CacheWritePrice
+	if configuredPricing.CacheWritePrice != nil {
+		priority := channelTierOverridePrice(pricing.CacheCreationPricePerToken, pricing.CacheCreationPricePerTokenPriority, *configuredPricing.CacheWritePrice)
+		pricing.CacheCreationPricePerToken = *configuredPricing.CacheWritePrice
 		pricing.CacheCreationPricePerTokenPriority = priority
 		pricing.CacheCreationPriceExplicit = true
-		pricing.CacheCreation5mPrice = *channelPricing.CacheWritePrice
-		if channelPricing.CacheWrite1hPrice == nil {
+		pricing.CacheCreation5mPrice = *configuredPricing.CacheWritePrice
+		if configuredPricing.CacheWrite1hPrice == nil {
 			// Preserve the pre-split behavior for existing configurations: a lone
 			// cache_write_price continues to override both TTL tiers.
-			pricing.CacheCreation1hPrice = *channelPricing.CacheWritePrice
+			pricing.CacheCreation1hPrice = *configuredPricing.CacheWritePrice
 		}
 	}
-	if channelPricing.CacheWrite1hPrice != nil {
-		pricing.CacheCreation1hPrice = *channelPricing.CacheWrite1hPrice
+	if configuredPricing.CacheWrite1hPrice != nil {
+		pricing.CacheCreation1hPrice = *configuredPricing.CacheWrite1hPrice
 		pricing.SupportsCacheBreakdown = true
 	}
-	if channelPricing.CacheWrite12hPrice != nil {
-		pricing.CacheCreation12hPricePerToken = channelPricing.CacheWrite12hPrice
-	} else if channelPricing.CacheWritePrice != nil {
+	if configuredPricing.CacheWrite12hPrice != nil {
+		pricing.CacheCreation12hPricePerToken = configuredPricing.CacheWrite12hPrice
+	} else if configuredPricing.CacheWritePrice != nil {
 		// An existing flat operator price remains flat until 12h is configured.
 		pricing.CacheCreation12hPricePerToken = nil
 	}
-	if channelPricing.CacheReadPrice != nil {
-		priority := channelTierOverridePrice(pricing.CacheReadPricePerToken, pricing.CacheReadPricePerTokenPriority, *channelPricing.CacheReadPrice)
-		pricing.CacheReadPricePerToken = *channelPricing.CacheReadPrice
+	if configuredPricing.CacheReadPrice != nil {
+		priority := channelTierOverridePrice(pricing.CacheReadPricePerToken, pricing.CacheReadPricePerTokenPriority, *configuredPricing.CacheReadPrice)
+		pricing.CacheReadPricePerToken = *configuredPricing.CacheReadPrice
 		pricing.CacheReadPricePerTokenPriority = priority
 	}
 }
@@ -1921,8 +1921,8 @@ func (s *BillingService) CalculateCostUnified(input CostInput) (*CostBreakdown, 
 	switch resolved.Mode {
 	case BillingModePerRequest, BillingModeImage, BillingModeVideo:
 		breakdown, err = s.calculatePerRequestCost(resolved, input)
-		if err == nil && resolved.channelPricing != nil {
-			applyCostBreakdownMultiplier(breakdown, reasoningEffortBillingMultiplier(input.ReasoningEffort, resolved.channelPricing.ReasoningEffortMultipliers))
+		if err == nil && resolved.configuredPricing != nil {
+			applyCostBreakdownMultiplier(breakdown, reasoningEffortBillingMultiplier(input.ReasoningEffort, resolved.configuredPricing.ReasoningEffortMultipliers))
 		}
 	default: // BillingModeToken
 		breakdown, err = s.calculateTokenCost(resolved, input)
@@ -1991,7 +1991,7 @@ func (s *BillingService) calculateTokenCost(resolved *ResolvedPricing, input Cos
 	applyLongCtx := len(resolved.Intervals) == 0 && contextTierPricingEnabled && !input.DisableModelLongContextPricing
 
 	breakdown := s.computeTokenBreakdown(pricing, input.Tokens, input.RateMultiplier, input.ServiceTier, applyLongCtx)
-	applyCostBreakdownMultiplier(breakdown, resolvedChannelTimeMultiplier(resolved, input.PricingAt))
+	applyCostBreakdownMultiplier(breakdown, resolvedTimeMultiplier(resolved, input.PricingAt))
 	applyCostBreakdownMultiplier(breakdown, reasoningEffortBillingMultiplier(input.ReasoningEffort, pricing.ReasoningEffortMultipliers))
 	return breakdown, nil
 }
@@ -2235,8 +2235,8 @@ func (s *BillingService) CalculateCostWithServiceTier(model string, tokens Usage
 	return s.calculateCostInternal(model, tokens, rateMultiplier, serviceTier, nil)
 }
 
-func (s *BillingService) calculateCostInternal(model string, tokens UsageTokens, rateMultiplier float64, serviceTier string, channelPricing *ChannelModelPricing) (*CostBreakdown, error) {
-	return s.calculateCostInternalWithPolicy(model, tokens, rateMultiplier, serviceTier, channelPricing, true)
+func (s *BillingService) calculateCostInternal(model string, tokens UsageTokens, rateMultiplier float64, serviceTier string, configuredPricing *GroupModelPricing) (*CostBreakdown, error) {
+	return s.calculateCostInternalWithPolicy(model, tokens, rateMultiplier, serviceTier, configuredPricing, true)
 }
 
 func (s *BillingService) calculateCostInternalWithPolicy(
@@ -2244,13 +2244,13 @@ func (s *BillingService) calculateCostInternalWithPolicy(
 	tokens UsageTokens,
 	rateMultiplier float64,
 	serviceTier string,
-	channelPricing *ChannelModelPricing,
+	configuredPricing *GroupModelPricing,
 	longContextBillingEnabled bool,
 ) (*CostBreakdown, error) {
 	var pricing *ModelPricing
 	var err error
-	if channelPricing != nil {
-		pricing, err = s.GetModelPricingWithChannel(model, channelPricing)
+	if configuredPricing != nil {
+		pricing, err = s.GetModelPricingWithOverrides(model, configuredPricing)
 	} else {
 		pricing, err = s.GetModelPricing(model)
 	}

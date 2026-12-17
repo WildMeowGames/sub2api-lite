@@ -34,7 +34,7 @@ func clientRequestedModel(c *gin.Context, fallback string) string {
 	return fallback
 }
 
-func clientRequestedUsageFields(c *gin.Context, mapping service.ChannelMappingResult, fallbackModel, upstreamModel string) service.ChannelUsageFields {
+func clientRequestedUsageFields(c *gin.Context, mapping service.ModelMappingResult, fallbackModel, upstreamModel string) service.UsageModelFields {
 	return mapping.ToUsageFields(clientRequestedModel(c, fallbackModel), upstreamModel)
 }
 

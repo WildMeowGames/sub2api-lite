@@ -1505,22 +1505,6 @@ func TestOpenAIResponsesWebSocket_PassthroughUsageLogPersistsUserAgentAndReasoni
 	require.True(t, got.log.OpenAIWSMode)
 }
 
-func TestOpenAIResponsesWebSocket_PassthroughUsageLogInfersReasoningFromInitialRequestModel(t *testing.T) {
-	got := runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
-		firstPayload: `{"type":"response.create","model":"gpt-5.4-xhigh","stream":false}`,
-		userAgent:    testStringPtr("codex_cli_rs/0.125.0 mapped"),
-		channelMapping: map[string]string{
-			"gpt-5.4-xhigh": "gpt-5.4",
-		},
-	})
-
-	require.Equal(t, "gpt-5.4", gjson.GetBytes(got.upstreamFirstPayload, "model").String(),
-		"上游首帧应使用渠道映射后的模型")
-	require.NotNil(t, got.log.ReasoningEffort)
-	require.Equal(t, "xhigh", *got.log.ReasoningEffort,
-		"usage log reasoning effort 必须使用渠道映射前首帧模型后缀推导")
-}
-
 func TestOpenAIResponsesWebSocket_PassthroughUsageLogLeavesUserAgentNilWhenMissing(t *testing.T) {
 	got := runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
 		firstPayload: `{"type":"response.create","model":"gpt-5.4","stream":false,"reasoning":{"effort":"medium"}}`,
@@ -1532,151 +1516,11 @@ func TestOpenAIResponsesWebSocket_PassthroughUsageLogLeavesUserAgentNilWhenMissi
 	require.Equal(t, "medium", *got.log.ReasoningEffort)
 }
 
-func TestOpenAIResponsesWebSocket_PassthroughTracksModelPerTurn(t *testing.T) {
-	got := runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
-		firstPayload:  `{"type":"response.create","model":"sol","stream":false}`,
-		secondPayload: `{"type":"response.create","model":"terra","stream":false}`,
-		channelMapping: map[string]string{
-			"sol":   "sol-channel",
-			"terra": "terra-channel",
-		},
-		accountModelMapping: map[string]any{
-			"sol":           "gpt-5.6-sol",
-			"terra":         "gpt-5.6-terra",
-			"sol-channel":   "gpt-5.6-sol",
-			"terra-channel": "gpt-5.6-terra",
-		},
-	})
-
-	require.Len(t, got.upstreamPayloads, 2)
-	require.Equal(t, "sol-channel", gjson.GetBytes(got.upstreamPayloads[0], "model").String())
-	require.Equal(t, "terra-channel", gjson.GetBytes(got.upstreamPayloads[1], "model").String())
-	require.Len(t, got.clientEvents, 2)
-	require.Equal(t, "sol", gjson.GetBytes(got.clientEvents[0], "response.model").String())
-	require.Equal(t, "terra", gjson.GetBytes(got.clientEvents[1], "response.model").String())
-
-	require.Len(t, got.logs, 2)
-	require.Equal(t, "sol", got.logs[0].Model)
-	require.Equal(t, "sol", got.logs[0].RequestedModel)
-	require.NotNil(t, got.logs[0].UpstreamModel)
-	require.Equal(t, "sol-channel", *got.logs[0].UpstreamModel)
-	require.NotNil(t, got.logs[0].ModelMappingChain)
-	require.Equal(t, "sol→sol-channel", *got.logs[0].ModelMappingChain)
-
-	require.Equal(t, "terra", got.logs[1].Model)
-	require.Equal(t, "terra", got.logs[1].RequestedModel)
-	require.NotNil(t, got.logs[1].UpstreamModel)
-	require.Equal(t, "terra-channel", *got.logs[1].UpstreamModel)
-	require.NotNil(t, got.logs[1].ModelMappingChain)
-	require.Equal(t, "terra→terra-channel", *got.logs[1].ModelMappingChain)
-	require.InDelta(t, got.logs[1].TotalCost*2.5, got.logs[0].TotalCost, 1e-12,
-		"each turn must be billed with its own channel-mapped model")
-}
-
-func TestOpenAIResponsesWebSocket_ChannelMappedTargetSelectsAccountWithoutRequestedAlias(t *testing.T) {
-	got := runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
-		firstPayload:  `{"type":"response.create","model":"public-alias","stream":false}`,
-		secondPayload: `{"type":"response.create","stream":false}`,
-		channelMapping: map[string]string{
-			"public-alias": "gpt-5.6-sol",
-		},
-		accountModelMapping: map[string]any{
-			"gpt-5.6-sol": "gpt-5.6-sol",
-		},
-	})
-
-	require.Len(t, got.upstreamPayloads, 2)
-	require.Equal(t, "gpt-5.6-sol", gjson.GetBytes(got.upstreamPayloads[0], "model").String())
-	require.Equal(t, "gpt-5.6-sol", gjson.GetBytes(got.upstreamPayloads[1], "model").String())
-	require.Len(t, got.clientEvents, 2)
-	require.Equal(t, "public-alias", gjson.GetBytes(got.clientEvents[0], "response.model").String())
-	require.Equal(t, "public-alias", gjson.GetBytes(got.clientEvents[1], "response.model").String())
-	require.Len(t, got.logs, 2)
-	for _, usageLog := range got.logs {
-		require.Equal(t, "public-alias", usageLog.RequestedModel)
-		require.NotNil(t, usageLog.UpstreamModel)
-		require.Equal(t, "gpt-5.6-sol", *usageLog.UpstreamModel)
-		require.NotNil(t, usageLog.ModelMappingChain)
-		require.Equal(t, "public-alias→gpt-5.6-sol", *usageLog.ModelMappingChain)
-	}
-}
-
-func TestOpenAIResponsesWebSocket_PassthroughKeepsTurnMappingSnapshot(t *testing.T) {
-	got := runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
-		firstPayload:  `{"type":"response.create","model":"sol","stream":false}`,
-		secondPayload: `{"type":"response.create","model":"sol","stream":false}`,
-		channelMapping: map[string]string{
-			"sol": "gpt-5.6-sol",
-		},
-		afterFirstUpstreamRequest: func(channelSvc *service.ChannelService) error {
-			if channelSvc == nil {
-				return errors.New("channel service is nil")
-			}
-			_, err := channelSvc.Update(context.Background(), 7701, &service.UpdateChannelInput{
-				ModelMapping: map[string]map[string]string{
-					service.PlatformOpenAI: {"sol": "gpt-5.6-terra"},
-				},
-			})
-			return err
-		},
-	})
-
-	require.Len(t, got.upstreamPayloads, 2)
-	require.Equal(t, "gpt-5.6-sol", gjson.GetBytes(got.upstreamPayloads[0], "model").String())
-	require.Equal(t, "gpt-5.6-terra", gjson.GetBytes(got.upstreamPayloads[1], "model").String())
-
-	require.Len(t, got.logs, 2)
-	require.Equal(t, "sol", got.logs[0].Model)
-	require.NotNil(t, got.logs[0].UpstreamModel)
-	require.Equal(t, "gpt-5.6-sol", *got.logs[0].UpstreamModel)
-	require.NotNil(t, got.logs[0].ModelMappingChain)
-	require.Equal(t, "sol→gpt-5.6-sol", *got.logs[0].ModelMappingChain)
-	require.InDelta(t, 40e-6, got.logs[0].TotalCost, 1e-12,
-		"the in-flight turn must retain the channel-mapped billing model used when it was sent")
-
-	require.Equal(t, "sol", got.logs[1].Model)
-	require.NotNil(t, got.logs[1].UpstreamModel)
-	require.Equal(t, "gpt-5.6-terra", *got.logs[1].UpstreamModel)
-	require.NotNil(t, got.logs[1].ModelMappingChain)
-	require.Equal(t, "sol→gpt-5.6-terra", *got.logs[1].ModelMappingChain)
-	require.InDelta(t, got.logs[1].TotalCost*2.5, got.logs[0].TotalCost, 1e-12,
-		"the next turn must use the updated channel mapping")
-}
-
-func TestOpenAIResponsesWebSocket_CtxPoolAppliesPerTurnMappingAndPreservesRequestedModel(t *testing.T) {
-	got := runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
-		firstPayload:       `{"type":"response.create","model":"gpt-5.6-sol","stream":false}`,
-		secondPayload:      `{"type":"response.create","model":"gpt-5.6-terra","stream":false}`,
-		ingressMode:        service.OpenAIWSIngressModeCtxPool,
-		billingModelSource: service.BillingModelSourceRequested,
-		channelMapping: map[string]string{
-			"gpt-5.6-terra": "gpt-5.6-sol",
-		},
-	})
-
-	require.Len(t, got.upstreamPayloads, 2)
-	require.Equal(t, "gpt-5.6-sol", gjson.GetBytes(got.upstreamPayloads[0], "model").String())
-	require.Equal(t, "gpt-5.6-sol", gjson.GetBytes(got.upstreamPayloads[1], "model").String())
-	require.Len(t, got.clientEvents, 2)
-	require.Equal(t, "gpt-5.6-sol", gjson.GetBytes(got.clientEvents[0], "response.model").String())
-	require.Equal(t, "gpt-5.6-terra", gjson.GetBytes(got.clientEvents[1], "response.model").String())
-
-	require.Len(t, got.logs, 2)
-	require.Equal(t, "gpt-5.6-sol", got.logs[0].RequestedModel)
-	require.Nil(t, got.logs[0].ModelMappingChain)
-	require.InDelta(t, 40e-6, got.logs[0].TotalCost, 1e-12)
-	require.Equal(t, "gpt-5.6-terra", got.logs[1].RequestedModel)
-	require.NotNil(t, got.logs[1].ModelMappingChain)
-	require.Equal(t, "gpt-5.6-terra→gpt-5.6-sol", *got.logs[1].ModelMappingChain)
-	require.InDelta(t, 16e-6, got.logs[1].TotalCost, 1e-12,
-		"BillingModelSourceRequested must use the client model before channel mapping")
-}
-
 func TestOpenAIWSTurnBillingModelPreservesImagePricingModel(t *testing.T) {
 	tests := []struct {
 		name             string
 		resultModel      string
-		mapping          service.ChannelMappingResult
+		mapping          service.ModelMappingResult
 		requestedModel   string
 		upstreamModel    string
 		wantBillingModel string
@@ -1684,7 +1528,7 @@ func TestOpenAIWSTurnBillingModelPreservesImagePricingModel(t *testing.T) {
 		{
 			name:             "upstream billing preserves image model",
 			resultModel:      "gpt-image-2",
-			mapping:          service.ChannelMappingResult{BillingModelSource: service.BillingModelSourceUpstream},
+			mapping:          service.ModelMappingResult{BillingModelSource: service.BillingModelSourceUpstream},
 			requestedModel:   "gpt-5.6-sol",
 			upstreamModel:    "gpt-5.6-sol",
 			wantBillingModel: "gpt-image-2",
@@ -1692,7 +1536,7 @@ func TestOpenAIWSTurnBillingModelPreservesImagePricingModel(t *testing.T) {
 		{
 			name:             "unmapped channel preserves image model",
 			resultModel:      "gpt-image-2",
-			mapping:          service.ChannelMappingResult{MappedModel: "gpt-5.6-sol", BillingModelSource: service.BillingModelSourceChannelMapped},
+			mapping:          service.ModelMappingResult{MappedModel: "gpt-5.6-sol", BillingModelSource: service.BillingModelSourceChannelMapped},
 			requestedModel:   "gpt-5.6-sol",
 			upstreamModel:    "gpt-5.6-sol",
 			wantBillingModel: "gpt-image-2",
@@ -1700,7 +1544,7 @@ func TestOpenAIWSTurnBillingModelPreservesImagePricingModel(t *testing.T) {
 		{
 			name:             "requested source overrides image model",
 			resultModel:      "gpt-image-2",
-			mapping:          service.ChannelMappingResult{BillingModelSource: service.BillingModelSourceRequested},
+			mapping:          service.ModelMappingResult{BillingModelSource: service.BillingModelSourceRequested},
 			requestedModel:   "public-image-alias",
 			upstreamModel:    "gpt-5.6-sol",
 			wantBillingModel: "public-image-alias",
@@ -1708,14 +1552,14 @@ func TestOpenAIWSTurnBillingModelPreservesImagePricingModel(t *testing.T) {
 		{
 			name:             "mapped channel source overrides image model",
 			resultModel:      "gpt-image-2",
-			mapping:          service.ChannelMappingResult{MappedModel: "priced-channel-model", BillingModelSource: service.BillingModelSourceChannelMapped},
+			mapping:          service.ModelMappingResult{MappedModel: "priced-channel-model", BillingModelSource: service.BillingModelSourceChannelMapped},
 			requestedModel:   "public-image-alias",
 			upstreamModel:    "gpt-5.6-sol",
 			wantBillingModel: "priced-channel-model",
 		},
 		{
 			name:             "text turn falls back to upstream model",
-			mapping:          service.ChannelMappingResult{BillingModelSource: service.BillingModelSourceUpstream},
+			mapping:          service.ModelMappingResult{BillingModelSource: service.BillingModelSourceUpstream},
 			requestedModel:   "public-alias",
 			upstreamModel:    "gpt-5.6-sol",
 			wantBillingModel: "gpt-5.6-sol",
@@ -1756,25 +1600,25 @@ func TestOpenAIAccountScheduleModelUsesActualOrSharedResolver(t *testing.T) {
 func TestOpenAIChannelForwardModelForScheduler(t *testing.T) {
 	tests := []struct {
 		name      string
-		mapping   service.ChannelMappingResult
+		mapping   service.ModelMappingResult
 		requested string
 		want      string
 	}{
 		{
 			name:      "mapped model is used for capability filtering",
-			mapping:   service.ChannelMappingResult{Mapped: true, MappedModel: "  gpt-forward  "},
+			mapping:   service.ModelMappingResult{Mapped: true, MappedModel: "  gpt-forward  "},
 			requested: "client-alias",
 			want:      "gpt-forward",
 		},
 		{
 			name:      "unmapped request preserves client model",
-			mapping:   service.ChannelMappingResult{MappedModel: "client-model"},
+			mapping:   service.ModelMappingResult{MappedModel: "client-model"},
 			requested: "client-model",
 			want:      "client-model",
 		},
 		{
 			name:      "empty mapped model safely preserves client model",
-			mapping:   service.ChannelMappingResult{Mapped: true, MappedModel: "  "},
+			mapping:   service.ModelMappingResult{Mapped: true, MappedModel: "  "},
 			requested: "client-model",
 			want:      "client-model",
 		},
@@ -1782,7 +1626,7 @@ func TestOpenAIChannelForwardModelForScheduler(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, openAIChannelForwardModel(tt.mapping, tt.requested))
+			require.Equal(t, tt.want, openAIForwardModel(tt.mapping, tt.requested))
 		})
 	}
 }
@@ -2197,10 +2041,9 @@ type openAIResponsesWSUsageLogCase struct {
 	secondPayload             string
 	userAgent                 *string
 	ingressMode               string
-	channelMapping            map[string]string
 	billingModelSource        string
 	accountModelMapping       map[string]any
-	afterFirstUpstreamRequest func(channelSvc *service.ChannelService) error
+	afterFirstUpstreamRequest func() error
 	// group 覆盖 apiKey.Group（分组级模型白名单测试用）；nil 保持原有无分组行为。
 	group *service.Group
 	// apiKeyService 非 nil 时模拟 API Key 认证中间件：连接认证快照经它按
@@ -2393,64 +2236,6 @@ func (s *openAIWSUsageHandlerUsageLogRepoStub) Create(ctx context.Context, log *
 		s.created <- log
 	}
 	return true, nil
-}
-
-type openAIWSUsageHandlerChannelRepoStub struct {
-	service.ChannelRepository
-	mu             sync.Mutex
-	channels       []service.Channel
-	groupPlatforms map[int64]string
-}
-
-func (s *openAIWSUsageHandlerChannelRepoStub) ListAll(ctx context.Context) ([]service.Channel, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]service.Channel, 0, len(s.channels))
-	for i := range s.channels {
-		out = append(out, *s.channels[i].Clone())
-	}
-	return out, nil
-}
-
-func (s *openAIWSUsageHandlerChannelRepoStub) GetByID(ctx context.Context, id int64) (*service.Channel, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.channels {
-		if s.channels[i].ID == id {
-			return s.channels[i].Clone(), nil
-		}
-	}
-	return nil, service.ErrChannelNotFound
-}
-
-func (s *openAIWSUsageHandlerChannelRepoStub) Update(ctx context.Context, channel *service.Channel) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.channels {
-		if s.channels[i].ID == channel.ID {
-			s.channels[i] = *channel.Clone()
-			return nil
-		}
-	}
-	return service.ErrChannelNotFound
-}
-
-func (s *openAIWSUsageHandlerChannelRepoStub) GetGroupIDs(ctx context.Context, channelID int64) ([]int64, error) {
-	channel, err := s.GetByID(ctx, channelID)
-	if err != nil {
-		return nil, err
-	}
-	return append([]int64(nil), channel.GroupIDs...), nil
-}
-
-func (s *openAIWSUsageHandlerChannelRepoStub) GetGroupPlatforms(ctx context.Context, groupIDs []int64) (map[int64]string, error) {
-	out := make(map[int64]string, len(groupIDs))
-	for _, groupID := range groupIDs {
-		if platform := strings.TrimSpace(s.groupPlatforms[groupID]); platform != "" {
-			out[groupID] = platform
-		}
-	}
-	return out, nil
 }
 
 func TestOpenAIResponses_APIKeyPassthroughPool5xxRetriesThenExhaustsMaxSwitches(t *testing.T) {
@@ -3231,7 +3016,6 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 	}
 	upstreamPayloadCh := make(chan []byte, turnCount)
 	upstreamErrCh := make(chan error, 1)
-	var channelSvc *service.ChannelService
 	upstreamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if tc.accountPlatform == service.PlatformGrok {
 			payload, err := io.ReadAll(r.Body)
@@ -3269,7 +3053,7 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 			}
 			upstreamPayloadCh <- payload
 			if turn == 1 && tc.afterFirstUpstreamRequest != nil {
-				if callbackErr := tc.afterFirstUpstreamRequest(channelSvc); callbackErr != nil {
+				if callbackErr := tc.afterFirstUpstreamRequest(); callbackErr != nil {
 					upstreamErrCh <- callbackErr
 					return
 				}
@@ -3335,20 +3119,6 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 	accountRepo := &openAIWSUsageHandlerAccountRepoStub{account: account}
 	usageRepo := &openAIWSUsageHandlerUsageLogRepoStub{created: make(chan *service.UsageLog, turnCount)}
 
-	if len(tc.channelMapping) > 0 {
-		channelSvc = service.NewChannelService(&openAIWSUsageHandlerChannelRepoStub{
-			channels: []service.Channel{{
-				ID:                 7701,
-				Name:               "openai-ws-e2e-channel",
-				Status:             service.StatusActive,
-				GroupIDs:           []int64{groupID},
-				ModelMapping:       map[string]map[string]string{service.PlatformOpenAI: tc.channelMapping},
-				BillingModelSource: tc.billingModelSource,
-			}},
-			groupPlatforms: map[int64]string{groupID: service.PlatformOpenAI},
-		}, nil, nil, nil, nil)
-	}
-
 	var keyRepo service.APIKeyRepository
 	if tc.simpleModeRejectAtRead > 0 {
 		cfg.SimpleModeKeyRateLimitEnabled = true
@@ -3375,7 +3145,7 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 		nil,
 		nil,
 		nil,
-		channelSvc,
+		nil,
 		nil,
 		nil,
 		nil, // userPlatformQuotaRepo

@@ -53,25 +53,13 @@ func TestOllamaCloudPreflightAndBilling_WildcardMultiplierCardAndBillingGroup(t 
 
 	groupID := int64(9201)
 	group := &Group{ID: groupID, Platform: PlatformOllamaCloud, Status: StatusActive, Hydrated: true, RateMultiplier: 1}
-	buildOllamaChannelSvc := func(pricings []ChannelModelPricing) *ChannelService {
-		ch := Channel{
-			ID:           9210,
-			Name:         "ollama-ch",
-			Status:       StatusActive,
-			ModelPricing: pricings,
-			GroupIDs:     []int64{groupID},
-		}
-		cs := &ChannelService{}
-		cs.cache.Store(populateChannelCache([]Channel{ch}, map[int64]string{groupID: PlatformOllamaCloud}))
-		return cs
-	}
-	chSvc := buildOllamaChannelSvc([]ChannelModelPricing{{
+	group.ModelPricing = []GroupModelPricing{{
 		Platform:                   PlatformOllamaCloud,
 		Models:                     []string{"*"},
 		BillingMode:                BillingModeToken,
 		ReasoningEffortMultipliers: map[string]float64{"high": 1.2},
-	}})
-	resolver := NewModelPricingResolver(chSvc, bs)
+	}}
+	resolver := NewModelPricingResolver(bs)
 
 	ctx := context.WithValue(context.Background(), ctxkey.Group, group)
 	require.True(t, ollamaCloudModelUnpricedForBilling(ctx, resolver, "claude-sonnet-4-5"),
@@ -81,7 +69,6 @@ func TestOllamaCloudPreflightAndBilling_WildcardMultiplierCardAndBillingGroup(t 
 	oaSvc := &OpenAIGatewayService{
 		cfg:            cfg,
 		billingService: bs,
-		channelService: chSvc,
 		resolver:       resolver,
 	}
 	ollamaAcc := &Account{ID: 9202, Platform: PlatformOllamaCloud, Type: AccountTypeAPIKey}
@@ -89,20 +76,20 @@ func TestOllamaCloudPreflightAndBilling_WildcardMultiplierCardAndBillingGroup(t 
 	require.Equal(t, []string{"gpt-oss:120b"}, filtered,
 		"wildcard multiplier-only '*' card must NOT keep claude-* as billing model for hosted-model accounts")
 
-	// Explicit single-model card matches tagged model names in compositeAliasHasExplicitChannelPrice.
+	// Explicit single-model card matches tagged model names in compositeAliasHasExplicitPrice.
 	explicitPrice := 1e-6
-	chSvcExplicit := buildOllamaChannelSvc([]ChannelModelPricing{{
+	group.ModelPricing = []GroupModelPricing{{
 		Platform:    PlatformOllamaCloud,
 		Models:      []string{"claude-sonnet-4-5"},
 		BillingMode: BillingModeToken,
 		InputPrice:  &explicitPrice,
 		OutputPrice: &explicitPrice,
-	}})
-	resolverExplicit := NewModelPricingResolver(chSvcExplicit, bs)
+	}}
+	resolverExplicit := NewModelPricingResolver(bs)
 	require.False(t, ollamaCloudModelUnpricedForBilling(ctx, resolverExplicit, "claude-sonnet-4-5:cloud"),
 		"explicit model card must match :tag-stripped model consistently across preflight and billing")
 	resolved := resolverExplicit.Resolve(ctx, PricingInput{Model: "claude-sonnet-4-5:cloud", GroupID: &groupID, Group: group})
-	require.True(t, compositeAliasHasExplicitChannelPrice(resolved, "claude-sonnet-4-5:cloud"))
+	require.True(t, compositeAliasHasExplicitPrice(resolved, "claude-sonnet-4-5:cloud"))
 
 	// Billing group frozen at request entry takes precedence over fallback ctxkey.Group.
 	primaryGroup := &Group{ID: 9203, Platform: PlatformAnthropic, Status: StatusActive, Hydrated: true}
@@ -170,99 +157,6 @@ func TestCodexModelSupportsImageInput_OllamaCloud(t *testing.T) {
 	require.True(t, accountCodexModelSupportsImageInput(&acc, "gemma4:31b"))
 	require.True(t, groupCodexModelSupportsImageInput(PlatformOllamaCloud, "gemma4:31b", []Account{acc}, nil, false))
 	require.False(t, groupCodexModelSupportsImageInput(PlatformOllamaCloud, "gpt-oss:120b", []Account{acc}, nil, false))
-}
-
-func TestSelectAccountWithLoadAwareness_FallbackCompositeResolvesBeforeChannelRestriction(t *testing.T) {
-	primaryID := int64(9501)
-	fallbackID := int64(9502)
-	primaryGroup := &Group{
-		ID:              primaryID,
-		Platform:        PlatformAnthropic,
-		Status:          StatusActive,
-		Hydrated:        true,
-		ClaudeCodeOnly:  true,
-		FallbackGroupID: &fallbackID,
-	}
-	fallbackGroup := &Group{
-		ID:       fallbackID,
-		Platform: PlatformComposite,
-		Status:   StatusActive,
-		Hydrated: true,
-	}
-
-	dsAcc := Account{
-		ID:          9503,
-		Platform:    PlatformDeepseek,
-		Type:        AccountTypeAPIKey,
-		Status:      StatusActive,
-		Schedulable: true,
-		Concurrency: 2,
-		GroupIDs:    []int64{fallbackID},
-		Credentials: map[string]any{
-			"api_key":       "sk-ds",
-			"model_mapping": map[string]any{"shared-model": "deepseek-chat"},
-		},
-	}
-
-	// Channel on fallbackGroup restricts models and has a restricted mapping on anthropic,
-	// while deepseek's shared-model is explicitly priced and allowed.
-	price := 1e-6
-	ch := Channel{
-		ID:             9510,
-		Status:         StatusActive,
-		RestrictModels: true,
-		GroupIDs:       []int64{fallbackID},
-		ModelPricing: []ChannelModelPricing{{
-			Platform:    PlatformDeepseek,
-			Models:      []string{"shared-model"},
-			BillingMode: BillingModeToken,
-			InputPrice:  &price,
-			OutputPrice: &price,
-		}},
-		ModelMapping: map[string]map[string]string{
-			PlatformAnthropic: {"shared-model": "unpriced-restricted-model"},
-		},
-	}
-	chSvc := &ChannelService{}
-	chSvc.cache.Store(populateChannelCache([]Channel{ch}, map[int64]string{fallbackID: PlatformComposite}))
-
-	resolver := NewCompositeRouteResolver(nil)
-	resolver.SetModelOwnershipResolver(func(context.Context, int64, string) (CompositeModelOwnership, error) {
-		return CompositeModelOwnership{
-			Matched:               true,
-			TargetPlatform:        PlatformDeepseek,
-			RequiredClaimStrength: CompositeClaimExplicit,
-		}, nil
-	})
-
-	groupRepo := &stubGroupRepoByID{groups: map[int64]*Group{
-		primaryID:  primaryGroup,
-		fallbackID: fallbackGroup,
-	}}
-	accRepo := &stubGatewayAccountRepo{accounts: []Account{dsAcc}}
-	cfg := &config.Config{RunMode: config.RunModeStandard}
-	svc := &GatewayService{
-		cfg:               cfg,
-		groupRepo:         groupRepo,
-		accountRepo:       accRepo,
-		channelService:    chSvc,
-		compositeResolver: resolver,
-	}
-
-	// Non-Claude-Code request on primaryID falls back to fallbackID (composite -> deepseek).
-	// Before the fix, checkChannelPricingRestriction ran before resolvePlatform with no target
-	// platform in ctx, matched the anthropic channel mapping, and falsely rejected the request.
-	ctx := context.WithValue(context.Background(), ctxkey.Group, primaryGroup)
-	sel, err := svc.SelectAccountWithLoadAwareness(ctx, &primaryID, "", "shared-model", nil, "", 0)
-	require.NoError(t, err)
-	require.NotNil(t, sel)
-	require.NotNil(t, sel.Account)
-	require.Equal(t, dsAcc.ID, sel.Account.ID)
-	require.NotNil(t, sel.EffectiveGroup)
-	require.Equal(t, fallbackID, sel.EffectiveGroup.ID)
-	gotPlatform, ok := ResolvedTargetPlatformFromContext(sel.SelectionCtx)
-	require.True(t, ok)
-	require.Equal(t, PlatformDeepseek, gotPlatform)
 }
 
 type r7NotFoundAccountRepo struct {

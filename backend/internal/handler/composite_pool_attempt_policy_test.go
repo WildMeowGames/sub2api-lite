@@ -46,22 +46,6 @@ func (f *poolAttemptFakeQuotaRepo) GetByUserPlatform(context.Context, int64, str
 	return f.rec, nil
 }
 
-type poolAttemptFakeChannelRepo struct {
-	service.ChannelRepository
-	channels   []service.Channel
-	platforms  map[int64]string
-	listAllCnt int
-}
-
-func (f *poolAttemptFakeChannelRepo) ListAll(context.Context) ([]service.Channel, error) {
-	f.listAllCnt++
-	return f.channels, nil
-}
-
-func (f *poolAttemptFakeChannelRepo) GetGroupPlatforms(context.Context, []int64) (map[int64]string, error) {
-	return f.platforms, nil
-}
-
 func newPoolAttemptBilling(t *testing.T, entry *service.UserPlatformQuotaCacheEntry) *service.BillingCacheService {
 	t.Helper()
 	cfg := &config.Config{RunMode: config.RunModeStandard}
@@ -162,24 +146,6 @@ func TestRespondCompositePoolAttemptPolicyFailure_QuotaMapsToBillingErrorDetails
 	require.NotEmpty(t, c.Writer.Header().Get("Retry-After"), "quota denial must keep the Retry-After semantics of billingErrorDetails")
 }
 
-func TestRespondCompositePoolAttemptPolicyFailure_ChannelRestrictionStays503(t *testing.T) {
-	var gotStatus int
-	var gotErrType string
-	write := func(c *gin.Context, status int, code, message string) {
-		gotStatus = status
-		gotErrType = code
-	}
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
-
-	respondCompositePoolAttemptPolicyFailure(c, compositePoolAttemptPolicyFailure{ChannelRestricted: true}, write)
-
-	require.Equal(t, http.StatusServiceUnavailable, gotStatus,
-		"channel restriction must keep the selection-stage channel-restriction classification")
-	require.Equal(t, "api_error", gotErrType)
-	require.Empty(t, c.Writer.Header().Get("Retry-After"))
-}
-
 func TestRespondCompositePoolAttemptPolicyFailure_NotDeniedDoesNotWrite(t *testing.T) {
 	called := false
 	write := func(c *gin.Context, status int, code, message string) { called = true }
@@ -239,84 +205,4 @@ func TestEvaluateCompositePoolAttemptPolicy_QuotaDeniedBlocksBeforeForward(t *te
 	require.True(t, resolved)
 	_, baseResolved := service.ResolvedTargetPlatformFromContext(base)
 	require.False(t, baseResolved, "base request ctx must stay untouched")
-}
-
-func TestEvaluateCompositePoolAttemptPolicy_ChannelRestrictionDeniesSelectedPlatform(t *testing.T) {
-	now := time.Now().UTC()
-	billing := newPoolAttemptBilling(t, &service.UserPlatformQuotaCacheEntry{
-		DailyWindowStart: &now,
-		SchemaVersion:    service.UserPlatformQuotaCacheSchemaV1, // limits 全 nil → 配额放行
-	})
-	channelSvc := service.NewChannelService(&poolAttemptFakeChannelRepo{
-		channels: []service.Channel{{
-			ID:                 1,
-			Status:             service.StatusActive,
-			GroupIDs:           []int64{4311},
-			RestrictModels:     true,
-			BillingModelSource: service.BillingModelSourceRequested,
-			ModelPricing: []service.ChannelModelPricing{
-				{Platform: service.PlatformOpenAI, Models: []string{"gpt-*"}},
-			},
-		}},
-		platforms: map[int64]string{4311: service.PlatformComposite},
-	}, nil, nil, nil, nil)
-	gateway := service.NewOpenAIGatewayService(
-		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
-		nil, nil, nil, nil, nil, channelSvc, nil, nil, nil,
-	)
-	groupID := int64(4311)
-	apiKey := &service.APIKey{GroupID: &groupID, Group: &service.Group{ID: groupID, Platform: service.PlatformComposite}}
-	base := service.WithCompositeCandidatePlatforms(context.Background(), []string{"openai", "deepseek"})
-
-	// openai 账号 + openai 作用域内的模型 → 放行且映射直通。
-	allowed := evaluateCompositePoolAttemptPolicy(
-		base, billing, gateway, apiKey, nil, &service.Account{Platform: service.PlatformOpenAI}, "gpt-4", false)
-	require.False(t, allowed.Failure.denied())
-
-	// deepseek 账号：gpt-4 不在 deepseek 作用域定价内 → 渠道限制拒绝该平台，
-	// 且不能把 openai 行跨平台扫进来误放行。
-	denied := evaluateCompositePoolAttemptPolicy(
-		base, billing, gateway, apiKey, nil, &service.Account{Platform: service.PlatformDeepseek}, "gpt-4", false)
-	require.NoError(t, denied.Failure.QuotaErr)
-	require.True(t, denied.Failure.ChannelRestricted)
-	require.False(t, denied.Mapping.Mapped,
-		"channel mapping must be scoped to the selected platform, not resolved across pool platforms")
-}
-
-// TestCompositePoolAttemptChannelPolicyIsPureAndLazy 复核渠道策略 helper 的纯度：
-// 只做纯读 + lazy cache 加载——重复评估结论稳定；cache 只在首次查询时从仓储构建
-// 一次，后续评估走进程内快照，不产生仓储重复读、不写任何状态（无计数、无扣费
-// 入口可触达）。
-func TestCompositePoolAttemptChannelPolicyIsPureAndLazy(t *testing.T) {
-	repo := &poolAttemptFakeChannelRepo{
-		channels: []service.Channel{{
-			ID:                 1,
-			Status:             service.StatusActive,
-			GroupIDs:           []int64{4312},
-			RestrictModels:     true,
-			BillingModelSource: service.BillingModelSourceRequested,
-			ModelPricing: []service.ChannelModelPricing{
-				{Platform: service.PlatformOpenAI, Models: []string{"gpt-*"}},
-			},
-		}},
-		platforms: map[int64]string{4312: service.PlatformComposite},
-	}
-	channelSvc := service.NewChannelService(repo, nil, nil, nil, nil)
-	gateway := service.NewOpenAIGatewayService(
-		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
-		nil, nil, nil, nil, nil, channelSvc, nil, nil, nil,
-	)
-	groupID := int64(4312)
-	attemptCtx := service.WithResolvedTargetPlatform(context.Background(), service.PlatformDeepseek)
-	account := &service.Account{Platform: service.PlatformDeepseek}
-
-	first := gateway.CompositePoolAttemptChannelRestricted(attemptCtx, &groupID, account, "gpt-4", false)
-	second := gateway.CompositePoolAttemptChannelRestricted(attemptCtx, &groupID, account, "gpt-4", false)
-	mapping := gateway.CompositePoolAttemptChannelMapping(attemptCtx, &groupID, "gpt-4")
-
-	require.True(t, first)
-	require.True(t, second, "repeated evaluation must be stable (pure read, no state change)")
-	require.False(t, mapping.Mapped)
-	require.LessOrEqual(t, repo.listAllCnt, 1,
-		"channel cache must be built lazily once; repeat checks must read the in-process snapshot")
 }

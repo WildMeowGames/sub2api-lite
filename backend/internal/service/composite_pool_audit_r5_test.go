@@ -23,7 +23,7 @@ func TestEstimateInflightReservation_CompositePoolAndResolvedTarget(t *testing.T
 	cfg.Billing.InflightReservation.MaxInputTokens = 10000
 	cfg.Billing.InflightReservation.MaxOutputTokens = 10000
 	billing := NewBillingService(cfg, nil)
-	resolver := NewModelPricingResolver(nil, billing)
+	resolver := NewModelPricingResolver(billing)
 
 	groupID := int64(501)
 	compositeGroup := &Group{ID: groupID, Name: "comp-pool", Platform: PlatformComposite, RateMultiplier: 1}
@@ -172,38 +172,6 @@ func TestWithoutCompositeRouteContext_ClearsPoolStateOnFallbackGroup(t *testing.
 	require.NoError(t, err)
 	require.NotNil(t, res)
 	require.EqualValues(t, 7001, res.Account.ID)
-}
-
-func TestCompositePoolChannelRestriction_NonPoolPlatformAndAccountUpstreamScope(t *testing.T) {
-	groupID := poolAttemptGroupID
-	ch := Channel{
-		ID:                 1,
-		Status:             StatusActive,
-		GroupIDs:           []int64{groupID},
-		RestrictModels:     true,
-		BillingModelSource: BillingModelSourceChannelMapped,
-		ModelMapping: map[string]map[string]string{
-			// 非池内的 anthropic 平台把别名映射到未配价模型；池内 deepseek / ollama_cloud 正常配价。
-			PlatformAnthropic:   {"shared-alias": "unlisted-claude"},
-			PlatformDeepseek:    {"shared-alias": "deepseek-chat"},
-			PlatformOllamaCloud: {"shared-alias": "qwen3.5:397b"},
-		},
-		ModelPricing: []ChannelModelPricing{
-			{Platform: PlatformDeepseek, Models: []string{"deepseek-chat"}},
-			{Platform: PlatformOllamaCloud, Models: []string{"qwen3.5:397b"}},
-		},
-	}
-	channelSvc := newPoolAttemptChannelService(t, ch)
-	oaSvc := newPoolAttemptOpenAIGateway(channelSvc)
-	gwSvc := &GatewayService{channelService: channelSvc}
-
-	poolCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformDeepseek, PlatformOllamaCloud})
-	require.False(t, oaSvc.checkChannelPricingRestriction(poolCtx, &groupID, "shared-alias"),
-		"non-pool anthropic channel mapping must not block [deepseek, ollama_cloud] pool")
-	require.False(t, gwSvc.checkChannelPricingRestriction(poolCtx, &groupID, "shared-alias"))
-
-	allRestrictedCtx := WithCompositeCandidatePlatforms(context.Background(), []string{PlatformAnthropic})
-	require.True(t, oaSvc.checkChannelPricingRestriction(allRestrictedCtx, &groupID, "shared-alias"))
 }
 
 func TestPassthroughModelFilter_EnforcesCompositeClaimTier(t *testing.T) {

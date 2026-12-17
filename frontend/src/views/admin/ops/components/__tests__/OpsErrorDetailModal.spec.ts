@@ -118,7 +118,7 @@ describe('OpsErrorDetailModal', () => {
     )
   })
 
-  it('shows the requester alongside the account for a provider 400 in request details', async () => {
+  it('only shows the upstream account for a provider 400 in request details', async () => {
     mocks.getRequestErrorDetail.mockResolvedValue({
       id: 2,
       created_at: '2026-11-20T00:00:00Z',
@@ -145,6 +145,6 @@ describe('OpsErrorDetailModal', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('test-provider-account')
-    expect(wrapper.text()).toContain('requester@example.test')
+    expect(wrapper.text()).not.toContain('requester@example.test')
   })
 })

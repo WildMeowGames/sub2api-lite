@@ -131,7 +131,7 @@ func TestForwardSystemOneAppliesAccountModelMapping(t *testing.T) {
 	require.Equal(t, "decision-model-2026-10", result.UpstreamResponseModel)
 	require.Equal(t, []byte(responseBody), result.Body)
 	apiKey := &APIKey{Group: &Group{Platform: PlatformTypeSafe}}
-	usageFields := ChannelUsageFields{OriginalModel: result.Model, BillingModelSource: BillingModelSourceUpstream}
+	usageFields := UsageModelFields{OriginalModel: result.Model, BillingModelSource: BillingModelSourceUpstream}
 	require.Equal(t, typesafe.JevLatestModel, svc.recordUsageBillingModel(context.Background(), apiKey, account, &result.ForwardResult, usageFields))
 }
 
