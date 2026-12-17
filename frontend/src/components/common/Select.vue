@@ -122,6 +122,7 @@
 </template>
 
 <script setup lang="ts">
+import { nameMatcher } from '@/utils/nameSearch'
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
@@ -292,14 +293,8 @@ const filteredOptions = computed(() => {
   let opts = props.options as any[]
   // 远程搜索模式不在本地过滤（选项即服务端搜索结果的一页）。
   if (isSearchable.value && searchQuery.value && !props.remote) {
-    const query = searchQuery.value.toLowerCase()
-    opts = opts.filter((opt) => {
-      // Match label
-      if (getOptionLabel(opt).toLowerCase().includes(query)) return true
-      // Also match description if present
-      if (opt.description && String(opt.description).toLowerCase().includes(query)) return true
-      return false
-    })
+    const matches = nameMatcher(searchQuery.value)
+    opts = opts.filter(opt => matches(getOptionLabel(opt)))
     // In creatable mode, always prepend a fuzzy search option
     if (props.creatable && searchQuery.value.trim()) {
       const trimmed = searchQuery.value.trim()

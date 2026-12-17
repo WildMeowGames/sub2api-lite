@@ -1,11 +1,14 @@
 package handler
 
 import (
+	"context"
+	"github.com/Wei-Shaw/sub2api/internal/service"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -79,4 +82,62 @@ func TestProcurementOffers(t *testing.T) {
 	require.Contains(t, phoneFallback.Body.String(), `"degraded":true`)
 	require.Contains(t, phoneFallback.Body.String(), `"id":"phone"`)
 	require.Equal(t, 3, calls)
+}
+
+type quoteRecorder struct {
+	service.ProcurementPrices
+	saved []string
+}
+
+func (r *quoteRecorder) RecordQuotes(ctx context.Context, product string, offset int, at time.Time, quotes []service.PriceQuote) error {
+	r.saved = append(r.saved, product+":"+quotes[0].URL)
+	return nil
+}
+
+func TestProcurementSnapshots(t *testing.T) {
+	t.Setenv("LITE_PRICEAI_PROXY", "")
+	store := &quoteRecorder{}
+	feed := newProcurementFeed(store)
+	status := http.StatusOK
+	feed.client.Transport = offerTransport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"offers":[{"url":"https://example.com/1","price":3.5}],"total":1}`))}, nil
+	})
+	ctx := context.Background()
+	feed.refresh(ctx)
+	require.Equal(t, []string{"chatgpt-plus:https://example.com/1", "openai-phone-verification:https://example.com/1"}, store.saved)
+	for _, force := range []bool{false, true} {
+		_, err := feed.load(ctx, "chatgpt-plus", 0, force)
+		require.NoError(t, err)
+	}
+	require.Len(t, store.saved, 3)
+	status = 503
+	page, err := feed.load(ctx, "chatgpt-plus", 0, true)
+	require.NoError(t, err)
+	require.True(t, page.Degraded)
+	require.Len(t, store.saved, 3)
+}
+
+func TestProcurementLimits(t *testing.T) {
+	t.Setenv("LITE_PRICEAI_PROXY", "")
+	f := newProcurementFeed(nil)
+	f.client.Transport = offerTransport(func(r *http.Request) (*http.Response, error) {
+		body := `{"code":1,"data":{"limit_quantity":3,"stock_available_quantity":9}}`
+		if r.URL.Host == "wzyp.cn" {
+			body = `{"code":1,"data":{"extend":{"limit_count":2,"stock_count":4}}}`
+		}
+		require.Equal(t, http.MethodPost, r.Method)
+		require.Empty(t, r.Header.Get("Authorization"))
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	for _, tc := range []struct {
+		link     string
+		min, max int
+	}{{"https://www.16688.com.cn/goods/G123", 3, 9}, {"https://wzyp.cn/item/c9q4z0", 2, 4}} {
+		v, err := f.lookupLimits(context.Background(), tc.link)
+		require.NoError(t, err)
+		require.Equal(t, tc.min, v.Minimum)
+		require.Equal(t, tc.max, *v.Maximum)
+	}
+	_, err := f.lookupLimits(context.Background(), "https://wzyp.cn.evil.test/item/c9q4z0")
+	require.Error(t, err)
 }

@@ -146,6 +146,7 @@
 </template>
 
 <script setup lang="ts">
+import { nameMatcher } from '@/utils/nameSearch'
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -249,9 +250,8 @@ const availableOptions = computed(() => {
 const filteredModels = computed(() => {
   const query = searchQuery.value.toLowerCase().trim()
   if (!query) return availableOptions.value
-  return availableOptions.value.filter(
-    m => m.value.toLowerCase().includes(query) || m.label.toLowerCase().includes(query)
-  )
+  const matches = nameMatcher(query)
+  return availableOptions.value.filter(m => matches(m.label, m.value))
 })
 
 const toggleDropdown = () => {

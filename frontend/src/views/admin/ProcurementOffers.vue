@@ -14,9 +14,9 @@
         </label>
         <label class="relative">
           <Icon name="search" size="sm" class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input v-model="search" type="search" class="input w-56 pl-9" :placeholder="t('procurement.search')" :aria-label="t('procurement.search')" />
+          <input v-model="search" type="search" class="input w-60 pl-9" :placeholder="t('procurement.search')" :aria-label="t('procurement.search')" />
         </label>
-        <button class="btn btn-primary" :disabled="loading" :title="t('procurement.refreshHint')" @click="load(0)">
+        <button class="btn btn-primary" :disabled="loading" :title="t('procurement.refreshHint')" @click="load(0, true)">
           <Icon name="refresh" size="sm" :class="{ 'animate-spin': loading && !requestedOffset }" />
           {{ t('procurement.refresh') }}
         </button>
@@ -25,6 +25,9 @@
         </button>
       </div>
     </div>
+
+    <ProcurementTrend v-if="loaded || error" class="card px-5 py-4" :product="product" :observed-at="observedAt" />
+    <div v-if="historyFailed" role="alert" class="text-sm text-amber-700 dark:text-amber-300">{{ t('procurement.saveHistoryFailed') }}</div>
 
     <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
       <div class="flex items-center gap-3 tabular-nums" aria-live="polite">
@@ -36,7 +39,7 @@
         <span v-else-if="loading">{{ t('common.loading') }}</span>
       </div>
       <div class="flex items-center gap-2">
-        <span v-if="generatedAt">{{ t('procurement.updated', { time: formatTime(generatedAt) }) }}</span>
+        <span v-if="observedAt || generatedAt">{{ t('procurement.updated', { time: formatTime(observedAt || generatedAt) }) }}</span>
         <a :href="sourceUrl" target="_blank" rel="noopener noreferrer" class="external">
           PriceAI <Icon name="externalLink" size="xs" />
         </a>
@@ -74,7 +77,7 @@
         <div v-for="offer in expanded.has(shop.id) ? shop.offers : shop.offers.slice(0, 1)" :key="offer.id"
           class="mt-3 border-gray-100 dark:border-dark-700 [&+div]:border-t [&+div]:pt-3">
           <div class="flex items-center gap-2 tabular-nums">
-            <strong class="text-xl font-semibold leading-6 text-gray-900 dark:text-white">{{ formatPrice(offer) }}</strong>
+            <strong class="text-xl font-semibold leading-6 text-gray-900 dark:text-white">{{ formatQuote(offer.price, offer.currency) }}</strong>
             <span class="rounded-md px-1.5 py-0.5 text-xs font-medium"
               :class="availability(offer) === 'inStock'
                 ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
@@ -89,10 +92,14 @@
           <p class="mt-2 line-clamp-2 h-10 break-words text-[13px] leading-5 text-gray-600 dark:text-gray-300" :title="offer.sourceTitle">
             {{ offer.sourceTitle }}
           </p>
+          <PlusPurchaseRow v-if="product === 'chatgpt-plus'" :key="offer.url" :offer="offer" />
           <footer class="mt-2.5 flex h-5 items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
             <time :datetime="offer.sourceUpdatedAt || offer.capturedAt">
               {{ t('procurement.updated', { time: formatTime(offer.sourceUpdatedAt || offer.capturedAt) }) }}
             </time>
+            <button v-if="offer.url" type="button" class="external ml-auto" @click="history = { shop: shop.name, offer }">
+              {{ t('procurement.history') }}
+            </button>
             <a v-if="offer.url" class="external" :href="offer.url" target="_blank" rel="noopener noreferrer">
               {{ t('procurement.view') }} <Icon name="externalLink" size="xs" />
             </a>
@@ -113,15 +120,25 @@
         {{ t('procurement.more') }} ({{ offers.length }}/{{ total }})
       </button>
     </div>
+    <p v-else-if="nextOffset > 300 && total > nextOffset" class="text-center text-xs text-gray-500">{{ t('procurement.limitReached') }}</p>
+    <BaseDialog v-if="history" show width="wide" :title="history.shop" @close="history = null">
+      <a class="external mb-4 text-sm" :href="history.offer.url" target="_blank" rel="noopener noreferrer">
+        {{ history.offer.sourceTitle }} <Icon name="externalLink" size="xs" />
+      </a>
+      <ProcurementTrend :product="product" :link="history.offer.url" :observed-at="observedAt" />
+    </BaseDialog>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { workspaceAPI, type ProcurementOffer, type ProcurementProduct } from '@/api/workspace'
 import Icon from '@/components/icons/Icon.vue'
-import { availability, groupMerchants } from './procurement'
+import { availability, formatQuote, groupMerchants } from './procurement'
+import BaseDialog from '@/components/common/BaseDialog.vue'
+import PlusPurchaseRow from './PlusPurchaseRow.vue'
+import ProcurementTrend from './ProcurementTrend.vue'
 
 defineEmits<{ openProfile: [] }>()
 const props = defineProps<{ product: ProcurementProduct; sourceUrl: string }>()
@@ -133,13 +150,17 @@ const total = ref(0)
 const nextOffset = ref(0)
 const requestedOffset = ref(0)
 const generatedAt = ref('')
+const observedAt = ref('')
+const historyFailed = ref(false)
+const history = shallowRef<{ shop: string; offer: ProcurementOffer } | null>(null)
+let loadedThrough = 0
 const loading = ref(false)
 const loaded = ref(false)
 const degraded = ref(false)
 const error = ref('')
 const expanded = ref(new Set<string>())
 const merchants = computed(() => groupMerchants(offers.value, search.value, inStockOnly.value))
-const hasMore = computed(() => nextOffset.value > 0 && nextOffset.value < total.value)
+const hasMore = computed(() => nextOffset.value > 0 && nextOffset.value <= 300 && nextOffset.value < total.value)
 
 function resetFilters() {
   search.value = ''
@@ -160,12 +181,6 @@ function formatTime(value: string) {
   return pad(date.getMonth() + 1) + '/' + pad(date.getDate()) + ' ' + time
 }
 
-function formatPrice(offer: ProcurementOffer) {
-  if (offer.price == null) return '—'
-  const unit = offer.currency === 'CNY' ? '¥' : offer.currency + ' '
-  return unit + offer.price.toFixed(2)
-}
-
 function stockLabel(offer: ProcurementOffer) {
   const status = availability(offer)
   if (status === 'inStock' && offer.stockCount != null && offer.stockCount > 0) {
@@ -174,31 +189,74 @@ function stockLabel(offer: ProcurementOffer) {
   return t('procurement.' + status)
 }
 
-async function load(offset: number) {
+let active = false
+let timer: number | undefined
+function schedule() {
+  window.clearTimeout(timer)
+  if (!active) return
+  const next = Date.parse(observedAt.value) + 305000 - Date.now()
+  const delay = !Number.isFinite(next) || degraded.value || error.value ? 60000 : Math.max(15000, next)
+  timer = window.setTimeout(() => load(0), delay)
+}
+
+async function load(offset: number, manual = false) {
   if (loading.value) return
   loading.value = true
   error.value = ''
   requestedOffset.value = offset
   try {
-    const page = await workspaceAPI.offers(props.product, offset)
-    // Prices can move between clicks. The next offset counts raw rows, including duplicates.
     const byId = new Map((offset ? offers.value : []).map(offer => [offer.id, offer]))
-    for (const offer of page.offers) byId.set(offer.id, offer)
+    const lastOffset = offset || Math.max(0, loadedThrough)
+    let stale = offset > 0 && degraded.value
+    let missed = offset > 0 && historyFailed.value
+    let timestamp = observedAt.value
+    let latest = generatedAt.value
+    let count = total.value
+    let current = offset
+    let next = 0
+    do {
+      const page = await workspaceAPI.offers(props.product, current, manual)
+      for (const offer of page.offers) byId.set(offer.id, offer)
+      count = page.total
+      if (!current) {
+        latest = page.generatedAt
+        timestamp = page.observedAt
+      }
+      stale ||= page.degraded
+      missed ||= !!page.historyFailed
+      next = page.offers.length === 30 ? current + page.offers.length : 0
+      if (!next || next >= count || next > lastOffset) break
+      current = next
+    } while (true)
+    loadedThrough = current
     offers.value = [...byId.values()]
-    total.value = page.total
-    nextOffset.value = page.offers.length === 30 ? offset + page.offers.length : 0
-    generatedAt.value = page.generatedAt
-    degraded.value = page.degraded || (offset > 0 && degraded.value)
-    if (!offset) expanded.value.clear()
+    total.value = count
+    nextOffset.value = next
+    generatedAt.value = latest
+    observedAt.value = timestamp
+    degraded.value = stale
+    historyFailed.value = missed
     loaded.value = true
   } catch (cause) {
     error.value = (cause as { status?: number }).status === 429 ? 'procurement.limited' : 'procurement.failed'
   } finally {
     loading.value = false
+    schedule()
   }
 }
 
-onMounted(() => load(0))
+function stop() {
+  active = false
+  window.clearTimeout(timer)
+}
+
+onActivated(() => {
+  active = true
+  if (!loaded.value || Date.now() - Date.parse(observedAt.value) >= 300000) load(0)
+  else schedule()
+})
+onDeactivated(stop)
+onBeforeUnmount(stop)
 </script>
 
 <style scoped>

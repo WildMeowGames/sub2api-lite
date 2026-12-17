@@ -1,0 +1,76 @@
+package repository
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/service"
+)
+
+func (r *personalRepository) RecordQuotes(ctx context.Context, product string, offset int, at time.Time, quotes []service.PriceQuote) error {
+	data, err := json.Marshal(quotes)
+	if err != nil {
+		return err
+	}
+	_, err = r.db.ExecContext(ctx, `INSERT INTO procurement_prices
+        (product, page_offset, recorded_at, url, merchant, price, currency, stock, available)
+        SELECT $1, $2, $3, url, merchant, price, currency, stock, available
+        FROM jsonb_to_recordset($4::jsonb) AS q(url text, merchant text, price numeric, currency text, stock integer, available boolean)
+        ON CONFLICT DO NOTHING`, product, offset, at, string(data))
+	return err
+}
+
+func (r *personalRepository) PriceHistory(ctx context.Context, product, url string, since time.Time) ([]service.PricePoint, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT recorded_at, price, currency, stock, available
+        FROM procurement_prices WHERE product=$1 AND url=$2 AND recorded_at >= $3
+        ORDER BY recorded_at`, product, url, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []service.PricePoint{}
+	for rows.Next() {
+		var p service.PricePoint
+		if err := rows.Scan(&p.At, &p.Price, &p.Currency, &p.Stock, &p.Available); err != nil {
+			return nil, err
+		}
+		result = append(result, p)
+	}
+	return result, rows.Err()
+}
+
+// Use the same first-page sample at every tick. Loading additional pages
+// must never move the market median. Compare only vendors present in both samples.
+func (r *personalRepository) MarketHistory(ctx context.Context, product string, since time.Time) ([]service.MarketPoint, error) {
+	rows, err := r.db.QueryContext(ctx, `WITH shops AS (
+        SELECT recorded_at, merchant, count(*) AS n,
+            min(price) FILTER (WHERE available AND price > 0 AND currency='CNY') AS price
+        FROM procurement_prices
+        WHERE product=$1 AND page_offset=0 AND recorded_at >= $2
+        GROUP BY recorded_at, merchant
+    ), ticks AS (
+        SELECT recorded_at, lag(recorded_at) OVER (ORDER BY recorded_at) AS prev
+        FROM shops GROUP BY recorded_at
+    )
+    SELECT t.recorded_at, sum(s.n), count(s.price), min(s.price),
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY s.price::double precision),
+        count(*) FILTER (WHERE s.price > p.price), count(*) FILTER (WHERE s.price < p.price),
+        count(*) FILTER (WHERE s.price = p.price)
+    FROM ticks t JOIN shops s ON s.recorded_at=t.recorded_at
+    LEFT JOIN shops p ON p.recorded_at=t.prev AND s.merchant=p.merchant
+    GROUP BY t.recorded_at ORDER BY t.recorded_at`, product, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []service.MarketPoint{}
+	for rows.Next() {
+		var p service.MarketPoint
+		if err := rows.Scan(&p.At, &p.Samples, &p.Shops, &p.Low, &p.Median, &p.Up, &p.Down, &p.Flat); err != nil {
+			return nil, err
+		}
+		result = append(result, p)
+	}
+	return result, rows.Err()
+}
