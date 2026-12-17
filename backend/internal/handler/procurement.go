@@ -91,10 +91,22 @@ func (h *WorkspaceHandler) ProcurementOffers(c *gin.Context) {
 		if cached, ok := h.offers.pages.Get(key); ok {
 			return cached, nil
 		}
-		if _, limited := h.offers.pages.Get("limited"); limited {
-			return nil, errPriceLimited
+		fetchErr := errPriceLimited
+		if _, limited := h.offers.pages.Get("limited"); !limited {
+			var fresh *procurementPage
+			fresh, fetchErr = h.offers.fetch(c.Request.Context(), offset)
+			if fetchErr == nil {
+				h.offers.pages.SetDefault(key, fresh)
+				h.offers.pages.Set("last:"+key, fresh, 15*time.Minute)
+				return fresh, nil
+			}
 		}
-		return h.offers.fetch(c.Request.Context(), offset)
+		if last, ok := h.offers.pages.Get("last:" + key); ok {
+			page := *last.(*procurementPage)
+			page.Degraded = true
+			return &page, nil
+		}
+		return nil, fetchErr
 	})
 	switch {
 	case errors.Is(err, errPriceLimited):
@@ -115,6 +127,7 @@ func (f *procurementFeed) fetch(ctx context.Context, offset int) (*procurementPa
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "Sub2API-Lite/0.2.30 (interactive offer viewer)")
 	res, err := f.client.Do(req)
 	if err != nil {
 		return nil, err
@@ -141,6 +154,5 @@ func (f *procurementFeed) fetch(ctx context.Context, offset int) (*procurementPa
 	if page.Offers == nil || len(page.Offers) > procurementPageSize || page.Total < 0 {
 		return nil, errors.New("invalid PriceAI page")
 	}
-	f.pages.SetDefault(strconv.Itoa(offset), &page)
 	return &page, nil
 }

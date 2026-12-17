@@ -27,6 +27,7 @@ func TestProcurementOffers(t *testing.T) {
 		require.Equal(t, "account_unverified", r.URL.Query().Get("tags"))
 		require.Equal(t, "third_party", r.URL.Query().Get("collectors"))
 		require.Equal(t, "30", r.URL.Query().Get("limit"))
+		require.Contains(t, r.UserAgent(), "Sub2API-Lite")
 		require.Empty(t, r.Header.Get("Authorization"))
 		require.Empty(t, r.Header.Get("Cookie"))
 		if r.URL.Query().Get("offset") == "30" {
@@ -56,6 +57,11 @@ func TestProcurementOffers(t *testing.T) {
 	require.Equal(t, 1, calls)
 	require.Equal(t, 429, get("?offset=30").Code)
 	require.Equal(t, 429, get("?offset=60").Code)
-	require.Equal(t, 200, get("").Code)
+	require.Contains(t, get("").Body.String(), `"degraded":false`)
+	h.offers.pages.Delete("0")
+	fallback := get("")
+	require.Equal(t, 200, fallback.Code)
+	require.Contains(t, fallback.Body.String(), `"degraded":true`)
+	require.Contains(t, fallback.Body.String(), `"sourceId":"s1"`)
 	require.Equal(t, 2, calls)
 }

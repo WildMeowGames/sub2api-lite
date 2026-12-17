@@ -144,7 +144,7 @@ export default {
     reset: '清空筛选',
     failed: '暂时无法获取 PriceAI 报价，请稍后重试。',
     limited: 'PriceAI 暂时限制了请求频率，请稍后重试。',
-    degraded: 'PriceAI 提供了备用数据，价格和库存可能有延迟。',
+    degraded: '当前显示备用报价，价格和库存可能有延迟。',
     retry: '重试'
   },
 

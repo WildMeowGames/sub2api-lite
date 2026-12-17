@@ -144,7 +144,7 @@ export default {
     reset: 'Clear filters',
     failed: 'Could not load PriceAI offers. Try again later.',
     limited: 'PriceAI is limiting requests. Try again later.',
-    degraded: 'PriceAI is using fallback data. Prices and stock may be delayed.',
+    degraded: 'Showing fallback offers. Prices and stock may be delayed.',
     retry: 'Retry'
   },
 
