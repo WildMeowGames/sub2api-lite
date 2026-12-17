@@ -1023,11 +1023,9 @@ func TestBulkUpdateAccounts_RejectsProxyChangeOnShadow(t *testing.T) {
 	require.Equal(t, parentProxy, *repo.accounts[shadow.ID].ProxyID, "影子 proxy 必须保持继承母账号")
 }
 
-// TestForceOpenAIPrivacy_SkipsShadow 验证外审第4轮:影子隐私设置跳过(由母账号管理),
-// 早返不触碰任何依赖(svc 无 deps,若未守卫会 nil panic)。
-func TestForceOpenAIPrivacy_SkipsShadow(t *testing.T) {
+func TestSetOpenAITraining_RejectsShadow(t *testing.T) {
 	svc := &adminServiceImpl{}
 	pid := int64(1)
 	shadow := &Account{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeOAuth, ParentAccountID: &pid}
-	require.Equal(t, "", svc.ForceOpenAIPrivacy(context.Background(), shadow), "影子隐私设置应跳过")
+	require.Error(t, svc.SetOpenAITraining(context.Background(), shadow, true))
 }

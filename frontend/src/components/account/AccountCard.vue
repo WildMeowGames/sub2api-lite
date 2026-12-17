@@ -17,6 +17,10 @@
         <span class="h-1.5 w-1.5 rounded-full bg-current"></span>{{ status.text }}
       </button>
       <span class="min-w-0 truncate capitalize" :title="plan">{{ plan }}</span>
+      <span v-if="canSetTraining(account)" class="shrink-0 truncate text-[11px]"
+        :title="t('admin.accounts.trainingSharing') + ' · ' + t(trainingStatusKey(account.extra?.privacy_mode))">
+        {{ t(trainingStatusKey(account.extra?.privacy_mode)) }}
+      </span>
       <span class="ml-auto shrink-0 tabular-nums" :title="t('admin.accounts.columns.capacity')">
         <template v-if="account.extra?.concurrency_mode === 'fixed'">{{ zh ? '固定' : 'Fixed' }} {{ account.current_concurrency ?? 0 }}/{{ account.concurrency }}</template>
         <template v-else>{{ zh ? '自动并发' : 'Auto' }} {{ account.current_concurrency ?? 0 }}</template>
@@ -51,6 +55,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import type { AccountListItem, AccountUsageInfo, UsageProgress, WindowStats } from '@/types'
+import { canSetTraining, trainingStatusKey } from '@/utils/trainingSharing'
 import { formatDateTime } from '@/utils/format'
 
 const props = defineProps<{

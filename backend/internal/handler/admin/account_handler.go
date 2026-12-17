@@ -1078,8 +1078,6 @@ func (h *AccountHandler) Create(c *gin.Context) {
 		createdAccount = account
 		// Antigravity OAuth: 新账号直接设置隐私
 		h.adminService.ForceAntigravityPrivacy(ctx, account)
-		// OpenAI OAuth: 新账号直接设置隐私
-		h.adminService.ForceOpenAIPrivacy(ctx, account)
 		return h.buildAccountResponseWithRuntime(ctx, account), nil
 	})
 	if err != nil {
@@ -1671,6 +1669,11 @@ func (h *AccountHandler) ApplyOAuthCredentials(c *gin.Context) {
 		return
 	}
 
+	if existing.Platform == service.PlatformOpenAI {
+		// 兼容可能回传旧隐私状态的客户端。重新授权只更新身份资料。
+		delete(req.Extra, "privacy_mode")
+		delete(req.Extra, "training_allowed")
+	}
 	// 增量合并 Extra（JSONB key 级 merge，绝不覆盖 base_rpm / window_cost_limit /
 	// max_sessions / quota_* / privacy_mode 等持久化键）。
 	// best-effort：失败仅记日志；下方 ClearAccountError 会从 DB 重新读取最新 account，
@@ -2130,7 +2133,6 @@ func (h *AccountHandler) BatchCreate(c *gin.Context) {
 		results := make([]gin.H, 0, len(req.Accounts))
 		// 收集需要异步设置隐私的 OAuth 账号
 		var antigravityPrivacyAccounts []*service.Account
-		var openaiPrivacyAccounts []*service.Account
 
 		for _, item := range req.Accounts {
 			if item.RateMultiplier != nil && *item.RateMultiplier < 0 {
@@ -2187,8 +2189,6 @@ func (h *AccountHandler) BatchCreate(c *gin.Context) {
 				switch account.Platform {
 				case service.PlatformAntigravity:
 					antigravityPrivacyAccounts = append(antigravityPrivacyAccounts, account)
-				case service.PlatformOpenAI:
-					openaiPrivacyAccounts = append(openaiPrivacyAccounts, account)
 				}
 			}
 			// OpenAI APIKey 账号异步探测 /v1/responses 能力。
@@ -2218,21 +2218,6 @@ func (h *AccountHandler) BatchCreate(c *gin.Context) {
 				}
 			}()
 		}
-		if len(openaiPrivacyAccounts) > 0 {
-			accounts := openaiPrivacyAccounts
-			go func() {
-				defer func() {
-					if r := recover(); r != nil {
-						slog.Error("batch_create_openai_privacy_panic", "recover", r)
-					}
-				}()
-				bgCtx := context.Background()
-				for _, acc := range accounts {
-					adminSvc.ForceOpenAIPrivacy(bgCtx, acc)
-				}
-			}()
-		}
-
 		return gin.H{
 			"success": success,
 			"failed":  failed,
@@ -3215,7 +3200,21 @@ func (h *AccountHandler) SetPrivacy(c *gin.Context) {
 	var mode string
 	switch account.Platform {
 	case service.PlatformOpenAI:
-		mode = h.adminService.ForceOpenAIPrivacy(c.Request.Context(), account)
+		var req struct {
+			Allowed *bool `json:"training_allowed"`
+		}
+		if account.IsCredentialShadow() || c.ShouldBindJSON(&req) != nil || req.Allowed == nil {
+			response.BadRequest(c, "An OpenAI OAuth parent account and a boolean training_allowed are required")
+			return
+		}
+		if err := h.adminService.SetOpenAITraining(c.Request.Context(), account, *req.Allowed); err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		mode = service.PrivacyModeTrainingOff
+		if *req.Allowed {
+			mode = service.PrivacyModeTrainingOn
+		}
 	case service.PlatformAntigravity:
 		mode = h.adminService.ForceAntigravityPrivacy(c.Request.Context(), account)
 	default:
@@ -3226,15 +3225,13 @@ func (h *AccountHandler) SetPrivacy(c *gin.Context) {
 		response.BadRequest(c, "Cannot set privacy: missing access_token")
 		return
 	}
-	// 从 DB 重新读取以确保返回最新状态
 	updated, err := h.adminService.GetAccount(c.Request.Context(), accountID)
 	if err != nil {
-		// 隐私已设置成功但读取失败，回退到内存更新
-		if account.Extra == nil {
-			account.Extra = make(map[string]any)
-		}
-		account.Extra["privacy_mode"] = mode
-		response.Success(c, h.buildAccountResponseWithRuntime(c.Request.Context(), account))
+		response.ErrorFrom(c, err)
+		return
+	}
+	if updated == nil || updated.GetExtraString("privacy_mode") != mode {
+		response.Error(c, http.StatusConflict, "Could not confirm the saved setting")
 		return
 	}
 	response.Success(c, h.buildAccountResponseWithRuntime(c.Request.Context(), updated))

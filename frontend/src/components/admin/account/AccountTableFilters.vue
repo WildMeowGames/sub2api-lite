@@ -30,8 +30,10 @@ const sOpts = computed(() => [{ value: '', label: t('admin.accounts.allStatus') 
 const privacyOpts = computed(() => [
   { value: '', label: t('admin.accounts.allPrivacyModes') },
   { value: '__unset__', label: t('admin.accounts.privacyUnset') },
-  { value: 'training_off', label: 'Privacy' },
-  { value: 'training_set_cf_blocked', label: 'CF' },
-  { value: 'training_set_failed', label: 'Fail' }
+  { value: 'training_on', label: t('admin.accounts.trainingAllow') },
+  { value: 'training_off', label: t('admin.accounts.trainingDeny') },
+  { value: 'training_pending', label: t('admin.accounts.trainingPending') },
+  { value: 'training_set_cf_blocked', label: t('admin.accounts.trainingBlocked') },
+  { value: 'training_set_failed', label: t('admin.accounts.trainingFailed') }
 ])
 </script>

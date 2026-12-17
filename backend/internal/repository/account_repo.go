@@ -679,7 +679,9 @@ func lockAndMergeAccountProbeExtra(
 			extra -> 'opencode_go_usage_snapshot',
 			extra -> 'grok_observed_models',
 			extra -> 'upstream_model_metadata',
-			extra -> 'upstream_billing_group_sync_enabled'
+			extra -> 'upstream_billing_group_sync_enabled',
+			extra -> 'privacy_mode',
+			extra -> 'training_allowed'
 		FROM accounts
 		WHERE id = $1 AND deleted_at IS NULL
 		FOR NO KEY UPDATE
@@ -703,6 +705,8 @@ func lockAndMergeAccountProbeExtra(
 		currentEnabled                 []byte
 		currentRateSyncEnabled         []byte
 		currentGroupSyncEnabled        []byte
+		currentPrivacyMode             []byte
+		currentTrainingAllowed         []byte
 		currentSnapshot                []byte
 		currentOllamaSession           []byte
 		currentOllamaAutoRefresh       []byte
@@ -728,6 +732,8 @@ func lockAndMergeAccountProbeExtra(
 		&currentGrokObservedModels,
 		&currentUpstreamModelMetadata,
 		&currentGroupSyncEnabled,
+		&currentPrivacyMode,
+		&currentTrainingAllowed,
 	); err != nil {
 		return nil, err
 	}
@@ -736,6 +742,20 @@ func lockAndMergeAccountProbeExtra(
 	}
 
 	extra := copyJSONMap(normalizeJSONMap(account.Extra))
+	// 同步期间的重新授权和普通编辑可能带着旧快照，仅允许专用 UpdateExtra 更改共享设置。
+	if account.Platform == service.PlatformOpenAI {
+		for key, raw := range map[string][]byte{"privacy_mode": currentPrivacyMode, "training_allowed": currentTrainingAllowed} {
+			value, exists, err := decodeAccountExtraJSON(raw)
+			if err != nil {
+				return nil, err
+			}
+			if exists {
+				extra[key] = value
+			} else {
+				delete(extra, key)
+			}
+		}
+	}
 	for _, key := range []string{
 		service.UpstreamBillingProbeEnabledExtraKey,
 		service.UpstreamBillingRateSyncEnabledExtraKey,

@@ -204,6 +204,12 @@
               <AccountStatusIndicator :account="detail" @show-temp-unsched="handleShowTempUnsched" />
               <span class="font-mono text-xs text-gray-400">#{{ detail.id }}</span>
             </div>
+            <div v-if="canSetTraining(detail)" class="flex items-center justify-between gap-3">
+              <span>{{ t('admin.accounts.trainingSharing') }}</span>
+              <button class="text-primary-600 hover:underline dark:text-primary-400" @click="trainingAccount = detail">
+                {{ t(trainingStatusKey(detail.extra?.privacy_mode)) }}
+              </button>
+            </div>
             <p v-if="detail.error_message" class="break-words text-xs text-red-600 dark:text-red-400">{{ detail.error_message }}</p>
             <p v-if="accountDisplayEmail(detail)" class="break-all">{{ accountDisplayEmail(detail) }}</p>
             <p v-if="detail.notes" class="break-words text-gray-500 dark:text-gray-400">{{ detail.notes }}</p>
@@ -233,6 +239,8 @@
         </BaseDialog>
       <Pagination v-if="pagination.total > 0" :page="pagination.page" :total="pagination.total" :page-size="pagination.page_size" @update:page="handlePageChange" @update:pageSize="handlePageSizeChange" />
     </div>
+    <TrainingSharingDialog v-if="trainingAccount" :key="trainingAccount.id" :account="trainingAccount"
+      @updated="handleAccountUpdated" @close="trainingAccount = null" />
     <CreateAccountModal :show="showCreate" @close="showCreate = false" @created="handleAccountsCreated" />
     <EditAccountModal :show="showEdit" :account="edAcc" @close="showEdit = false" @updated="handleAccountUpdated" />
     <ReAuthAccountModal :show="showReAuth" :account="reAuthAcc" @close="closeReAuthModal" @reauthorized="handleAccountUpdated" />
@@ -269,6 +277,8 @@ import { adminAPI } from '@/api/admin'
 import { useTableLoader } from '@/composables/useTableLoader'
 import { useTableSelection } from '@/composables/useTableSelection'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import TrainingSharingDialog from '@/components/admin/account/TrainingSharingDialog.vue'
+import { canSetTraining, trainingStatusKey } from '@/utils/trainingSharing'
 import AccountCard from '@/components/account/AccountCard.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
@@ -306,6 +316,7 @@ const zh = computed(() => locale.value.startsWith('zh'))
 const appStore = useAppStore()
 
 const detailId = ref<number | null>(null)
+const trainingAccount = ref<AccountListItem | null>(null)
 const now = ref(Date.now())
 useIntervalFn(() => { now.value = Date.now() }, 15000)
 type AccountBulkEditTarget =
@@ -1014,6 +1025,7 @@ watch(accounts, (rows) => {
 const isAnyModalOpen = computed(() => {
   return (
     !!detail.value ||
+    !!trainingAccount.value ||
     showCreate.value ||
     showEdit.value ||
     showImportData.value ||
@@ -1042,6 +1054,7 @@ const inAutoRefreshSilentWindow = () => {
 const shouldReplaceAutoRefreshRow = (current: Account, next: Account) => {
   return (
     current.updated_at !== next.updated_at ||
+    current.extra?.privacy_mode !== next.extra?.privacy_mode ||
     current.current_concurrency !== next.current_concurrency ||
     current.current_window_cost !== next.current_window_cost ||
     current.active_sessions !== next.active_sessions ||
@@ -1131,6 +1144,20 @@ const refreshAccountsIncrementally = async () => {
     autoRefreshFetching.value = false
   }
 }
+
+// 新账号在后台同步共享选项。仅在本页有待同步记录时短暂刷新，避免逐账号轮询。
+watch(
+  () => accounts.value.filter(a => a.extra?.privacy_mode === 'training_pending').map(a => a.id).join(','),
+  (ids, _, onCleanup) => {
+    if (!ids) return
+    let attempts = 0
+    const timer = window.setInterval(() => {
+      if (++attempts >= 6) window.clearInterval(timer)
+      if (!document.hidden && !isAnyModalOpen.value && !loading.value) void refreshAccountsIncrementally()
+    }, 3000)
+    onCleanup(() => window.clearInterval(timer))
+  }
+)
 
 const handleManualRefresh = async () => {
   await Promise.all([load(), loadUpstreamBillingProbeGlobalState()])
@@ -1794,41 +1821,22 @@ const handleResetQuota = async (a: Account) => {
   }
 }
 
-const privacyResultMessageKey = (account: Account): { type: 'success' | 'error'; key: string } => {
-  const mode = typeof account.extra?.privacy_mode === 'string' ? account.extra.privacy_mode : ''
-  if (account.platform === 'openai') {
-    switch (mode) {
-      case 'training_off':
-        return { type: 'success', key: 'admin.accounts.privacyTrainingOff' }
-      case 'training_set_cf_blocked':
-        return { type: 'error', key: 'admin.accounts.privacyCfBlocked' }
-      default:
-        return { type: 'error', key: 'admin.accounts.privacyFailed' }
-    }
-  }
-  if (account.platform === 'antigravity') {
-    if (mode === 'privacy_set') {
-      return { type: 'success', key: 'admin.accounts.privacyAntigravitySet' }
-    }
-    return { type: 'error', key: 'admin.accounts.privacyAntigravityFailed' }
-  }
-  return { type: 'error', key: 'admin.accounts.privacyFailed' }
-}
-
 const handleSetPrivacy = async (a: Account) => {
+  if (canSetTraining(a)) {
+    trainingAccount.value = a
+    return
+  }
+  if (a.platform !== 'antigravity') return
   try {
     const updated = await adminAPI.accounts.setPrivacy(a.id)
-    patchAccountInList(updated)
-    enterAutoRefreshSilentWindow()
-    const result = privacyResultMessageKey(updated)
-    if (result.type === 'success') {
-      appStore.showSuccess(t(result.key))
+    handleAccountUpdated(updated)
+    if (updated.extra?.privacy_mode === 'privacy_set') {
+      appStore.showSuccess(t('admin.accounts.privacyAntigravitySet'))
     } else {
-      appStore.showError(t(result.key))
+      appStore.showError(t('admin.accounts.privacyAntigravityFailed'))
     }
-  } catch (error: any) {
-    console.error('Failed to set privacy:', error)
-    appStore.showError(error?.response?.data?.message || t('admin.accounts.privacyFailed'))
+  } catch {
+    appStore.showError(t('admin.accounts.privacyAntigravityFailed'))
   }
 }
 const handleCreateSparkShadow = (a: Account) => {

@@ -139,6 +139,9 @@
         </div>
       </div>
 
+      <TrainingSharingField v-if="form.platform === 'openai' && accountCategory === 'oauth-based'"
+        v-model="trainingAllowed" name="create-training" />
+
       <!-- 账号级自动停调阈值覆盖（可选）：留空/100 表示跟随系统平台阈值 -->
       <div
         v-if="supportsCreateSchedulingThresholdOverride"
@@ -1652,6 +1655,7 @@ import AccountConcurrencyFields from './AccountConcurrencyFields.vue'
 import Select from '@/components/common/Select.vue'
 import UpstreamRequestIdHeaderField from '@/components/account/UpstreamRequestIdHeaderField.vue'
 import UpstreamGroupSyncButton from '@/components/account/UpstreamGroupSyncButton.vue'
+import TrainingSharingField from '@/components/account/TrainingSharingField.vue'
 import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
 import {
   OPENAI_IMAGE_SIZE_TIERS,
@@ -1859,6 +1863,7 @@ const openaiPassthroughEnabled = ref(false)
 const openaiPassthroughModelFilterEnabled = ref(false)
 // OpenAI Codex namespace 工具摊平兼容开关（仅 OAuth），缺省关闭即原样保留
 const openaiFlattenNamespacesEnabled = ref(false)
+const trainingAllowed = ref(true)
 const openAILongContextBillingEnabled = ref(false)
 const openAIIgnoreDefaultServiceTierDowngradeEnabled = ref(false)
 watch(apiKeyBaseUrl, () => {
@@ -2373,6 +2378,7 @@ const resetForm = () => {
   openaiPassthroughEnabled.value = false
   openaiPassthroughModelFilterEnabled.value = false
   openaiFlattenNamespacesEnabled.value = false
+  trainingAllowed.value = true
   openAILongContextBillingEnabled.value = false
   openAILongContextBillingTouched.value = false
   openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
@@ -2404,6 +2410,7 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
 
   const extra: Record<string, unknown> = { ...(base || {}), concurrency_mode: concurrencyMode.value }
   if (accountCategory.value === 'oauth-based') {
+    extra.training_allowed = trainingAllowed.value
     extra.openai_oauth_responses_websockets_v2_mode = openaiOAuthResponsesWebSocketV2Mode.value
     extra.openai_oauth_responses_websockets_v2_enabled = isOpenAIWSModeEnabled(openaiOAuthResponsesWebSocketV2Mode.value)
   } else if (accountCategory.value === 'apikey') {

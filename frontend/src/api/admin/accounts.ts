@@ -868,13 +868,10 @@ export async function batchRefresh(accountIds: number[]): Promise<BatchOperation
   return data
 }
 
-/**
- * Set privacy for an Antigravity OAuth account
- * @param id - Account ID
- * @returns Updated account
- */
-export async function setPrivacy(id: number): Promise<Account> {
-  const { data } = await apiClient.post<Account>(`/admin/accounts/${id}/set-privacy`)
+// 旧版 Antigravity 调用不带请求体，OpenAI 必须明确传入布尔值。
+export async function setPrivacy(id: number, trainingAllowed?: boolean): Promise<Account> {
+  const body = trainingAllowed === undefined ? undefined : { training_allowed: trainingAllowed }
+  const { data } = await apiClient.post<Account>(`/admin/accounts/${id}/set-privacy`, body)
   return data
 }
 

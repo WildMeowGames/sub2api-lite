@@ -2,8 +2,11 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,29 +20,23 @@ type PrivacyClientFactory func(proxyURL string) (*req.Client, error)
 const (
 	openAISettingsURL = "https://chatgpt.com/backend-api/settings/account_user_setting"
 
+	PrivacyModeTrainingOn  = "training_on"
+	PrivacyModePending     = "training_pending"
 	PrivacyModeTrainingOff = "training_off"
 	PrivacyModeFailed      = "training_set_failed"
 	PrivacyModeCFBlocked   = "training_set_cf_blocked"
 )
 
-func shouldSkipOpenAIPrivacyEnsure(extra map[string]any) bool {
-	if extra == nil {
-		return false
+func trainingMode(allowed bool) string {
+	if allowed {
+		return PrivacyModeTrainingOn
 	}
-	raw, ok := extra["privacy_mode"]
-	if !ok {
-		return false
-	}
-	mode, _ := raw.(string)
-	mode = strings.TrimSpace(mode)
-	return mode != PrivacyModeFailed && mode != PrivacyModeCFBlocked
+	return PrivacyModeTrainingOff
 }
 
-// disableOpenAITraining calls ChatGPT settings API to turn off "Improve the model for everyone".
-// Returns privacy_mode value: "training_off" on success, "cf_blocked" / "failed" on failure.
-func disableOpenAITraining(ctx context.Context, clientFactory PrivacyClientFactory, accessToken, proxyURL string) string {
+func setOpenAITraining(ctx context.Context, clientFactory PrivacyClientFactory, accessToken, proxyURL string, allowed bool) string {
 	if accessToken == "" || clientFactory == nil {
-		return ""
+		return PrivacyModeFailed
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -61,7 +58,7 @@ func disableOpenAITraining(ctx context.Context, clientFactory PrivacyClientFacto
 		SetHeader("sec-fetch-site", "same-origin").
 		SetHeader("sec-fetch-dest", "empty").
 		SetQueryParam("feature", "training_allowed").
-		SetQueryParam("value", "false").
+		SetQueryParam("value", strconv.FormatBool(allowed)).
 		Patch(openAISettingsURL)
 
 	if err != nil {
@@ -69,21 +66,50 @@ func disableOpenAITraining(ctx context.Context, clientFactory PrivacyClientFacto
 		return PrivacyModeFailed
 	}
 
-	if resp.StatusCode == 403 || resp.StatusCode == 503 {
-		body := resp.String()
-		if isCloudflareChallengeResponse(resp.Header.Get("cf-mitigated"), body) {
-			slog.Warn("openai_privacy_cf_blocked", "status", resp.StatusCode)
-			return PrivacyModeCFBlocked
-		}
+	if strings.EqualFold(resp.Header.Get("cf-mitigated"), "challenge") ||
+		((resp.StatusCode == 403 || resp.StatusCode == 503) && isCloudflareChallengeResponse("", resp.String())) {
+		return PrivacyModeCFBlocked
 	}
-
-	if !resp.IsSuccessState() {
-		slog.Warn("openai_privacy_failed", "status", resp.StatusCode, "body", truncate(resp.String(), 200))
+	if !resp.IsSuccessState() || (resp.StatusCode != http.StatusNoContent && !trainingChangeConfirmed(resp.Bytes(), allowed)) {
+		slog.Warn("openai_privacy_unconfirmed", "status", resp.StatusCode)
 		return PrivacyModeFailed
 	}
+	return trainingMode(allowed)
+}
 
-	slog.Info("openai_privacy_training_disabled")
-	return PrivacyModeTrainingOff
+// 登录页、拦截页和业务错误也可能返回 HTTP 200。只认可明确的成功或匹配的回显。
+func trainingChangeConfirmed(body []byte, allowed bool) bool {
+	var result map[string]any
+	if json.Unmarshal(body, &result) != nil || result == nil {
+		return false
+	}
+	confirmed := false
+	for _, key := range []string{"error", "errors", "detail"} {
+		if v := result[key]; v != nil && v != false && v != "" {
+			return false
+		}
+	}
+	if ok, present := result["success"]; present {
+		if ok != true {
+			return false
+		}
+		confirmed = true
+	}
+	if status, present := result["status"]; present {
+		if status != "success" && status != "ok" {
+			return false
+		}
+		confirmed = true
+	}
+	for _, key := range []string{"training_allowed", "value"} {
+		if value, present := result[key]; present {
+			if value != allowed && value != strconv.FormatBool(allowed) {
+				return false
+			}
+			confirmed = true
+		}
+	}
+	return confirmed
 }
 
 // isCloudflareChallengeResponse 判断 chatgpt.com 返回的是否为 Cloudflare 质询/拦截页。

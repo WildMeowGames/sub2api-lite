@@ -21,7 +21,6 @@ func TestAdminService_EnsureOpenAIPrivacy_RetriesNonSuccessModes(t *testing.T) {
 
 			privacyCalls := 0
 			svc := &adminServiceImpl{
-				accountRepo: &mockAccountRepoForGemini{},
 				privacyClientFactory: func(proxyURL string) (*req.Client, error) {
 					privacyCalls++
 					return nil, errors.New("factory failed")
@@ -40,6 +39,7 @@ func TestAdminService_EnsureOpenAIPrivacy_RetriesNonSuccessModes(t *testing.T) {
 				},
 			}
 
+			svc.accountRepo = &mockAccountRepoForGemini{accountsByID: map[int64]*Account{account.ID: account}}
 			got := svc.EnsureOpenAIPrivacy(context.Background(), account)
 
 			require.Equal(t, PrivacyModeFailed, got)
@@ -81,6 +81,7 @@ func TestTokenRefreshService_ensureOpenAIPrivacy_RetriesNonSuccessModes(t *testi
 				},
 			}
 
+			service.accountRepo = &mockAccountRepoForGemini{accountsByID: map[int64]*Account{account.ID: account}}
 			service.ensureOpenAIPrivacy(context.Background(), account)
 
 			require.Equal(t, 1, privacyCalls)
