@@ -68,17 +68,17 @@
             </a>
             <template v-else>{{ shop.name }}</template>
           </h3>
+          <button v-if="shop.offers.length > 1" class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-gray-100 px-2 py-1 text-xs text-gray-600 hover:text-primary-700 dark:bg-dark-700 dark:text-gray-200"
+            :aria-expanded="expanded.has(shop.id)" @click="toggleShopFlag(expanded, shop.id)">
+            {{ expanded.has(shop.id) ? t('common.collapse') : t('procurement.seeAll', { count: shop.offers.length }) }}
+            <Icon :name="expanded.has(shop.id) ? 'chevronUp' : 'chevronDown'" size="xs" />
+          </button>
           <button type="button" class="shop-action hover:text-rose-600" :aria-pressed="blocked.has(shop.id)"
             :class="blocked.has(shop.id) ? 'bg-gray-200 text-gray-800 dark:bg-dark-600 dark:text-gray-100' : 'text-gray-400'"
             :aria-label="t(blocked.has(shop.id) ? 'procurement.unblock' : 'procurement.block', { name: shop.name })"
             :title="t(blocked.has(shop.id) ? 'procurement.unblock' : 'procurement.block', { name: shop.name })"
             @click="toggleShopFlag(blocked, shop.id)">
             <Icon name="ban" size="sm" :stroke-width="blocked.has(shop.id) ? 2.5 : 1.7" />
-          </button>
-          <button v-if="shop.offers.length > 1" class="inline-flex items-center gap-1 rounded-lg bg-gray-100 px-2 py-1 text-xs text-gray-600 hover:text-primary-700 dark:bg-dark-700 dark:text-gray-200"
-            :aria-expanded="expanded.has(shop.id)" @click="toggleShopFlag(expanded, shop.id)">
-            {{ expanded.has(shop.id) ? t('common.collapse') : t('procurement.seeAll', { count: shop.offers.length }) }}
-            <Icon :name="expanded.has(shop.id) ? 'chevronUp' : 'chevronDown'" size="xs" />
           </button>
         </header>
 
