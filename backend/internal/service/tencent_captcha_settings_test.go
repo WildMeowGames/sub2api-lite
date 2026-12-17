@@ -33,7 +33,7 @@ func TestSettingService_ParseSettingsMasksTencentCaptchaCredentials(t *testing.T
 	require.Equal(t, "cloud-secret-key", settings.TencentCaptchaCloudSecretKey)
 }
 
-func TestSettingService_GetPublicSettingsExposesOnlyTencentCaptchaAppID(t *testing.T) {
+func TestSettingService_PersonalConsoleDoesNotExposeTencentCaptcha(t *testing.T) {
 	svc := NewSettingService(&settingPublicRepoStub{values: map[string]string{
 		SettingKeyTencentCaptchaEnabled:        "true",
 		SettingKeyTencentCaptchaAppID:          "123456789",
@@ -45,10 +45,9 @@ func TestSettingService_GetPublicSettingsExposesOnlyTencentCaptchaAppID(t *testi
 
 	settings, err := svc.GetPublicSettings(context.Background())
 	require.NoError(t, err)
-	require.True(t, settings.TencentCaptchaEnabled)
-	require.Equal(t, "123456789", settings.TencentCaptchaAppID)
-	// 站点必须原样公开下发：前端据此决定加载哪个站点的 SDK 脚本与构造函数形态。
-	require.Equal(t, TencentCaptchaRegionINTL, settings.TencentCaptchaRegion)
+	require.False(t, settings.TencentCaptchaEnabled)
+	require.Empty(t, settings.TencentCaptchaAppID)
+	require.Empty(t, settings.TencentCaptchaRegion)
 
 	raw, err := json.Marshal(settings)
 	require.NoError(t, err)

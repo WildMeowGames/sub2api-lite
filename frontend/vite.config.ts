@@ -80,7 +80,7 @@ function injectPublicSettings(backendUrl: string): Plugin {
 export default defineConfig(({ mode }) => {
   // 加载环境变量
   const env = loadEnv(mode, process.cwd(), '')
-  const backendUrl = env.VITE_DEV_PROXY_TARGET || 'http://localhost:8080'
+  const backendUrl = env.VITE_DEV_PROXY_TARGET || 'http://127.0.0.1:8081'
   const devPort = Number(env.VITE_DEV_PORT || 3000)
 
   return {
@@ -151,21 +151,31 @@ export default defineConfig(({ mode }) => {
     }
   },
     server: {
-      host: '0.0.0.0',
+      host: '127.0.0.1',
+      strictPort: true,
+      cors: false,
       port: devPort,
       proxy: {
         '/api': {
           target: backendUrl,
-          changeOrigin: true
+          changeOrigin: true,
+          ws: true,
+          // Rewrite only a same-origin dev request. Reject other sites at the backend.
+          configure(proxy) {
+            const rewrite = (out: import('http').ClientRequest, req: import('http').IncomingMessage) => {
+              const origin = req.headers.origin
+              if (origin === 'http://127.0.0.1:' + devPort && origin === 'http://' + req.headers.host) {
+                out.setHeader('origin', new URL(backendUrl).origin)
+              }
+            }
+            proxy.on('proxyReq', rewrite)
+            proxy.on('proxyReqWs', rewrite)
+          }
         },
         '/v1': {
           target: backendUrl,
           changeOrigin: true
         },
-        '/setup': {
-          target: backendUrl,
-          changeOrigin: true
-        }
       }
     }
   }

@@ -31,6 +31,11 @@ function initThemeClass() {
 }
 
 async function bootstrap() {
+  // Drop credentials left by an earlier web build on this origin.
+  for (const key of ['auth_token', 'auth_user', 'refresh_token', 'token_expires_at', 'pending_auth_session']) {
+    localStorage.removeItem(key)
+  }
+  sessionStorage.removeItem('auth_expired')
   // Apply theme class globally before app mount to keep all routes consistent.
   initThemeClass()
   initIOSViewportZoomFix()

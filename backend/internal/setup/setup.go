@@ -434,33 +434,20 @@ func bootstrapAdminUser(ctx context.Context, db *sql.DB, cfg *SetupConfig) (bool
 		return false, decision.reason, nil
 	}
 
-	emailGenerated, passwordGenerated, err := prepareAdminCredentials(&cfg.Admin)
-	if err != nil {
-		return false, "", err
-	}
-	if emailGenerated {
-		fmt.Printf("Generated admin email (login username): %s\n", cfg.Admin.Email)
-	}
-	if passwordGenerated {
-		fmt.Printf("Generated admin password (one-time): %s\n", cfg.Admin.Password)
-		fmt.Println("IMPORTANT: Save this password! It will not be shown again.")
-	}
-
+	// A stable database owner keeps key and usage foreign keys intact. "!"
+	// cannot match a bcrypt hash, and Lite has no sign-in endpoints.
 	admin := &service.User{
-		Email:       cfg.Admin.Email,
-		Role:        service.RoleAdmin,
-		Status:      service.StatusActive,
-		Balance:     0,
-		Concurrency: setupDefaultAdminConcurrency(),
-		CreatedAt:   time.Now(),
-		UpdatedAt:   time.Now(),
+		Email:        "local@lite.invalid",
+		PasswordHash: "!",
+		Role:         service.RoleAdmin,
+		Status:       service.StatusActive,
+		Balance:      0,
+		Concurrency:  setupDefaultAdminConcurrency(),
+		CreatedAt:    time.Now(),
+		UpdatedAt:    time.Now(),
 	}
 
-	if err := admin.SetPassword(cfg.Admin.Password); err != nil {
-		return false, "", err
-	}
-
-	_, err = db.ExecContext(
+	_, err := db.ExecContext(
 		ctx,
 		`INSERT INTO users (email, password_hash, role, balance, concurrency, status, created_at, updated_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
@@ -642,10 +629,6 @@ func AutoSetupFromEnv() error {
 			DB:        getEnvIntOrDefault("REDIS_DB", 0),
 			EnableTLS: getEnvOrDefault("REDIS_ENABLE_TLS", "false") == "true",
 		},
-		Admin: AdminConfig{
-			Email:    getEnvOrDefault("ADMIN_EMAIL", ""),
-			Password: getEnvOrDefault("ADMIN_PASSWORD", ""),
-		},
 		Server: ServerConfig{
 			Host: getEnvOrDefault("SERVER_HOST", "0.0.0.0"),
 			Port: getEnvIntOrDefault("SERVER_PORT", 8080),
@@ -690,23 +673,9 @@ func AutoSetupFromEnv() error {
 	}
 	logger.LegacyPrintf("setup", "%s", "Database initialized successfully")
 
-	// Create admin user
-	logger.LegacyPrintf("setup", "%s", "Creating admin user...")
-	created, reason, err := createAdminUser(cfg)
-	if err != nil {
-		return fmt.Errorf("admin user creation failed: %w", err)
-	}
-	if created {
-		logger.LegacyPrintf("setup", "Admin user created: %s", cfg.Admin.Email)
-	} else {
-		switch reason {
-		case adminBootstrapReasonAdminExists:
-			logger.LegacyPrintf("setup", "%s", "Admin user already exists, skipping admin bootstrap")
-		case adminBootstrapReasonUsersExistWithoutAdmin:
-			logger.LegacyPrintf("setup", "%s", "Database already has user data; skipping auto admin bootstrap to avoid password overwrite")
-		default:
-			logger.LegacyPrintf("setup", "%s", "Admin bootstrap skipped")
-		}
+	// Lite creates one database owner without a login.
+	if _, _, err := createAdminUser(cfg); err != nil {
+		return fmt.Errorf("local workspace initialization failed: %w", err)
 	}
 
 	// Write config file

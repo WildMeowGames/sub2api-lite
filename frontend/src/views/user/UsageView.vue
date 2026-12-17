@@ -34,10 +34,7 @@
             :loading="modelStatsLoading"
             :show-source-toggle="false"
             :show-metric-toggle="true"
-            :enable-breakdown="false"
             :show-account-cost="false"
-            :start-date="startDate"
-            :end-date="endDate"
           />
           <GroupDistributionChart
             v-model:metric="groupDistributionMetric"

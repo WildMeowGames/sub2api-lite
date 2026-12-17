@@ -163,7 +163,7 @@ export default {
 
   // Navigation
   nav: {
-    dashboard: 'Dashboard',
+    dashboard: 'Home',
     announcements: 'Announcements',
     apiKeys: 'API Keys',
     batchImage: 'Batch Images',

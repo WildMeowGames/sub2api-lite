@@ -90,9 +90,6 @@ func (h *DashboardHandler) GetStats(c *gin.Context) {
 
 	response.Success(c, gin.H{
 		// 用户统计
-		"total_users":     stats.TotalUsers,
-		"today_new_users": stats.TodayNewUsers,
-		"active_users":    stats.ActiveUsers,
 
 		// API Key 统计
 		"total_api_keys":  stats.TotalAPIKeys,
@@ -134,9 +131,8 @@ func (h *DashboardHandler) GetStats(c *gin.Context) {
 		"tpm": stats.Tpm,
 
 		// 预聚合新鲜度
-		"hourly_active_users": stats.HourlyActiveUsers,
-		"stats_updated_at":    stats.StatsUpdatedAt,
-		"stats_stale":         stats.StatsStale,
+		"stats_updated_at": stats.StatsUpdatedAt,
+		"stats_stale":      stats.StatsStale,
 	})
 }
 

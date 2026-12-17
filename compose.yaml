@@ -1,0 +1,100 @@
+name: sub2api-lite-personal
+services:
+  app:
+    build:
+      context: .
+      args:
+        VERSION: "0.2.30-lite"
+    # Only the default bridge gateway may forward this loopback-bound port.
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        export LITE_LOCAL_PEER="$$(ip -4 route show default | awk 'NR == 1 { print $$3 }')"
+        test -n "$$LITE_LOCAL_PEER"
+        exec /app/sub2api
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:${LITE_PORT:-8081}:8080"
+    volumes:
+      - app_data:/app/data
+    environment:
+      AUTO_SETUP: "true"
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: "8080"
+      SERVER_MODE: release
+      RUN_MODE: simple
+      DATABASE_HOST: postgres
+      DATABASE_PORT: "5432"
+      DATABASE_USER: lite
+      DATABASE_DBNAME: lite
+      DATABASE_PASSWORD: ${LITE_POSTGRES_PASSWORD:?Missing Lite DB password}
+      DATABASE_SSLMODE: disable
+      DATABASE_MAX_OPEN_CONNS: "30"
+      DATABASE_MAX_IDLE_CONNS: "5"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${LITE_REDIS_PASSWORD:?Missing Lite cache password}
+      REDIS_DB: "0"
+      JWT_SECRET: ${LITE_JWT_SECRET:?Missing Lite JWT secret}
+      TOTP_ENCRYPTION_KEY: ${LITE_TOTP_KEY:?Missing Lite TOTP key}
+      TZ: Asia/Singapore
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [data, outbound]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "5", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      start_period: 100s
+      interval: 10s
+      timeout: 6s
+      retries: 5
+
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: lite
+      POSTGRES_USER: lite
+      POSTGRES_PASSWORD: ${LITE_POSTGRES_PASSWORD:?Missing Lite DB password}
+      PGDATA: /var/lib/postgresql/18/docker
+      TZ: Asia/Singapore
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lite -d lite && psql -U lite -d lite -Atqc 'SELECT 1' >/dev/null"]
+      start_period: 45s
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--requirepass", "${LITE_REDIS_PASSWORD:?Missing Lite cache password}"]
+    environment:
+      REDISCLI_AUTH: ${LITE_REDIS_PASSWORD:?Missing Lite cache password}
+      TZ: Asia/Singapore
+    volumes:
+      - redis_data:/data
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+networks:
+  data:
+    internal: true
+  outbound:
+    driver: bridge
+volumes:
+  app_data:
+  postgres_data:
+  redis_data:

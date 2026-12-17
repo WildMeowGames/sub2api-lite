@@ -163,7 +163,7 @@ export default {
 
   // Navigation
   nav: {
-    dashboard: '仪表盘',
+    dashboard: '主页',
     announcements: '公告',
     apiKeys: 'API 密钥',
     batchImage: '批量生图',

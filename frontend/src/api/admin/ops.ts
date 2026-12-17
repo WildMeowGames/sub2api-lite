@@ -333,22 +333,6 @@ export interface OpsConcurrencyStatsResponse {
   timestamp?: string
 }
 
-export interface UserConcurrencyInfo {
-  user_id: number
-  user_email: string
-  username: string
-  current_in_use: number
-  max_capacity: number
-  load_percentage: number
-  waiting_in_queue: number
-}
-
-export interface OpsUserConcurrencyStatsResponse {
-  enabled: boolean
-  user: Record<string, UserConcurrencyInfo>
-  timestamp?: string
-}
-
 export async function getConcurrencyStats(platform?: string, groupId?: number | null): Promise<OpsConcurrencyStatsResponse> {
   const params: Record<string, any> = {}
   if (platform) {
@@ -359,11 +343,6 @@ export async function getConcurrencyStats(platform?: string, groupId?: number | 
   }
 
   const { data } = await apiClient.get<OpsConcurrencyStatsResponse>('/admin/ops/concurrency', { params })
-  return data
-}
-
-export async function getUserConcurrencyStats(): Promise<OpsUserConcurrencyStatsResponse> {
-  const { data } = await apiClient.get<OpsUserConcurrencyStatsResponse>('/admin/ops/user-concurrency')
   return data
 }
 
@@ -465,12 +444,9 @@ export async function getRealtimeTrafficSummary(
 /**
  * Subscribe to realtime QPS updates via WebSocket.
  *
- * Note: browsers cannot set Authorization headers for WebSockets.
- * We authenticate via Sec-WebSocket-Protocol using a prefixed token item:
- *   ["sub2api-admin", "jwt.<token>"]
+ * The local console guard also verifies the WebSocket origin.
  */
 export interface SubscribeQPSOptions {
-  token?: string | null
   onOpen?: () => void
   onClose?: (event: CloseEvent) => void
   onError?: (event: Event) => void
@@ -609,14 +585,7 @@ export function subscribeQPS(onMessage: (data: any) => void, options: SubscribeQ
       ? new URL(`${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${wsBaseUrl}/api/v1/admin/ops/ws/qps`)
       : new URL(buildGatewayUrl('/api/v1/admin/ops/ws/qps').replace(/^http/, 'ws'))
 
-    // Do NOT put admin JWT in the URL query string (it can leak via access logs, proxies, etc).
-    // Browsers cannot set Authorization headers for WebSockets, so we pass the token via
-    // Sec-WebSocket-Protocol (subprotocol list): ["sub2api-admin", "jwt.<token>"].
-    const rawToken = String(options.token ?? localStorage.getItem('auth_token') ?? '').trim()
-    const protocols: string[] = [OPS_WS_BASE_PROTOCOL]
-    if (rawToken) protocols.push(`jwt.${rawToken}`)
-
-    ws = new WebSocket(wsURL.toString(), protocols)
+    ws = new WebSocket(wsURL.toString(), [OPS_WS_BASE_PROTOCOL])
 
     ws.onopen = () => {
       reconnectAttempts = 0
@@ -1327,7 +1296,6 @@ export const opsAPI = {
   getErrorDistribution,
   getOpenAITokenStats,
   getConcurrencyStats,
-  getUserConcurrencyStats,
   getAccountAvailabilityStats,
   getRealtimeTrafficSummary,
   subscribeQPS,

@@ -566,28 +566,7 @@ func TestBootstrapAdminUserSkipsValidationWhenNotCreating(t *testing.T) {
 	}
 }
 
-func TestBootstrapAdminUserRejectsWeakPasswordWithoutInsert(t *testing.T) {
-	t.Parallel()
-
-	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("sqlmock.New() error = %v", err)
-	}
-	defer func() { _ = db.Close() }()
-	expectAdminBootstrapCounts(mock, 0, 0)
-
-	cfg := &SetupConfig{Admin: AdminConfig{Password: "123456"}}
-	created, _, err := bootstrapAdminUser(context.Background(), db, cfg)
-	if err == nil || created || !strings.Contains(err.Error(), "invalid admin password") {
-		t.Fatalf("bootstrapAdminUser() = (%v, %v), want invalid admin password error", created, err)
-	}
-	// 未设置 INSERT 期望：若发生插入，sqlmock 会返回非预期调用错误，上面的错误断言即失败。
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("unexpected database interaction: %v", err)
-	}
-}
-
-func TestBootstrapAdminUserCreatesAdminWithGeneratedCredentials(t *testing.T) {
+func TestBootstrapCreatesNonLoginOwnerAndIgnoresLegacyCredentials(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
@@ -598,21 +577,15 @@ func TestBootstrapAdminUserCreatesAdminWithGeneratedCredentials(t *testing.T) {
 	expectAdminBootstrapCounts(mock, 0, 0)
 	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO users")).
 		WithArgs(
-			sqlmock.AnyArg(), sqlmock.AnyArg(), service.RoleAdmin, sqlmock.AnyArg(),
+			"local@lite.invalid", "!", service.RoleAdmin, sqlmock.AnyArg(),
 			sqlmock.AnyArg(), service.StatusActive, sqlmock.AnyArg(), sqlmock.AnyArg(),
 		).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 
-	cfg := &SetupConfig{}
+	cfg := &SetupConfig{Admin: AdminConfig{Email: "ignored@example.invalid", Password: "ignored"}}
 	created, reason, err := bootstrapAdminUser(context.Background(), db, cfg)
 	if err != nil || !created || reason != adminBootstrapReasonEmptyDatabase {
 		t.Fatalf("bootstrapAdminUser() = (%v, %q, %v), want (true, %q, nil)", created, reason, err, adminBootstrapReasonEmptyDatabase)
-	}
-	if !regexp.MustCompile(`^admin-[0-9a-f]{12}@sub2api\.local$`).MatchString(cfg.Admin.Email) {
-		t.Fatalf("admin email = %q, want generated admin-<12 hex>@sub2api.local", cfg.Admin.Email)
-	}
-	if len(cfg.Admin.Password) != 32 {
-		t.Fatalf("admin password length = %d, want generated 32", len(cfg.Admin.Password))
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("database expectations not met: %v", err)

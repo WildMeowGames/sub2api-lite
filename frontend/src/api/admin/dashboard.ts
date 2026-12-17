@@ -10,15 +10,13 @@ import type {
   ModelStat,
   GroupStat,
   ApiKeyUsageTrendPoint,
-  UserUsageTrendPoint,
-  UserSpendingRankingResponse,
   UserBreakdownItem,
   UsageRequestType
 } from '@/types'
 
 /**
  * Get dashboard statistics
- * @returns Dashboard statistics including users, keys, accounts, and token usage
+ * @returns Dashboard statistics including keys, accounts, and token usage
  */
 export async function getStats(): Promise<DashboardStats> {
   const { data } = await apiClient.get<DashboardStats>('/admin/dashboard/stats')
@@ -134,8 +132,6 @@ export interface DashboardSnapshotV2Params extends TrendParams {
   include_trend?: boolean
   include_model_stats?: boolean
   include_group_stats?: boolean
-  include_users_trend?: boolean
-  users_trend_limit?: number
 }
 
 export interface DashboardSnapshotV2Stats extends DashboardStats {
@@ -151,7 +147,6 @@ export interface DashboardSnapshotV2Response {
   trend?: TrendDataPoint[]
   models?: ModelStat[]
   groups?: GroupStat[]
-  users_trend?: UserUsageTrendPoint[]
 }
 
 /**
@@ -233,76 +228,10 @@ export async function getApiKeyUsageTrend(
   return data
 }
 
-export interface UserTrendParams extends TrendParams {
-  limit?: number
-  metric?: 'tokens' | 'actual_cost'
-}
-
-export interface UserTrendResponse {
-  trend: UserUsageTrendPoint[]
-  start_date: string
-  end_date: string
-  granularity: string
-}
-
-export interface UserSpendingRankingParams
-  extends Pick<TrendParams, 'start_date' | 'end_date'> {
-  limit?: number
-}
-
-/**
- * Get user usage trend data
- * @param params - Query parameters for filtering
- * @returns User usage trend data
- */
-export async function getUserUsageTrend(params?: UserTrendParams): Promise<UserTrendResponse> {
-  const { data } = await apiClient.get<UserTrendResponse>('/admin/dashboard/users-trend', {
-    params
-  })
-  return data
-}
-
-/**
- * Get user spending ranking data
- * @param params - Query parameters for filtering
- * @returns User spending ranking data
- */
-export async function getUserSpendingRanking(
-  params?: UserSpendingRankingParams
-): Promise<UserSpendingRankingResponse> {
-  const { data } = await apiClient.get<UserSpendingRankingResponse>('/admin/dashboard/users-ranking', {
-    params
-  })
-  return data
-}
-
 export interface PlatformUsage {
   platform: string
   today_actual_cost: number
   total_actual_cost: number
-}
-
-export interface BatchUserUsageStats {
-  user_id: number
-  today_actual_cost: number
-  total_actual_cost: number
-  by_platform?: PlatformUsage[]
-}
-
-export interface BatchUsersUsageResponse {
-  stats: Record<string, BatchUserUsageStats>
-}
-
-/**
- * Get batch usage stats for multiple users
- * @param userIds - Array of user IDs
- * @returns Usage stats map keyed by user ID
- */
-export async function getBatchUsersUsage(userIds: number[]): Promise<BatchUsersUsageResponse> {
-  const { data } = await apiClient.post<BatchUsersUsageResponse>('/admin/dashboard/users-usage', {
-    user_ids: userIds
-  })
-  return data
 }
 
 export interface BatchApiKeyUsageStats {
@@ -340,9 +269,6 @@ export const dashboardAPI = {
   getGroupStats,
   getSnapshotV2,
   getApiKeyUsageTrend,
-  getUserUsageTrend,
-  getUserSpendingRanking,
-  getBatchUsersUsage,
   getBatchApiKeysUsage
 }
 
