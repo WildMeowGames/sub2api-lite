@@ -1233,6 +1233,12 @@ func (s *OpenAIGatewayService) SelectAccountWithLoadAwareness(ctx context.Contex
 	// 分组利润控制：legacy 公共入口同样装门，保证不经
 	// selectAccountWithScheduler 的调用方也无法绕过利润准入。
 	ctx = s.withOpenAIProfitControlGate(ctx, groupID)
+	if result, _, handled, err := s.selectAutomaticConcurrency(ctx, OpenAIAccountScheduleRequest{
+		GroupID: groupID, Platform: PlatformOpenAI, SessionHash: sessionHash, RequestedModel: requestedModel,
+		ExcludedIDs: excludedIDs, RequiredTransport: OpenAIUpstreamTransportAny,
+	}); handled {
+		return result, err
+	}
 	return s.selectAccountWithLoadAwareness(ctx, groupID, PlatformOpenAI, sessionHash, requestedModel, excludedIDs, false, "", true, OpenAIUpstreamTransportAny)
 }
 

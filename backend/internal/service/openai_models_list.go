@@ -48,7 +48,7 @@ func (s *OpenAIGatewayService) FetchOpenAIModelsList(ctx context.Context, accoun
 		url: req.URL.String(), headers: req.Header,
 		proxyURL: upstreamModelsProxyURL(account), accountID: account.ID,
 		credentialAccountID: credentialAccount.ID, credentialAccount: credentialAccount,
-		accountConcurrency: account.Concurrency, useAPIKeyUpstream: true,
+		accountConcurrency: account.ConcurrencyLimit(), useAPIKeyUpstream: true,
 		standardModelsList: true,
 	}
 	response, err := s.fetchCachedOpenAIModels(ctx, request, func(fetchCtx context.Context, etag string) (*OpenAIModelsResponse, error) {

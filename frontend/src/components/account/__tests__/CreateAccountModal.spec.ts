@@ -216,6 +216,12 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it('defaults new accounts to automatic concurrency', async () => {
+    const wrapper = await submitApiKeyAccount('openai')
+    expect(createAccountMock.mock.calls[0][0].extra.concurrency_mode).toBe('auto')
+    wrapper.unmount()
+  })
+
   it('offers OpenAI without a provider selector and restores the API endpoint on reopen', async () => {
     const wrapper = mountModal()
     expect(wrapper.find('[data-tour="account-form-platform"]').exists()).toBe(false)

@@ -1065,7 +1065,7 @@ func (s *OpenAIGatewayService) doOpenAIVideoDirectHTTP(
 			}
 		}
 	}
-	resp, err := s.httpUpstream.Do(req, proxyURL, account.ID, account.Concurrency)
+	resp, err := s.httpUpstream.Do(req, proxyURL, account.ID, account.ConcurrencyLimit())
 	if err != nil {
 		return nil, err
 	}

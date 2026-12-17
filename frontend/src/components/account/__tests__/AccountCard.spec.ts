@@ -18,6 +18,16 @@ function mountCard() {
 }
 
 describe('personal account card', () => {
+  it('shows actual automatic concurrency and only shows a limit for fixed mode', async () => {
+    const card = mountCard()
+    const account = { ...card.props('account'), current_concurrency: 6, concurrency: 10 }
+    await card.setProps({ account })
+    expect(card.text()).toContain('自动并发 6')
+    expect(card.text()).not.toContain('6/10')
+    await card.setProps({ account: { ...account, extra: { concurrency_mode: 'fixed' } } })
+    expect(card.text()).toContain('固定 6/10')
+  })
+
   it('keeps unknown usage distinct from a zero reading', () => {
     const card = mountCard()
     expect(card.text()).toContain('30%')

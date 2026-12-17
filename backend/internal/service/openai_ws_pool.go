@@ -2231,6 +2231,9 @@ func (p *openAIWSConnPool) effectiveMaxConnsByAccount(account *Account) int {
 	if hardCap <= 0 {
 		return 0
 	}
+	if account.AutomaticConcurrency() {
+		return hardCap
+	}
 	if p.modeRouterV2Enabled() && account != nil && account.Concurrency <= 0 {
 		return 0
 	}

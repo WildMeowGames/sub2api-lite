@@ -1954,11 +1954,10 @@
 
       <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div>
-          <label class="input-label">{{ t('admin.accounts.concurrency') }}</label>
-          <input v-model.number="form.concurrency" type="number" min="1" class="input"
-            @input="form.concurrency = Math.max(1, form.concurrency || 1)" />
+          <label class="input-label" for="edit-account-concurrency">{{ t('admin.accounts.concurrencyMode') }}</label>
+          <AccountConcurrencyFields id="edit-account-concurrency" v-model:mode="concurrencyMode" v-model:limit="form.concurrency" />
         </div>
-        <div>
+        <div v-if="concurrencyMode === 'fixed'">
           <label class="input-label">{{ t('admin.accounts.loadFactor') }}</label>
           <input v-model.number="form.load_factor" type="number" min="1"
             class="input" :placeholder="String(form.concurrency || 1)"
@@ -3570,6 +3569,7 @@ import type {
   TempUnschedulableScope
 } from '@/types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import AccountConcurrencyFields from './AccountConcurrencyFields.vue'
 import Select from '@/components/common/Select.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import UpstreamRequestIdHeaderField from '@/components/account/UpstreamRequestIdHeaderField.vue'
@@ -3680,6 +3680,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const concurrencyMode = ref<'auto' | 'fixed'>('auto')
 const appStore = useAppStore()
 const browserTimeZone = getBrowserTimeZone()
 
@@ -4837,7 +4838,8 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   form.name = newAccount.name
   form.notes = newAccount.notes || ''
   form.proxy_id = newAccount.proxy_id
-  form.concurrency = newAccount.concurrency
+  concurrencyMode.value = newAccount.extra?.concurrency_mode === 'fixed' ? 'fixed' : 'auto'
+  form.concurrency = Math.max(1, newAccount.concurrency || 1)
   form.load_factor = newAccount.load_factor ?? null
   form.priority = newAccount.priority
   form.rate_multiplier = newAccount.rate_multiplier ?? 1
@@ -6706,6 +6708,14 @@ const handleSubmit = async () => {
       delete sanitizedExtra.codex_auto_reset_credit_state
     }
 
+    updatePayload.extra = {
+      ...((updatePayload.extra ?? props.account.extra) as Record<string, unknown>),
+      concurrency_mode: concurrencyMode.value
+    }
+    if (concurrencyMode.value === 'auto') {
+      delete updatePayload.concurrency
+      delete updatePayload.load_factor
+    }
     await submitUpdateAccount(accountID, updatePayload)
   } catch (error: any) {
     appStore.showError(error.message || t('admin.accounts.failedToUpdate'))

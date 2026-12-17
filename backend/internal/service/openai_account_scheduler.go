@@ -2414,6 +2414,15 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 	platform = NormalizeOpenAICompatiblePlatform(platform)
 	decision := OpenAIAccountScheduleDecision{}
 	preserveStickyBinding := preserveOpenAIGuardianParentBinding(ctx, sessionHash) || openAIImageSizeSpilloverPass(ctx)
+	if result, autoDecision, handled, err := s.selectAutomaticConcurrency(ctx, OpenAIAccountScheduleRequest{
+		GroupID: groupID, Platform: platform, SessionHash: sessionHash,
+		PreviousResponseID: previousResponseID, PreviousResponseCanMove: previousResponseCanMove,
+		PreserveStickyBinding: preserveStickyBinding, RequestedModel: requestedModel, ExcludedIDs: excludedIDs,
+		RequiredTransport: requiredTransport, RequiredCapability: requiredCapability,
+		RequiredImageCapability: requiredImageCapability, RequireCompact: requireCompact,
+	}); handled {
+		return result, autoDecision, err
+	}
 	guardianParentAccountID := int64(0)
 	if strings.TrimSpace(previousResponseID) == "" {
 		guardianParentAccountID = s.resolveOpenAIGuardianParentAccountID(ctx, groupID)

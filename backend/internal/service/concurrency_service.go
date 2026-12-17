@@ -336,43 +336,53 @@ type UserLoadInfo struct {
 	LoadRate           int // 0-100+ (percent)
 }
 
-// AcquireAccountSlot attempts to acquire a concurrency slot for an account.
-// If the account is at max concurrency, it waits until a slot is available or timeout.
-// Returns a release function that MUST be called when the request completes.
-func (s *ConcurrencyService) AcquireAccountSlot(ctx context.Context, accountID int64, maxConcurrency int) (*AcquireResult, error) {
-	// If maxConcurrency is 0 or negative, no limit
-	if maxConcurrency <= 0 {
-		return &AcquireResult{
-			Acquired:    true,
-			ReleaseFunc: func() {}, // no-op
-		}, nil
-	}
+// LeastBusyAccountCache reserves one slot atomically across the ordered
+// candidates. A zero limit still counts each in-flight request.
+type LeastBusyAccountCache interface {
+	AcquireLeastBusyAccount(ctx context.Context, candidates []AccountWithConcurrency, requestID string) (int64, error)
+}
 
-	// Generate unique request ID for this slot
+func (s *ConcurrencyService) acquireLeastBusy(ctx context.Context, cache LeastBusyAccountCache, candidates []AccountWithConcurrency) (int64, func(), error) {
 	requestID := generateRequestID()
+	id, err := cache.AcquireLeastBusyAccount(ctx, candidates, requestID)
+	if err != nil || id == 0 {
+		return 0, nil, err
+	}
+	return id, s.accountSlotRelease(id, requestID), nil
+}
 
+func (s *ConcurrencyService) accountSlotRelease(accountID int64, requestID string) func() {
+	return sync.OnceFunc(func() {
+		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := s.cache.ReleaseAccountSlot(bgCtx, accountID, requestID); err != nil {
+			logger.LegacyPrintf("service.concurrency", "Warning: failed to release account slot for %d (req=%s): %v", accountID, requestID, err)
+		}
+	})
+}
+
+// AcquireAccountSlot runs for fixed accounts and turns pinned to a single owner.
+func (s *ConcurrencyService) AcquireAccountSlot(ctx context.Context, accountID int64, maxConcurrency int) (*AcquireResult, error) {
+	if maxConcurrency <= 0 {
+		if cache, ok := s.cache.(LeastBusyAccountCache); ok && maxConcurrency == 0 {
+			id, release, err := s.acquireLeastBusy(ctx, cache, []AccountWithConcurrency{{ID: accountID}})
+			if err != nil {
+				return nil, err
+			}
+			return &AcquireResult{Acquired: id != 0, ReleaseFunc: release}, nil
+		}
+		return &AcquireResult{Acquired: true, ReleaseFunc: func() {}}, nil
+	}
+	requestID := generateRequestID()
 	acquired, err := s.cache.AcquireAccountSlot(ctx, accountID, maxConcurrency, requestID)
 	if err != nil {
 		return nil, err
 	}
-
+	result := &AcquireResult{Acquired: acquired}
 	if acquired {
-		return &AcquireResult{
-			Acquired: true,
-			ReleaseFunc: func() {
-				bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				if err := s.cache.ReleaseAccountSlot(bgCtx, accountID, requestID); err != nil {
-					logger.LegacyPrintf("service.concurrency", "Warning: failed to release account slot for %d (req=%s): %v", accountID, requestID, err)
-				}
-			},
-		}, nil
+		result.ReleaseFunc = s.accountSlotRelease(accountID, requestID)
 	}
-
-	return &AcquireResult{
-		Acquired:    false,
-		ReleaseFunc: nil,
-	}, nil
+	return result, nil
 }
 
 // AcquireUserSlot attempts to acquire a concurrency slot for a user.

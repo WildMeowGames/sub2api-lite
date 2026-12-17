@@ -82,7 +82,7 @@ func (r *defaultOpenAIWSProtocolResolver) Resolve(account *Account) OpenAIWSProt
 		default:
 			return openAIWSHTTPDecision("account_mode_off")
 		}
-		if account.Concurrency <= 0 {
+		if !account.AutomaticConcurrency() && account.Concurrency <= 0 {
 			return openAIWSHTTPDecision("account_concurrency_invalid")
 		}
 		if wsCfg.ResponsesWebsocketsV2 {

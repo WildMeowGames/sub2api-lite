@@ -338,6 +338,42 @@ describe('EditAccountModal', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it.each(['apikey', 'oauth'])('saves a fixed concurrency limit only on explicit selection for %s', async (type) => {
+    const account = { ...buildAccount(), type, concurrency: 7 }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    const mode = wrapper.get<HTMLSelectElement>('#edit-account-concurrency')
+    expect(mode.element.value).toBe('auto')
+    expect(wrapper.find('#edit-account-concurrency + label input').exists()).toBe(false)
+    await mode.setValue('fixed')
+    const limit = wrapper.get<HTMLInputElement>('#edit-account-concurrency + label input')
+    expect(limit.element.value).toBe('7')
+    await limit.setValue('4')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const payload = updateAccountMock.mock.calls[0][1]
+    expect(payload.extra.concurrency_mode).toBe('fixed')
+    expect(payload.concurrency).toBe(4)
+    wrapper.unmount()
+  })
+
+  it('restores automatic concurrency without overwriting the saved fixed limit', async () => {
+    const account = { ...buildAccount(), concurrency: 7, extra: { concurrency_mode: 'fixed' } }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    const mode = wrapper.get<HTMLSelectElement>('#edit-account-concurrency')
+    expect(mode.element.value).toBe('fixed')
+    await mode.setValue('auto')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const payload = updateAccountMock.mock.calls[0][1]
+    expect(payload.extra.concurrency_mode).toBe('auto')
+    expect(payload.concurrency).toBeUndefined()
+    wrapper.unmount()
+  })
+
   it('uses the saved connection until the administrator changes the upstream', async () => {
     const account = buildAccount()
     account.notes = 'local notes'

@@ -98,6 +98,20 @@ describe('BulkEditAccountModal', () => {
     } as any)
   })
 
+  it.each(['auto', 'fixed'])('applies %s concurrency to selected accounts', async (mode) => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'] })
+    await wrapper.get('#bulk-edit-concurrency-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-concurrency').setValue(mode)
+    if (mode === 'fixed') await wrapper.get('#bulk-edit-concurrency + label input').setValue('3')
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: { concurrency_mode: mode },
+      ...(mode === 'fixed' ? { concurrency: 3 } : {})
+    })
+    wrapper.unmount()
+  })
+
   it('批量修改倍率时提示自动同步账号需要先关闭同步', async () => {
     const wrapper = mountModal()
 

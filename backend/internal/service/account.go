@@ -208,6 +208,23 @@ func (a *Account) BillingRateMultiplier() float64 {
 	return *a.RateMultiplier
 }
 
+// Only an explicit choice of fixed mode enables the saved numeric limit.
+// Existing and imported OpenAI accounts may carry a legacy concurrency value.
+const ConcurrencyModeKey = "concurrency_mode"
+
+func (a *Account) AutomaticConcurrency() bool {
+	return a != nil && a.Platform == PlatformOpenAI && a.Extra[ConcurrencyModeKey] != "fixed"
+}
+
+// ConcurrencyLimit returns zero for auto. Transport pools then use their
+// normal configuration, independent of a previously saved fixed limit.
+func (a *Account) ConcurrencyLimit() int {
+	if a.AutomaticConcurrency() {
+		return 0
+	}
+	return a.Concurrency
+}
+
 func (a *Account) EffectiveLoadFactor() int {
 	if a == nil {
 		return 1

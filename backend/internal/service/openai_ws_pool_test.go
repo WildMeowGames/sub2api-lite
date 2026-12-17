@@ -1308,16 +1308,19 @@ func TestOpenAIWSConnPool_EffectiveMaxConnsByAccount(t *testing.T) {
 
 	pool := newOpenAIWSConnPool(cfg)
 
-	oauthHigh := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Concurrency: 10}
+	fixed := map[string]any{ConcurrencyModeKey: "fixed"}
+	auto := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Concurrency: 1}
+	require.Equal(t, 8, pool.effectiveMaxConnsByAccount(auto))
+	oauthHigh := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Concurrency: 10, Extra: fixed}
 	require.Equal(t, 8, pool.effectiveMaxConnsByAccount(oauthHigh), "应受全局硬上限约束")
 
-	oauthLow := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Concurrency: 3}
+	oauthLow := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Concurrency: 3, Extra: fixed}
 	require.Equal(t, 3, pool.effectiveMaxConnsByAccount(oauthLow))
 
-	apiKeyHigh := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Concurrency: 10}
+	apiKeyHigh := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Concurrency: 10, Extra: fixed}
 	require.Equal(t, 6, pool.effectiveMaxConnsByAccount(apiKeyHigh), "API Key 应按系数缩放")
 
-	apiKeyLow := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Concurrency: 1}
+	apiKeyLow := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Concurrency: 1, Extra: fixed}
 	require.Equal(t, 1, pool.effectiveMaxConnsByAccount(apiKeyLow), "最小值应保持为 1")
 
 	unlimited := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Concurrency: 0}
@@ -1374,7 +1377,7 @@ func TestOpenAIWSConnPool_EffectiveMaxConnsByAccount_ModeRouterV2(t *testing.T) 
 			}
 			pool := newOpenAIWSConnPool(cfg)
 			t.Cleanup(pool.Close)
-			account := &Account{Platform: PlatformOpenAI, Type: tt.accountType, Concurrency: tt.concurrency}
+			account := &Account{Platform: PlatformOpenAI, Type: tt.accountType, Concurrency: tt.concurrency, Extra: map[string]any{ConcurrencyModeKey: "fixed"}}
 			require.Equal(t, tt.want, pool.effectiveMaxConnsByAccount(account))
 			require.Equal(t, 8, pool.effectiveMaxConnsByAccount(nil))
 		})

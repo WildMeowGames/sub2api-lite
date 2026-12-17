@@ -251,7 +251,7 @@ func TestOpenAIWSProtocolResolver_Resolve_ModeRouterV2(t *testing.T) {
 		require.Equal(t, "ws_v2_mode_http_bridge", decision.Reason)
 	})
 
-	t.Run("non-positive concurrency is rejected in v2 router", func(t *testing.T) {
+	t.Run("only fixed mode requires a positive concurrency in v2 router", func(t *testing.T) {
 		invalidConcurrency := &Account{
 			Platform: PlatformOpenAI,
 			Type:     AccountTypeOAuth,
@@ -259,6 +259,9 @@ func TestOpenAIWSProtocolResolver_Resolve_ModeRouterV2(t *testing.T) {
 				"openai_oauth_responses_websockets_v2_mode": OpenAIWSIngressModeCtxPool,
 			},
 		}
+		auto := NewOpenAIWSProtocolResolver(cfg).Resolve(invalidConcurrency)
+		require.Equal(t, OpenAIUpstreamTransportResponsesWebsocketV2, auto.Transport)
+		invalidConcurrency.Extra[ConcurrencyModeKey] = "fixed"
 		decision := NewOpenAIWSProtocolResolver(cfg).Resolve(invalidConcurrency)
 		require.Equal(t, OpenAIUpstreamTransportHTTPSSE, decision.Transport)
 		require.Equal(t, "account_concurrency_invalid", decision.Reason)

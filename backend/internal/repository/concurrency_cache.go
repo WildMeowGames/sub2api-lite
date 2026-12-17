@@ -628,6 +628,57 @@ func runScriptInt64Pair(ctx context.Context, rdb *redis.Client, script *redis.Sc
 
 // Account slot operations
 
+// Candidates arrive in tie-break order. Count and reserve in one Redis
+// operation so concurrent schedulers cannot all observe the same empty slot.
+// KEYS holds (regular, live) pairs. ARGV holds TTLs, request ID and limits.
+var acquireLeastBusyScript = redis.NewScript(`
+	local now = tonumber(redis.call('TIME')[1])
+	local ttl, liveTTL, requestID = tonumber(ARGV[1]), tonumber(ARGV[2]), ARGV[3]
+	local best, minimum = 0, nil
+	for i = 1, #KEYS, 2 do
+		local key, live = KEYS[i], KEYS[i+1]
+		local pos = (i+1)/2
+		redis.call('ZREMRANGEBYSCORE', key, '-inf', now-ttl)
+		redis.call('ZREMRANGEBYSCORE', live, '-inf', now-liveTTL)
+		-- A retried command must never put the same request on two accounts.
+		if redis.call('ZSCORE', key, requestID) then
+			best = pos
+			break
+		end
+		local limit = tonumber(ARGV[3+pos])
+		local count = redis.call('ZCARD', key) + redis.call('ZCARD', live)
+		if (limit == 0 or count < limit) and (not minimum or count < minimum) then
+			best, minimum = pos, count
+		end
+	end
+	if best > 0 then
+		local key = KEYS[2*best-1]
+		redis.call('ZADD', key, now, requestID)
+		redis.call('EXPIRE', key, ttl)
+	end
+	return {best, now}
+`)
+
+func (c *concurrencyCache) AcquireLeastBusyAccount(ctx context.Context, candidates []service.AccountWithConcurrency, requestID string) (int64, error) {
+	if len(candidates) == 0 {
+		return 0, nil
+	}
+	keys := make([]string, 0, 2*len(candidates))
+	args := make([]any, 0, 3+len(candidates))
+	args = append(args, c.slotTTLSeconds, liveLeaseTTLSeconds, requestID)
+	for _, candidate := range candidates {
+		keys = append(keys, accountSlotKey(candidate.ID), liveAccountSlotKey(candidate.ID))
+		args = append(args, candidate.MaxConcurrency)
+	}
+	pos, now, err := runScriptInt64Pair(ctx, c.rdb, acquireLeastBusyScript, keys, args...)
+	if err != nil || pos == 0 {
+		return 0, err
+	}
+	id := candidates[pos-1].ID
+	c.touchActiveIndexAt(ctx, accountActiveIndexKey, id, now+int64(c.slotTTLSeconds))
+	return id, nil
+}
+
 func (c *concurrencyCache) AcquireAccountSlot(ctx context.Context, accountID int64, maxConcurrency int, requestID string) (bool, error) {
 	key := accountSlotKey(accountID)
 	// 时间戳在 Lua 脚本内使用 Redis TIME 命令获取，确保多实例时钟一致

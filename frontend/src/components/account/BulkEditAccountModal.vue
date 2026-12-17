@@ -814,7 +814,7 @@
               class="input-label mb-0"
               for="bulk-edit-concurrency-enabled"
             >
-              {{ t('admin.accounts.concurrency') }}
+              {{ t('admin.accounts.concurrencyMode') }}
             </label>
             <input
               v-model="enableConcurrency"
@@ -824,19 +824,10 @@
               class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
             />
           </div>
-          <input
-            v-model.number="concurrency"
-            id="bulk-edit-concurrency"
-            type="number"
-            min="1"
-            :disabled="!enableConcurrency"
-            class="input"
-            :class="!enableConcurrency && 'cursor-not-allowed opacity-50'"
-            aria-labelledby="bulk-edit-concurrency-label"
-            @input="concurrency = Math.max(1, concurrency || 1)"
-          />
+          <AccountConcurrencyFields id="bulk-edit-concurrency" :disabled="!enableConcurrency"
+            v-model:mode="concurrencyMode" v-model:limit="concurrency" />
         </div>
-        <div>
+        <div v-if="!enableConcurrency || concurrencyMode === 'fixed'">
           <div class="mb-3 flex items-center justify-between">
             <label
               id="bulk-edit-load-factor-label"
@@ -1592,6 +1583,7 @@ import type {
   OpenAIResponsesMode
 } from '@/types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import AccountConcurrencyFields from './AccountConcurrencyFields.vue'
 import Select from '@/components/common/Select.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -1647,6 +1639,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const concurrencyMode = ref<'auto' | 'fixed'>('auto')
 const appStore = useAppStore()
 
 // Platform awareness
@@ -2063,10 +2056,11 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
   }
 
   if (enableConcurrency.value) {
-    updates.concurrency = concurrency.value
+    ensureExtra().concurrency_mode = concurrencyMode.value
+    if (concurrencyMode.value === 'fixed') updates.concurrency = concurrency.value
   }
 
-  if (enableLoadFactor.value) {
+  if (enableLoadFactor.value && (!enableConcurrency.value || concurrencyMode.value === 'fixed')) {
     // 空值/NaN/0 时发送 0（后端约定 <= 0 表示清除）
     const lf = loadFactor.value
     updates.load_factor = (lf != null && !Number.isNaN(lf) && lf > 0) ? lf : 0
@@ -2500,6 +2494,7 @@ watch(
       interceptWarmupRequests.value = false
       headerOverrideEnabled.value = false
       headerOverrideRows.value = []
+      concurrencyMode.value = 'auto'
       concurrency.value = 1
       loadFactor.value = null
       priority.value = 1

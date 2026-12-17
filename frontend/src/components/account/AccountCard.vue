@@ -17,7 +17,10 @@
         <span class="h-1.5 w-1.5 rounded-full bg-current"></span>{{ status.text }}
       </button>
       <span class="min-w-0 truncate capitalize" :title="plan">{{ plan }}</span>
-      <span class="ml-auto shrink-0 tabular-nums" :title="t('admin.accounts.columns.capacity')">{{ zh ? '并发' : 'Busy' }} {{ account.current_concurrency ?? 0 }}/{{ account.concurrency }}</span>
+      <span class="ml-auto shrink-0 tabular-nums" :title="t('admin.accounts.columns.capacity')">
+        <template v-if="account.extra?.concurrency_mode === 'fixed'">{{ zh ? '固定' : 'Fixed' }} {{ account.current_concurrency ?? 0 }}/{{ account.concurrency }}</template>
+        <template v-else>{{ zh ? '自动并发' : 'Auto' }} {{ account.current_concurrency ?? 0 }}</template>
+      </span>
     </div>
     <button class="flex min-h-9 flex-col justify-center gap-1 rounded text-left text-[11px] leading-4 tabular-nums" @click="emit('details')">
       <span v-for="meter in meters" :key="meter.label" class="flex w-full items-center gap-2" :title="meter.hint">

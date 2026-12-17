@@ -999,11 +999,10 @@
 
       <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div>
-          <label class="input-label">{{ t('admin.accounts.concurrency') }}</label>
-          <input v-model.number="form.concurrency" type="number" min="1" class="input"
-            @input="form.concurrency = Math.max(1, form.concurrency || 1)" />
+          <label class="input-label" for="create-account-concurrency">{{ t('admin.accounts.concurrencyMode') }}</label>
+          <AccountConcurrencyFields id="create-account-concurrency" v-model:mode="concurrencyMode" v-model:limit="form.concurrency" />
         </div>
-        <div>
+        <div v-if="concurrencyMode === 'fixed'">
           <label class="input-label">{{ t('admin.accounts.loadFactor') }}</label>
           <input v-model.number="form.load_factor" type="number" min="1"
             class="input" :placeholder="String(form.concurrency || 1)"
@@ -1649,6 +1648,7 @@ import type {
   TempUnschedulableScope
 } from '@/types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import AccountConcurrencyFields from './AccountConcurrencyFields.vue'
 import Select from '@/components/common/Select.vue'
 import UpstreamRequestIdHeaderField from '@/components/account/UpstreamRequestIdHeaderField.vue'
 import UpstreamGroupSyncButton from '@/components/account/UpstreamGroupSyncButton.vue'
@@ -1710,6 +1710,7 @@ interface OAuthFlowExposed {
 }
 
 const { t } = useI18n()
+const concurrencyMode = ref<'auto' | 'fixed'>('auto')
 const browserTimeZone = getBrowserTimeZone()
 
 const oauthStepTitle = computed(() => t('admin.accounts.oauth.openai.title'))
@@ -2330,6 +2331,7 @@ const resetForm = () => {
   form.type = 'oauth'
   form.credentials = {}
   form.proxy_id = null
+  concurrencyMode.value = 'auto'
   form.concurrency = 10
   form.load_factor = null
   form.priority = 1
@@ -2400,7 +2402,7 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
     return base
   }
 
-  const extra: Record<string, unknown> = { ...(base || {}) }
+  const extra: Record<string, unknown> = { ...(base || {}), concurrency_mode: concurrencyMode.value }
   if (accountCategory.value === 'oauth-based') {
     extra.openai_oauth_responses_websockets_v2_mode = openaiOAuthResponsesWebSocketV2Mode.value
     extra.openai_oauth_responses_websockets_v2_enabled = isOpenAIWSModeEnabled(openaiOAuthResponsesWebSocketV2Mode.value)

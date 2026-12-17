@@ -490,7 +490,21 @@ func normalizeOpenAIIgnoreDefaultServiceTierDowngradeExtra(platform, accountType
 
 // Grok media eligibility helpers live in account_grok_media_eligibility.go.
 
+func validateConcurrencyMode(extra map[string]any, limit int) error {
+	mode, exists := extra[ConcurrencyModeKey]
+	if !exists || mode == "auto" {
+		return nil
+	}
+	if mode != "fixed" || limit < 1 {
+		return infraerrors.BadRequest("INVALID_CONCURRENCY_MODE", "Use auto or fixed with a positive concurrency limit")
+	}
+	return nil
+}
+
 func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]any) (*Account, error) {
+	if err := validateConcurrencyMode(accountExtra, input.Concurrency); err != nil {
+		return nil, err
+	}
 	if input.Platform == PlatformTypeSafe && input.Type != AccountTypeAPIKey {
 		return nil, errors.New("typesafe accounts only support apikey credentials")
 	}
@@ -831,6 +845,10 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 				normalizedExtra[key] = v
 			}
 		}
+		// Editing unrelated settings must not reset an explicit fixed limit.
+		if _, supplied := normalizedExtra[ConcurrencyModeKey]; !supplied && account.Extra[ConcurrencyModeKey] == "fixed" {
+			normalizedExtra[ConcurrencyModeKey] = "fixed"
+		}
 		normalizedExtra = prepareCodexFingerprintExtraForUpdate(account, normalizedExtra)
 		account.Extra = normalizedExtra
 		if account.Platform == PlatformAntigravity && wasOveragesEnabled && !account.IsOveragesEnabled() {
@@ -950,6 +968,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	// 只在指针非 nil 时更新 Concurrency（支持设置为 0）
 	if input.Concurrency != nil {
 		account.Concurrency = normalizeAccountConcurrency(account.Platform, account.Type, *input.Concurrency)
+	}
+	if err := validateConcurrencyMode(account.Extra, account.Concurrency); err != nil {
+		return nil, err
 	}
 	// 只在指针非 nil 时更新 Priority（支持设置为 0）
 	if input.Priority != nil {
@@ -1170,6 +1191,13 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 // BulkUpdateAccounts updates multiple accounts in one request.
 // It merges credentials/extra keys instead of overwriting the whole object.
 func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUpdateAccountsInput) (*BulkUpdateAccountsResult, error) {
+	limit := 0
+	if input.Concurrency != nil {
+		limit = *input.Concurrency
+	}
+	if err := validateConcurrencyMode(input.Extra, limit); err != nil {
+		return nil, err
+	}
 	// Managed probe/session state may only enter through dedicated typed endpoints.
 	input.Extra = sanitizedCodexFingerprintExtraUpdates(input.Extra)
 	input.Extra = stripOpenAIAutoResetCreditManagedExtra(input.Extra, true)
