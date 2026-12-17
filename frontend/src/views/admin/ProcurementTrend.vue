@@ -7,7 +7,7 @@
         <span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>{{ t('procurement.automatic') }}
       </span>
       <div class="ml-auto flex items-center gap-1">
-        <button v-for="n in [1, 6, 24, 168]" :key="n" type="button" :aria-pressed="n === hours"
+        <button v-for="n in ranges" :key="n" type="button" :aria-pressed="n === hours"
           class="rounded-md px-2.5 py-1 font-medium" :class="n === hours ? 'bg-primary-50 text-primary-700 dark:bg-primary-900/50 dark:text-primary-300' : 'hover:bg-gray-100 dark:hover:bg-dark-700'"
           @click="hours = n">{{ n === 168 ? t('procurement.week') : t('procurement.hours', { n }) }}</button>
         <button type="button" class="ml-2 border-l border-gray-200 pl-3 font-medium text-primary-700 dark:border-dark-600 dark:text-primary-400"
@@ -78,6 +78,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useStorage } from '@vueuse/core'
 import { Chart, LinearScale, LineElement, PointElement, Tooltip, type ChartOptions } from 'chart.js'
 import { Line } from 'vue-chartjs'
 import Icon from '@/components/icons/Icon.vue'
@@ -87,9 +88,13 @@ import { formatQuote } from './procurement'
 Chart.register(LinearScale, LineElement, PointElement, Tooltip)
 const props = defineProps<{ product: ProcurementProduct; observedAt: string; link?: string }>()
 const { t } = useI18n()
-const hours = ref(24)
-const table = ref(!!props.link)
-const collapsed = ref(false)
+const ranges = [1, 6, 24, 168]
+// Share the same history settings across item links, independently of the market overview.
+const scope = props.link ? 'procurement.history' : 'procurement.market'
+const hours = useStorage<number>(scope + '.hours', 168)
+if (!ranges.includes(hours.value)) hours.value = 168
+const table = useStorage<boolean>(scope + '.table', false)
+const collapsed = props.link ? ref(false) : useStorage<boolean>(scope + '.collapsed', false)
 const points = shallowRef<(MarketPoint | PricePoint)[]>([])
 const loading = ref(false)
 const failed = ref(false)

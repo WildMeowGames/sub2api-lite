@@ -5,14 +5,11 @@
         @click="step(-1)">−</button>
       <input v-model.number="amount" type="number" step="1" :aria-label="t('procurement.quantity')" :min="range.minimum"
         :max="range.maximum" :disabled="range.disabled" class="w-12 bg-transparent text-center text-sm tabular-nums focus:outline-primary-500"
-        @change="normalize" @keydown.enter="normalize" />
+        @keydown.enter="normalize" />
       <button type="button" class="adjust" :aria-label="t('procurement.plus')" :disabled="range.disabled || (range.maximum != null && amount >= range.maximum)"
         @click="step(1)">+</button>
     </div>
-    <span class="min-w-0 flex-1 truncate text-center tabular-nums text-gray-500 dark:text-gray-400" :title="rangeHint">
-      {{ range.disabled ? '—' : rangeHint }}
-    </span>
-    <button type="button" class="h-8 shrink-0 rounded-lg bg-primary-600 px-3 font-medium text-white hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-45"
+    <button type="button" class="h-8 flex-1 rounded-lg bg-primary-600 px-3 font-medium text-white hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-45"
       :disabled="range.disabled || buying" :title="t('procurement.purchaseHint')"
       @click="buy">{{ t('procurement.buy') }}</button>
   </div>
@@ -34,11 +31,6 @@ const limits = ref<PurchaseLimits>()
 const range = computed(() => quantityRange(props.offer, limits.value))
 const amount = ref(clampQuantity(1, range.value))
 const buying = ref(false)
-const rangeHint = computed(() => {
-  const { minimum, maximum } = range.value
-  const label = maximum == null ? minimum + '+' : minimum + '–' + maximum
-  return limits.value?.maximum == null ? '≈' + label : label
-})
 
 let checked = 0
 let pending: Promise<void> | undefined
@@ -75,12 +67,11 @@ watch(range, normalize)
 async function buy() {
   if (buying.value || range.value.disabled) return
   buying.value = true
-  const requested = Number(amount.value)
   try {
     await checkLimits()
     normalize()
-    if (range.value.disabled || requested !== amount.value) {
-      app.showWarning(t('procurement.quantityChanged'))
+    if (range.value.disabled) {
+      app.showWarning(t('procurement.unavailable'))
       return
     }
     // Neither shop accepts a quantity in its public item link. Hand off only

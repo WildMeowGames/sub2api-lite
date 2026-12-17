@@ -25,11 +25,10 @@ interface Merchant {
   offers: ProcurementOffer[]
 }
 
-export function groupMerchants(offers: ProcurementOffer[], search = '', inStockOnly = false) {
+export function groupMerchants(offers: ProcurementOffer[], search = '') {
   const matches = nameMatcher(search)
   const groups = new Map<string, Merchant>()
   for (const offer of offers) {
-    if (inStockOnly && availability(offer) !== 'inStock') continue
     const name = offer.sourceStoreName.trim() || offer.sourceName.trim() || offer.sourceId
     if (!matches(name)) continue
 

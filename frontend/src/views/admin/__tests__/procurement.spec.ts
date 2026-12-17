@@ -28,7 +28,7 @@ describe('procurement merchant cards', () => {
       offer('b1', 'b', { sourceStoreName: '传统AI', sourceTitle: 'Another product', url: 'javascript:alert(1)', shopUrl: 'data:text/html,unsafe' })
     ]
     expect(groupMerchants(offers, 'Test shop')[0].name).toBe('Test Shop')
-    expect(groupMerchants(offers, '', true).map(s => s.id)).toEqual(['b'])
+    expect(groupMerchants(offers).map(s => s.id)).toEqual(['b', 'a'])
     expect(groupMerchants(offers, 'product')).toHaveLength(0)
     expect(groupMerchants(offers, 'CHUANTONG ai')).toHaveLength(1)
     const [shop] = groupMerchants(offers, ' ctai ')

@@ -8,10 +8,6 @@
         </span>
       </div>
       <div class="flex flex-wrap items-center gap-3">
-        <label class="flex cursor-pointer items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
-          <input v-model="inStockOnly" type="checkbox" class="accent-primary-600" />
-          {{ t('procurement.inStockOnly') }}
-        </label>
         <label class="relative">
           <Icon name="search" size="sm" class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
           <input v-model="search" type="search" class="input w-60 pl-9" :placeholder="t('procurement.search')" :aria-label="t('procurement.search')" />
@@ -35,7 +31,6 @@
           <strong class="text-sm font-semibold text-gray-800 dark:text-gray-100">{{ t('procurement.merchants', { count: merchants.length }) }}</strong>
           <span>{{ t('procurement.loaded', { count: offers.length, total }) }}</span>
           <span>{{ t('procurement.sorted') }}</span>
-          <span v-if="product === 'chatgpt-plus'">{{ t('procurement.rangeHelp') }}</span>
         </template>
         <span v-else-if="loading">{{ t('common.loading') }}</span>
       </div>
@@ -57,19 +52,31 @@
       <div v-for="n in 8" :key="n" class="card h-44 animate-pulse"></div>
     </div>
     <div v-else-if="merchants.length" class="merchant-grid">
-      <article v-for="shop in merchants" :key="shop.id" class="card min-w-0 px-4 py-3.5 hover:border-primary-300 dark:hover:border-primary-700">
-        <header class="flex h-7 items-center gap-2">
-          <span aria-hidden="true" class="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-primary-50 text-sm font-semibold text-primary-700 dark:bg-primary-900/50 dark:text-primary-300">
-            {{ Array.from(shop.name)[0] }}
-          </span>
+      <article v-for="shop in merchants" :key="shop.id" class="card min-w-0 px-4 py-3.5 transition-[opacity,filter]"
+        :class="blocked.has(shop.id) ? 'grayscale opacity-50 hover:opacity-75' : 'hover:border-primary-300 dark:hover:border-primary-700'">
+        <header class="flex h-7 items-center gap-1.5">
+          <button type="button" class="shop-action -ml-1 hover:text-amber-500" :aria-pressed="favorites.has(shop.id)"
+            :class="favorites.has(shop.id) ? 'text-amber-500' : 'text-gray-400'"
+            :aria-label="t(favorites.has(shop.id) ? 'procurement.unfavorite' : 'procurement.favorite', { name: shop.name })"
+            :title="t(favorites.has(shop.id) ? 'procurement.unfavorite' : 'procurement.favorite', { name: shop.name })"
+            @click="toggleShopFlag(favorites, shop.id)">
+            <Icon name="star" :class="{ 'fill-current': favorites.has(shop.id) }" />
+          </button>
           <h3 class="min-w-0 flex-1 truncate text-sm font-semibold text-gray-900 dark:text-gray-100" :title="shop.name">
             <a v-if="shop.url" :href="shop.url" target="_blank" rel="noopener noreferrer" class="hover:text-primary-600">
               {{ shop.name }} <Icon name="externalLink" size="xs" class="inline text-gray-400" />
             </a>
             <template v-else>{{ shop.name }}</template>
           </h3>
+          <button type="button" class="shop-action hover:text-rose-600" :aria-pressed="blocked.has(shop.id)"
+            :class="blocked.has(shop.id) ? 'bg-gray-200 text-gray-800 dark:bg-dark-600 dark:text-gray-100' : 'text-gray-400'"
+            :aria-label="t(blocked.has(shop.id) ? 'procurement.unblock' : 'procurement.block', { name: shop.name })"
+            :title="t(blocked.has(shop.id) ? 'procurement.unblock' : 'procurement.block', { name: shop.name })"
+            @click="toggleShopFlag(blocked, shop.id)">
+            <Icon name="ban" size="sm" :stroke-width="blocked.has(shop.id) ? 2.5 : 1.7" />
+          </button>
           <button v-if="shop.offers.length > 1" class="inline-flex items-center gap-1 rounded-lg bg-gray-100 px-2 py-1 text-xs text-gray-600 hover:text-primary-700 dark:bg-dark-700 dark:text-gray-200"
-            :aria-expanded="expanded.has(shop.id)" @click="toggleShop(shop.id)">
+            :aria-expanded="expanded.has(shop.id)" @click="toggleShopFlag(expanded, shop.id)">
             {{ expanded.has(shop.id) ? t('common.collapse') : t('procurement.seeAll', { count: shop.offers.length }) }}
             <Icon :name="expanded.has(shop.id) ? 'chevronUp' : 'chevronDown'" size="xs" />
           </button>
@@ -134,6 +141,7 @@
 <script setup lang="ts">
 import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useStorage } from '@vueuse/core'
 import { workspaceAPI, type ProcurementOffer, type ProcurementProduct } from '@/api/workspace'
 import Icon from '@/components/icons/Icon.vue'
 import { availability, formatQuote, groupMerchants } from './procurement'
@@ -145,7 +153,14 @@ defineEmits<{ openProfile: [] }>()
 const props = defineProps<{ product: ProcurementProduct; sourceUrl: string }>()
 const { t } = useI18n()
 const search = ref('')
-const inStockOnly = ref(false)
+const favorites = useStorage('procurement.' + props.product + '.favorites', new Set<string>())
+// Seed once per product. An explicitly cleared set must stay empty on reload.
+const blocked = useStorage('procurement.' + props.product + '.blocked', new Set([
+  '16688-s654941', // 传统ai
+  '16688-s902803', // 坤坤AI
+  '16688-s402946', // 凌创-ai
+  'ldxp-av20r3ge' // bend AI
+]))
 const offers = shallowRef<ProcurementOffer[]>([])
 const total = ref(0)
 const nextOffset = ref(0)
@@ -160,17 +175,16 @@ const loaded = ref(false)
 const degraded = ref(false)
 const error = ref('')
 const expanded = ref(new Set<string>())
-const merchants = computed(() => groupMerchants(offers.value, search.value, inStockOnly.value))
+const merchants = computed(() => groupMerchants(offers.value, search.value))
 const hasMore = computed(() => nextOffset.value > 0 && nextOffset.value <= 300 && nextOffset.value < total.value)
 
 function resetFilters() {
   search.value = ''
-  inStockOnly.value = false
 }
 
-function toggleShop(id: string) {
-  if (expanded.value.has(id)) expanded.value.delete(id)
-  else expanded.value.add(id)
+function toggleShopFlag(set: Set<string>, id: string) {
+  if (set.has(id)) set.delete(id)
+  else set.add(id)
 }
 
 function formatTime(value: string) {
@@ -266,6 +280,10 @@ onBeforeUnmount(stop)
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
   align-items: start;
   gap: 12px;
+}
+
+.shop-action {
+  @apply inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-gray-100 dark:hover:bg-dark-700;
 }
 
 .external {
