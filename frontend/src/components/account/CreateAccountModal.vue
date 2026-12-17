@@ -46,18 +46,7 @@
       class="space-y-5"
     >
       <div>
-        <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
-          <label class="input-label mb-0">{{ t('admin.accounts.accountName') }}</label>
-          <UpstreamGroupSyncButton
-            v-if="form.type === 'apikey'"
-            v-model:name="form.name"
-            v-model:notes="form.notes"
-            :source="upstreamGroupSource"
-            allow-auto
-            :auto="upstreamGroupSyncEnabled"
-            @update:auto="setUpstreamGroupSync"
-          />
-        </div>
+        <label class="input-label">{{ t('admin.accounts.accountName') }}</label>
         <input
           v-model="form.name"
           type="text"
@@ -66,9 +55,6 @@
           :placeholder="t('admin.accounts.enterAccountName')"
           data-tour="account-form-name"
         />
-        <p v-if="form.type === 'apikey' && upstreamGroupSyncEnabled" class="input-hint">
-          {{ t('admin.accounts.upstreamBilling.autoSyncGroupHint') }}
-        </p>
       </div>
       <div>
         <label class="input-label">{{ t('admin.accounts.notes') }}</label>
@@ -197,23 +183,6 @@
             :placeholder="apiKeyValuePlaceholder"
           />
           <p v-if="apiKeyHint" class="input-hint">{{ apiKeyHint }}</p>
-        </div>
-
-        <!-- 上游倍率自动探测：全部 API-key 平台可用（所在区块已限定 apikey 类型） -->
-        <div
-          class="flex items-center justify-between gap-4 border-t border-gray-200 pt-4 dark:border-dark-600"
-        >
-          <div>
-            <label class="input-label mb-0">{{ t('admin.accounts.upstreamBilling.autoProbe') }}</label>
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-              {{ t('admin.accounts.upstreamBilling.autoProbeHint') }}
-            </p>
-          </div>
-          <Toggle
-            v-model="upstreamBillingAutoProbeEnabled"
-            data-testid="upstream-billing-auto-probe"
-            :aria-label="t('admin.accounts.upstreamBilling.autoProbe')"
-          />
         </div>
 
         <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
@@ -1000,7 +969,7 @@
         :type="form.type"
       />
 
-      <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div class="grid grid-cols-2 gap-4" :class="{ 'lg:grid-cols-3': concurrencyMode === 'fixed' }">
         <div>
           <label class="input-label" for="create-account-concurrency">{{ t('admin.accounts.concurrencyMode') }}</label>
           <AccountConcurrencyFields id="create-account-concurrency" v-model:mode="concurrencyMode" v-model:limit="form.concurrency" />
@@ -1022,11 +991,6 @@
             data-tour="account-form-priority"
           />
           <p class="input-hint">{{ t('admin.accounts.priorityHint') }}</p>
-        </div>
-        <div>
-          <label class="input-label">{{ t('admin.accounts.billingRateMultiplier') }}</label>
-          <input v-model.number="form.rate_multiplier" type="number" min="0" step="0.001" class="input" />
-          <p class="input-hint">{{ t('admin.accounts.billingRateMultiplierHint') }}</p>
         </div>
       </div>
       <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
@@ -1141,39 +1105,6 @@
           <div class="w-52">
             <Select v-model="openaiResponsesWebSocketV2Mode" :options="openAIWSModeOptions" />
           </div>
-        </div>
-      </div>
-
-      <!-- OpenAI API 长上下文计费开关 -->
-      <div
-        v-if="(accountCategory === 'oauth-based' || accountCategory === 'apikey')"
-        class="border-t border-gray-200 pt-4 dark:border-dark-600"
-      >
-        <div class="flex items-center justify-between gap-4">
-          <div>
-            <label class="input-label mb-0">{{ t('admin.accounts.openai.longContextBilling') }}</label>
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-              {{ t('admin.accounts.openai.longContextBillingDesc') }}
-            </p>
-          </div>
-          <button
-            type="button"
-            data-testid="openai-long-context-billing-toggle"
-            role="switch"
-            :aria-checked="openAILongContextBillingEnabled"
-            @click="toggleOpenAILongContextBilling"
-            :class="[
-              'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
-              openAILongContextBillingEnabled ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600'
-            ]"
-          >
-            <span
-              :class="[
-                'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
-                openAILongContextBillingEnabled ? 'translate-x-5' : 'translate-x-0'
-              ]"
-            />
-          </button>
         </div>
       </div>
 
@@ -1654,7 +1585,6 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import AccountConcurrencyFields from './AccountConcurrencyFields.vue'
 import Select from '@/components/common/Select.vue'
 import UpstreamRequestIdHeaderField from '@/components/account/UpstreamRequestIdHeaderField.vue'
-import UpstreamGroupSyncButton from '@/components/account/UpstreamGroupSyncButton.vue'
 import TrainingSharingField from '@/components/account/TrainingSharingField.vue'
 import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
 import {
@@ -1665,7 +1595,6 @@ import {
 import Icon from '@/components/icons/Icon.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import QuotaLimitCard from '@/components/account/QuotaLimitCard.vue'
-import Toggle from '@/components/common/Toggle.vue'
 import HeaderOverrideEditor from '@/components/account/HeaderOverrideEditor.vue'
 import {
   OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY,
@@ -1776,28 +1705,10 @@ const submitting = ref(false)
 const accountCategory = ref<'oauth-based' | 'apikey'>('oauth-based')
 const apiKeyBaseUrl = ref<string>(apiKeyBaseUrlPlaceholder)
 const apiKeyValue = ref('')
-const upstreamGroupSyncEnabled = ref(false)
-function setUpstreamGroupSync(enabled: boolean) {
-  upstreamGroupSyncEnabled.value = enabled
-  if (enabled) upstreamBillingAutoProbeEnabled.value = true
-}
-const upstreamBillingAutoProbeEnabled = ref(true)
-watch(upstreamBillingAutoProbeEnabled, (enabled) => {
-  if (!enabled) upstreamGroupSyncEnabled.value = false
-})
-
 const ACCOUNT_SCHEDULING_THRESHOLD_CREDENTIAL_KEY = 'account_scheduling_threshold'
 const createSchedulingThresholdOverrideEnabled = ref(false)
 const createSchedulingThresholdOverrideValue = ref(100)
 const supportsCreateSchedulingThresholdOverride = computed(() => accountCategory.value === 'apikey')
-
-const upstreamGroupSource = computed(() => {
-  const baseURL = apiKeyBaseUrl.value.trim()
-  const apiKey = apiKeyValue.value.trim()
-  return baseURL && apiKey
-    ? { platform: form.platform, base_url: baseURL, api_key: apiKey, proxy_id: form.proxy_id }
-    : null
-})
 
 const syncPreviewCredentials = computed(() => {
   if (!apiKeyValue.value) return undefined
@@ -1864,7 +1775,6 @@ const openaiPassthroughModelFilterEnabled = ref(false)
 // OpenAI Codex namespace 工具摊平兼容开关（仅 OAuth），缺省关闭即原样保留
 const openaiFlattenNamespacesEnabled = ref(false)
 const trainingAllowed = ref(true)
-const openAILongContextBillingEnabled = ref(false)
 const openAIIgnoreDefaultServiceTierDowngradeEnabled = ref(false)
 watch(apiKeyBaseUrl, () => {
   openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
@@ -1872,7 +1782,6 @@ watch(apiKeyBaseUrl, () => {
 const ignoreDefaultTierDowngrade = computed<boolean>(() =>
   isCustomOpenAIBaseUrl(apiKeyBaseUrl.value) && openAIIgnoreDefaultServiceTierDowngradeEnabled.value
 )
-const openAILongContextBillingTouched = ref(false)
 const openAICompactMode = ref<OpenAICompactMode>('auto')
 const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
 // Images 非流式响应缺 b64_json 时由网关下载 url 回填（仅 OpenAI API Key）。
@@ -1899,10 +1808,6 @@ const codexFingerprintModeOptions = computed(() => [
   { value: 'session' as CodexFingerprintMode, label: t('admin.accounts.openai.codexFingerprintSession') },
   { value: 'full' as CodexFingerprintMode, label: t('admin.accounts.openai.codexFingerprintFull') },
 ])
-const toggleOpenAILongContextBilling = () => {
-  openAILongContextBillingEnabled.value = !openAILongContextBillingEnabled.value
-  openAILongContextBillingTouched.value = true
-}
 const {
   globalEnabled: quotaNotifyGlobalEnabled,
   state: quotaNotifyState,
@@ -2069,7 +1974,6 @@ const form = reactive({
   concurrency: 10,
   load_factor: null as number | null,
   priority: 1,
-  rate_multiplier: 1,
   expires_at: null as number | null
 })
 
@@ -2308,16 +2212,6 @@ const submitCreateAccount = async (payload: CreateAccountRequest) => {
         appStore.showWarning(t('admin.accounts.syncUpstreamModelsFailed'))
       }
     }
-    if (
-      payload.type === 'apikey' &&
-      payload.upstream_billing_probe_enabled === true
-    ) {
-      try {
-        await adminAPI.accounts.probeUpstreamBilling(account.id)
-      } catch {
-        appStore.showWarning(t('admin.accounts.upstreamBilling.probeFailed'))
-      }
-    }
     appStore.showSuccess(t('admin.accounts.accountCreated'))
     emit('created')
     handleClose()
@@ -2340,14 +2234,11 @@ const resetForm = () => {
   form.concurrency = 10
   form.load_factor = null
   form.priority = 1
-  form.rate_multiplier = 1
   form.expires_at = null
   accountCategory.value = 'oauth-based'
   apiKeyBaseUrl.value = apiKeyBaseUrlPlaceholder
   apiKeyValue.value = ''
   upstreamRequestIdHeader.value = ''
-  upstreamBillingAutoProbeEnabled.value = true
-  upstreamGroupSyncEnabled.value = false
   createSchedulingThresholdOverrideEnabled.value = false
   createSchedulingThresholdOverrideValue.value = 100
   editQuotaLimit.value = null
@@ -2379,8 +2270,6 @@ const resetForm = () => {
   openaiPassthroughModelFilterEnabled.value = false
   openaiFlattenNamespacesEnabled.value = false
   trainingAllowed.value = true
-  openAILongContextBillingEnabled.value = false
-  openAILongContextBillingTouched.value = false
   openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
   openAICompactMode.value = 'auto'
   openAIResponsesMode.value = 'auto'
@@ -2437,7 +2326,6 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
   } else {
     delete extra.openai_responses_flatten_namespaces
   }
-  extra.openai_long_context_billing_enabled = openAILongContextBillingEnabled.value
   if (accountCategory.value === 'apikey' && ignoreDefaultTierDowngrade.value) {
     extra[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY] = true
   } else {
@@ -2501,17 +2389,6 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
   }
   applyOpenAIImageSizeTiersToExtra(extra, openAIImageSizeTiers.value)
 
-  return Object.keys(extra).length > 0 ? extra : undefined
-}
-
-const buildOpenAICodexImportExtra = (): Record<string, unknown> | undefined => {
-  const extra = buildOpenAIExtra()
-  if (!extra) {
-    return undefined
-  }
-  if (!openAILongContextBillingTouched.value) {
-    delete extra.openai_long_context_billing_enabled
-  }
   return Object.keys(extra).length > 0 ? extra : undefined
 }
 
@@ -2639,8 +2516,6 @@ const handleSubmit = async () => {
   await submitCreateAccount({
     ...form,
     extra: quotaExtra,
-    upstream_billing_probe_enabled: upstreamBillingAutoProbeEnabled.value,
-    upstream_billing_group_sync_enabled: upstreamGroupSyncEnabled.value,
     auto_pause_on_expired: autoPauseOnExpired.value
   })
 }
@@ -2714,7 +2589,6 @@ const handleOpenAIExchange = async (authCode: string) => {
         concurrency: form.concurrency,
         load_factor: form.load_factor ?? undefined,
         priority: form.priority,
-        rate_multiplier: form.rate_multiplier,
         expires_at: form.expires_at,
         auto_pause_on_expired: autoPauseOnExpired.value
       })
@@ -2809,7 +2683,7 @@ const handleOpenAIImportCodexSession = async (content: string) => {
   oauthClient.error.value = ''
 
   try {
-    const extra = buildOpenAICodexImportExtra()
+    const extra = buildOpenAIExtra()
     const result = await adminAPI.accounts.importCodexSession({
       content: trimmed,
       name: form.name,
@@ -2818,7 +2692,6 @@ const handleOpenAIImportCodexSession = async (content: string) => {
       concurrency: form.concurrency,
       load_factor: form.load_factor ?? undefined,
       priority: form.priority,
-      rate_multiplier: form.rate_multiplier,
       expires_at: form.expires_at,
       auto_pause_on_expired: autoPauseOnExpired.value,
       credential_extras: Object.keys(credentialExtras).length > 0 ? credentialExtras : undefined,
@@ -2886,7 +2759,7 @@ const handleOpenAIImportCodexPAT = async (accessToken: string) => {
   oauthClient.error.value = ''
 
   try {
-    const extra = buildOpenAICodexImportExtra()
+    const extra = buildOpenAIExtra()
     await adminAPI.accounts.createOpenAICodexPAT({
       access_token: trimmed,
       name: form.name,
@@ -2895,7 +2768,6 @@ const handleOpenAIImportCodexPAT = async (accessToken: string) => {
       concurrency: form.concurrency,
       load_factor: form.load_factor ?? undefined,
       priority: form.priority,
-      rate_multiplier: form.rate_multiplier,
       expires_at: form.expires_at,
       auto_pause_on_expired: autoPauseOnExpired.value,
       credential_extras: Object.keys(credentialExtras).length > 0 ? credentialExtras : undefined,
@@ -2991,7 +2863,6 @@ const handleOpenAIBatchRT = async (refreshTokenInput: string, clientId?: string)
             concurrency: form.concurrency,
             load_factor: form.load_factor ?? undefined,
             priority: form.priority,
-            rate_multiplier: form.rate_multiplier,
             expires_at: form.expires_at,
             auto_pause_on_expired: autoPauseOnExpired.value
           })

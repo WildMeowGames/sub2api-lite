@@ -151,7 +151,11 @@
           </label>
           <span>{{ zh ? '共 ' + pagination.total + ' 个账号' : pagination.total + ' accounts' }}</span>
           <span class="hidden sm:inline">{{ zh ? '进度条为已用额度' : 'Bars show quota used' }}</span>
-          <div class="ml-auto flex items-center gap-1">
+          <label class="ml-auto flex cursor-pointer items-center gap-1.5">
+            <input v-model="compactCards" type="checkbox" class="h-4 w-4 rounded accent-primary-600" data-testid="compact-cards" />
+            {{ zh ? '简洁模式' : 'Compact mode' }}
+          </label>
+          <div class="flex items-center gap-1">
             <select class="rounded-md border border-gray-200 bg-white px-2 py-1.5 text-xs dark:border-dark-700 dark:bg-dark-800"
               :value="sortState.sort_by" :aria-label="zh ? '排序' : 'Sort by'"
               @change="handleSort(($event.target as HTMLSelectElement).value, sortState.sort_order)">
@@ -171,7 +175,6 @@
           @delete="handleBulkDelete"
           @reset-status="handleBulkResetStatus"
           @refresh-token="handleBulkRefreshToken"
-          @probe-upstream-billing="handleBulkProbeUpstreamBilling"
           @edit-selected="openBulkEditSelected"
           @edit-filtered="openBulkEditFiltered"
           @clear="clearSelection"
@@ -181,14 +184,15 @@
         />
         <div v-if="accounts.length" class="account-grid" :aria-busy="loading" :inert="loading">
           <AccountCard v-for="row in accounts" :key="row.id" :account="row" :selected="isSelected(row.id)"
-            :pending="togglingSchedulable.has(row.id)" :now="now"
+            :compact="compactCards" :pending="togglingSchedulable.has(row.id)" :now="now"
             :stats="todayStatsByAccountId[row.id]" :usage="usageBatchByAccountId[row.id]"
             :usage-error="usageBatchErrorByAccountId[row.id]" :usage-loading="!!usageBatchLoadingByAccountId[row.id]"
+            @query="queueBatchedUsage(row, { force: true })" @updated="handleAccountUpdated" @error="appStore.showError($event)"
             @select="toggleSel(row.id)" @schedule="handleToggleSchedulable(row)" @edit="handleEdit(row)"
             @delete="handleDelete(row)" @more="openMenu(row, $event)" @stats="handleViewStats(row)" @details="detailId = row.id" />
         </div>
         <div v-else-if="loading" class="account-grid" aria-busy="true">
-          <div v-for="n in 8" :key="n" class="h-40 animate-pulse rounded-xl bg-gray-100 dark:bg-dark-800"></div>
+          <div v-for="n in 8" :key="n" :class="compactCards ? 'h-40' : 'h-64'" class="animate-pulse rounded-xl bg-gray-100 dark:bg-dark-800"></div>
         </div>
         <div v-else class="card flex flex-col items-center gap-3 px-4 py-16 text-center">
           <Icon name="users" size="lg" class="text-primary-500" />
@@ -213,28 +217,13 @@
             <p v-if="detail.error_message" class="break-words text-xs text-red-600 dark:text-red-400">{{ detail.error_message }}</p>
             <p v-if="accountDisplayEmail(detail)" class="break-all">{{ accountDisplayEmail(detail) }}</p>
             <p v-if="detail.notes" class="break-words text-gray-500 dark:text-gray-400">{{ detail.notes }}</p>
-            <AccountUsageCell :account="detail" :today-stats="todayStatsByAccountId[detail.id] ?? null" :today-stats-loading="todayStatsLoading"
-              :batched-usage="usageBatchByAccountId[detail.id] ?? null" :batched-usage-error="usageBatchErrorByAccountId[detail.id] ?? null"
-              :batched-usage-loading="!!usageBatchLoadingByAccountId[detail.id]" :request-batched-usage="queueBatchedUsage"
-              @account-updated="handleAccountUpdated" @usage-loaded="handleAccountUsageLoaded(detail.id, $event)" />
             <dl class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-3 border-t border-gray-100 pt-4 dark:border-dark-700">
               <dt>{{ t('admin.accounts.columns.todayStats') }}</dt>
               <dd><AccountTodayStatsCell :stats="todayStatsByAccountId[detail.id] ?? null" :loading="todayStatsLoading" :error="todayStatsError" /></dd>
-              <dt>{{ t('admin.accounts.columns.priority') }}</dt>
-              <dd><AccountPriorityCell :account="detail" @updated="handleAccountUpdated" @error="appStore.showError($event)" /></dd>
-              <dt>{{ t('admin.accounts.columns.billingRateMultiplier') }}</dt><dd>{{ formatMultiplier(detail.rate_multiplier ?? 1) }}×</dd>
-              <template v-if="detail.type === 'apikey'">
-                <dt>{{ t('admin.accounts.columns.upstreamBillingRate') }}</dt>
-                <dd><UpstreamBillingRateCell :account="detail" :global-probe-enabled="upstreamBillingProbeGloballyEnabled" :now="upstreamBillingNow"
-                  :probing="probingUpstreamBilling.has(detail.id)" @probe="handleProbeUpstreamBilling(detail)" /></dd>
-              </template>
               <dt>{{ t('admin.accounts.columns.lastUsed') }}</dt><dd>{{ formatRelativeTime(detail.last_used_at) }}</dd>
               <dt>{{ t('admin.accounts.columns.createdAt') }}</dt><dd>{{ formatDateTime(detail.created_at) }}</dd>
               <dt>{{ t('admin.accounts.columns.expiresAt') }}</dt><dd>{{ formatExpiresAt(detail.expires_at ?? null) }}</dd>
             </dl>
-            <button v-if="detail.type === 'apikey'" class="btn btn-secondary" :disabled="syncingUpstreamGroup.has(detail.id)" @click="syncUpstreamGroup(detail)">
-              {{ t('admin.accounts.upstreamBilling.saveGroup') }}
-            </button>
           </div>
         </BaseDialog>
       <Pagination v-if="pagination.total > 0" :page="pagination.page" :total="pagination.total" :page-size="pagination.page_size" @update:page="handlePageChange" @update:pageSize="handlePageSizeChange" />
@@ -270,7 +259,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onUnmounted, toRaw, watch } from 'vue'
-import { useIntervalFn } from '@vueuse/core'
+import { useIntervalFn, useStorage } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
@@ -295,10 +284,7 @@ import AccountStatsModal from '@/components/admin/account/AccountStatsModal.vue'
 import ScheduledTestsPanel from '@/components/admin/account/ScheduledTestsPanel.vue'
 import type { SelectOption } from '@/components/common/Select.vue'
 import AccountStatusIndicator from '@/components/account/AccountStatusIndicator.vue'
-import AccountUsageCell from '@/components/account/AccountUsageCell.vue'
 import AccountTodayStatsCell from '@/components/account/AccountTodayStatsCell.vue'
-import UpstreamBillingRateCell from '@/components/account/UpstreamBillingRateCell.vue'
-import AccountPriorityCell from '@/components/account/AccountPriorityCell.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ErrorPassthroughRulesModal from '@/components/admin/ErrorPassthroughRulesModal.vue'
 import TLSFingerprintProfilesModal from '@/components/admin/TLSFingerprintProfilesModal.vue'
@@ -308,13 +294,13 @@ import { buildAccountUsageRefreshKey } from '@/utils/accountUsageRefresh'
 import { formatDateTime, formatRelativeTime } from '@/utils/format'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { getFloatingPanelPosition } from '@/utils/floatingPanel'
-import { formatMultiplier } from '@/utils/formatters'
-import type { Account, AccountListItem, AccountPlatform, AccountType, AccountUsageInfo, WindowStats, ClaudeModel, UpstreamBillingProbeSnapshot } from '@/types'
+import type { Account, AccountListItem, AccountPlatform, AccountType, AccountUsageInfo, WindowStats, ClaudeModel } from '@/types'
 
 const { t, locale } = useI18n()
 const zh = computed(() => locale.value.startsWith('zh'))
 const appStore = useAppStore()
 
+const compactCards = useStorage('account-cards-compact', false)
 const detailId = ref<number | null>(null)
 const trainingAccount = ref<AccountListItem | null>(null)
 const now = ref(Date.now())
@@ -388,14 +374,6 @@ const scheduleModelOptions = ref<SelectOption[]>([])
 const togglingSchedulable = reactive(new Set<number>())
 const menu = reactive<{show:boolean, acc:Account|null, anchorRect:DOMRect|null}>({ show: false, acc: null, anchorRect: null })
 const exportingData = ref(false)
-const probingUpstreamBilling = reactive(new Set<number>())
-const syncingUpstreamGroup = reactive(new Set<number>())
-const upstreamBillingProbeGloballyEnabled = ref<boolean | undefined>(undefined)
-const upstreamBillingNow = ref(Date.now())
-const upstreamBillingRateETag = ref<string | null>(null)
-const upstreamBillingRateRefreshing = ref(false)
-let upstreamBillingRateAbortController: AbortController | null = null
-useIntervalFn(() => { upstreamBillingNow.value = Date.now() }, 60_000)
 
 // Account tools dropdown
 const showAccountToolsDropdown = ref(false)
@@ -451,8 +429,6 @@ const ACCOUNT_SORTABLE_KEYS = new Set([
   'status',
   'schedulable',
   'priority',
-  'rate_multiplier',
-  'upstream_billing_rate',
   'last_used_at',
   'created_at',
   'expires_at'
@@ -501,9 +477,8 @@ const usageBatchLoadingByAccountId = ref<Record<string, boolean>>({})
 const usageBatchRequestTokenByAccountId = ref<Record<string, number>>({})
 const usageBatchCache = new Map<number, { data: AccountUsageInfo; ts: number; refreshKey: string }>()
 const USAGE_BATCH_CACHE_TTL = 5 * 60 * 1000
-const pendingUsageBatchIds = new Set<number>()
+const pendingUsageBatch = new Map<number, boolean>()
 let usageBatchFlushTimer: ReturnType<typeof setTimeout> | null = null
-let queuedUsageBatchForce = false
 let usageBatchRequestToken = 0
 
 const buildDefaultTodayStats = (): WindowStats => ({
@@ -535,21 +510,22 @@ const setUsageBatchState = (accountID: number, usage: AccountUsageInfo | null, e
   }
 }
 
-const handleAccountUsageLoaded = (accountID: number, usage: AccountUsageInfo) => {
-  if (usageBatchByAccountId.value[String(accountID)] === usage) return
-  setUsageBatchState(accountID, usage, null)
+// A single manual query must not force an upstream refresh of unrelated cards.
+const flushQueuedUsageBatch = () => {
+  usageBatchFlushTimer = null
+  const normal: number[] = []
+  const forced: number[] = []
+  for (const [id, force] of pendingUsageBatch) {
+    if (force) forced.push(id)
+    else normal.push(id)
+  }
+  pendingUsageBatch.clear()
+  if (normal.length) void loadUsageBatch(normal, false)
+  if (forced.length) void loadUsageBatch(forced, true)
 }
 
-const flushQueuedUsageBatch = async () => {
-  usageBatchFlushTimer = null
-  const accountIDs = Array.from(pendingUsageBatchIds)
-  const force = queuedUsageBatchForce
+const loadUsageBatch = async (accountIDs: number[], force: boolean) => {
   const refreshKeys = new Map(accounts.value.map(account => [account.id, buildAccountUsageRefreshKey(account)]))
-  pendingUsageBatchIds.clear()
-  queuedUsageBatchForce = false
-
-  if (accountIDs.length === 0) return
-
   const requestTokensByAccount = accountIDs.reduce<Record<string, number>>((acc, accountID) => {
     acc[String(accountID)] = usageBatchRequestTokenByAccountId.value[String(accountID)] ?? 0
     return acc
@@ -571,7 +547,7 @@ const flushQueuedUsageBatch = async () => {
         continue
       }
       const usage = usageMap[key] ?? null
-      nextUsage[key] = usage
+      if (usage || !errorMap[key]) nextUsage[key] = usage
       nextErrors[key] = errorMap[key] ?? null
       nextLoading[key] = false
       if (usage) {
@@ -628,12 +604,11 @@ const queueBatchedUsage = (account: Account, options?: { force?: boolean }) => {
     [key]: ++usageBatchRequestToken
   }
   setUsageBatchLoading(cacheKey, true)
-  pendingUsageBatchIds.add(cacheKey)
-  queuedUsageBatchForce = queuedUsageBatchForce || force
+  pendingUsageBatch.set(cacheKey, force || pendingUsageBatch.get(cacheKey) === true)
 
   if (usageBatchFlushTimer !== null) return
   usageBatchFlushTimer = setTimeout(() => {
-    void flushQueuedUsageBatch()
+    flushQueuedUsageBatch()
   }, 0)
 }
 
@@ -799,8 +774,6 @@ const sortOptions = computed(() => [
   { key: 'status', label: t('admin.accounts.columns.status') },
   { key: 'schedulable', label: t('admin.accounts.columns.schedulable') },
   { key: 'priority', label: t('admin.accounts.columns.priority') },
-  { key: 'rate_multiplier', label: t('admin.accounts.columns.billingRateMultiplier') },
-  { key: 'upstream_billing_rate', label: t('admin.accounts.columns.upstreamBillingRate') },
   { key: 'last_used_at', label: t('admin.accounts.columns.lastUsed') },
   { key: 'created_at', label: t('admin.accounts.columns.createdAt') },
   { key: 'expires_at', label: t('admin.accounts.columns.expiresAt') }
@@ -808,21 +781,16 @@ const sortOptions = computed(() => [
 
 const resetAutoRefreshCache = () => {
   autoRefreshETag.value = null
-  upstreamBillingRateETag.value = null
 }
 
-type AccountLoadOptions = {
-  refreshTodayStats?: boolean
-}
-
-const load = async (options: AccountLoadOptions = {}) => {
+const load = async () => {
   const requestParams = params as any
   hasPendingListSync.value = false
   resetAutoRefreshCache()
   pendingTodayStatsRefresh.value = false
   requestParams.lite = '1'
   await baseLoad()
-  if (options.refreshTodayStats !== false) await refreshTodayStatsBatch()
+  await refreshTodayStatsBatch()
 }
 
 const reload = async () => {
@@ -832,118 +800,6 @@ const reload = async () => {
   await baseReload()
   await refreshTodayStatsBatch()
 }
-
-const buildUpstreamBillingRateFilters = () => {
-  const rawParams = toRaw(params) as Record<string, unknown>
-  return {
-    platform: typeof rawParams.platform === 'string' ? rawParams.platform : '',
-    type: typeof rawParams.type === 'string' ? rawParams.type : '',
-    status: typeof rawParams.status === 'string' ? rawParams.status : '',
-    search: typeof rawParams.search === 'string' ? rawParams.search : '',
-    privacy_mode: typeof rawParams.privacy_mode === 'string' ? rawParams.privacy_mode : '',
-    sort_by: sortState.sort_by,
-    sort_order: sortState.sort_order
-  }
-}
-
-const sameAccountIDOrder = (left: number[], right: number[]) =>
-  left.length === right.length && left.every((id, index) => id === right[index])
-
-const upstreamBillingRateContextKey = () => JSON.stringify({
-  page: pagination.page,
-  pageSize: pagination.page_size,
-  filters: buildUpstreamBillingRateFilters()
-})
-
-const applyUpstreamBillingRateSnapshots = async (
-  result: NonNullable<Awaited<ReturnType<typeof adminAPI.accounts.getUpstreamBillingRatesWithEtag>>['data']>
-) => {
-  const nextIDs = result.items.map(item => item.account_id)
-  const currentIDs = accounts.value.map(account => account.id)
-
-  // The compact response cannot fill a row that crossed a page boundary.
-  // Only that case needs the expensive, full account-list request.
-  if (result.total !== pagination.total || !sameAccountIDOrder(nextIDs, currentIDs)) {
-    try {
-      await load({ refreshTodayStats: false })
-    } catch (error) {
-      console.error('Failed to reconcile upstream billing sort:', error)
-    }
-    return
-  }
-
-  const itemsByID = new Map(result.items.map(item => [item.account_id, item]))
-  let changed = false
-  const nextAccounts = accounts.value.map(account => {
-    const item = itemsByID.get(account.id)
-    if (!item) return account
-    const nextSnapshot = item.snapshot ?? null
-    const previousSnapshot = account.extra?.upstream_billing_probe ?? null
-    if (JSON.stringify(previousSnapshot) === JSON.stringify(nextSnapshot)) return account
-
-    const nextExtra = { ...(account.extra ?? {}) }
-    if (nextSnapshot) nextExtra.upstream_billing_probe = nextSnapshot
-    else delete nextExtra.upstream_billing_probe
-    const nextAccount = {
-      ...account,
-      ...(typeof nextSnapshot?.synced_rate_multiplier === 'number'
-        ? { rate_multiplier: nextSnapshot.synced_rate_multiplier }
-        : {}),
-      extra: nextExtra
-    }
-    syncAccountRefs(nextAccount)
-    changed = true
-    return nextAccount
-  })
-
-  if (changed) {
-    accounts.value = nextAccounts
-    upstreamBillingNow.value = Date.now()
-  }
-}
-
-const refreshUpstreamBillingRates = async (force = false) => {
-  if (upstreamBillingRateRefreshing.value || loading.value || accounts.value.length === 0) return
-  if (!force && (
-    probingUpstreamBilling.size > 0 ||
-    isAnyModalOpen.value ||
-    menu.show ||
-    showAccountToolsDropdown.value ||
-    showAutoRefreshDropdown.value ||
-    (typeof document !== 'undefined' && document.hidden)
-  )) return
-
-  const controller = new AbortController()
-  upstreamBillingRateAbortController = controller
-  upstreamBillingRateRefreshing.value = true
-  try {
-    const requestContextKey = upstreamBillingRateContextKey()
-    const result = await adminAPI.accounts.getUpstreamBillingRatesWithEtag(
-      pagination.page,
-      pagination.page_size,
-      buildUpstreamBillingRateFilters(),
-      { etag: force ? null : upstreamBillingRateETag.value, signal: controller.signal }
-    )
-    if (loading.value || requestContextKey !== upstreamBillingRateContextKey()) return
-    if (result.etag) upstreamBillingRateETag.value = result.etag
-    if (!result.notModified && result.data) await applyUpstreamBillingRateSnapshots(result.data)
-  } catch (error) {
-    const refreshError = error as { name?: string; code?: string }
-    if (refreshError.name !== 'AbortError' && refreshError.name !== 'CanceledError' && refreshError.code !== 'ERR_CANCELED') {
-      console.error('Failed to refresh upstream billing rates:', error)
-    }
-  } finally {
-    if (upstreamBillingRateAbortController === controller) upstreamBillingRateAbortController = null
-    upstreamBillingRateRefreshing.value = false
-  }
-}
-
-const refreshUpstreamBillingSortedList = async (force = false) => {
-  if (!force && sortState.sort_by !== 'upstream_billing_rate') return
-  await refreshUpstreamBillingRates(force)
-}
-
-useIntervalFn(() => { void refreshUpstreamBillingRates() }, 5 * 60_000, { immediate: false })
 
 const saveAccountFilterValues = () => {
   try {
@@ -994,9 +850,6 @@ const handleSort = (key: string, order: AccountSortOrder) => {
 }
 
 watch(loading, (isLoading, wasLoading) => {
-  if (wasLoading && !isLoading) {
-    upstreamBillingNow.value = Date.now()
-  }
   if (wasLoading && !isLoading && pendingTodayStatsRefresh.value) {
     pendingTodayStatsRefresh.value = false
     refreshTodayStatsBatch().catch((error) => {
@@ -1135,7 +988,6 @@ const refreshAccountsIncrementally = async () => {
       mergeAccountsIncrementally(result.data.items || [])
       hasPendingListSync.value = false
     }
-    upstreamBillingNow.value = Date.now()
 
     await refreshTodayStatsBatch()
   } catch (error) {
@@ -1160,17 +1012,8 @@ watch(
 )
 
 const handleManualRefresh = async () => {
-  await Promise.all([load(), loadUpstreamBillingProbeGlobalState()])
+  await load()
   for (const row of accounts.value) queueBatchedUsage(row, { force: true })
-}
-
-const loadUpstreamBillingProbeGlobalState = async () => {
-  try {
-    const settings = await adminAPI.accounts.getUpstreamBillingProbeSettings()
-    upstreamBillingProbeGloballyEnabled.value = settings.enabled
-  } catch (error) {
-    console.error('Failed to load upstream billing probe settings:', error)
-  }
 }
 
 const closeAccountToolsDropdown = () => {
@@ -1339,40 +1182,6 @@ const handleBulkRefreshToken = async () => {
   } catch (error) {
     console.error('Failed to bulk refresh token:', error)
     appStore.showError(String(error))
-  }
-}
-const handleBulkProbeUpstreamBilling = async () => {
-  const accountIDs = [...selIds.value]
-  if (accountIDs.length === 0) {
-    appStore.showError(t('admin.accounts.upstreamBilling.noEligibleAccounts'))
-    return
-  }
-  if (accountIDs.length > 20) {
-    appStore.showError(t('admin.accounts.upstreamBilling.batchLimit'))
-    return
-  }
-  accountIDs.forEach(id => probingUpstreamBilling.add(id))
-  try {
-    const results = await adminAPI.accounts.probeUpstreamBillingBatch(accountIDs)
-    let patched = false
-    results.forEach(result => {
-      if (result.snapshot) {
-        patchUpstreamBillingSnapshot(result.account_id, result.snapshot)
-        patched = true
-      }
-    })
-    if (patched) await refreshAccountsAfterUpstreamBillingProbe()
-    const failed = results.filter(result => result.error).length
-    if (failed > 0) {
-      appStore.showError(t('admin.accounts.upstreamBilling.batchPartial', { success: results.length - failed, failed }))
-    } else {
-      appStore.showSuccess(t('admin.accounts.upstreamBilling.batchCompleted', { count: results.length }))
-    }
-  } catch (error) {
-    console.error('Failed to probe upstream billing in batch:', error)
-    appStore.showError(extractApiErrorMessage(error, t('admin.accounts.upstreamBilling.probeFailed')))
-  } finally {
-    accountIDs.forEach(id => probingUpstreamBilling.delete(id))
   }
 }
 const updateSchedulableInList = (accountIds: number[], schedulable: boolean) => {
@@ -1639,61 +1448,9 @@ const patchAccountInList = (updatedAccount: Account) => {
   accounts.value = nextAccounts
   syncAccountRefs(mergedAccount)
 }
-const patchUpstreamBillingSnapshot = (accountID: number, snapshot: UpstreamBillingProbeSnapshot) => {
-  const account = accounts.value.find(item => item.id === accountID)
-  if (!account) return
-  upstreamBillingNow.value = Date.now()
-  patchAccountInList({
-    ...account,
-    ...(typeof snapshot.synced_rate_multiplier === 'number'
-      ? { rate_multiplier: snapshot.synced_rate_multiplier }
-      : {}),
-    extra: { ...account.extra, upstream_billing_probe: snapshot }
-  })
-}
-const refreshAccountsAfterUpstreamBillingProbe = async () => {
-  await refreshUpstreamBillingSortedList(true)
-}
-const handleProbeUpstreamBilling = async (account: Account) => {
-  if (probingUpstreamBilling.has(account.id)) return
-  probingUpstreamBilling.add(account.id)
-  try {
-    const result = await adminAPI.accounts.probeUpstreamBilling(account.id)
-    if (result.snapshot) {
-      patchUpstreamBillingSnapshot(account.id, result.snapshot)
-      await refreshAccountsAfterUpstreamBillingProbe()
-    }
-  } catch (error) {
-    console.error('Failed to probe upstream billing:', error)
-    appStore.showError(extractApiErrorMessage(error, t('admin.accounts.upstreamBilling.probeFailed')))
-  } finally {
-    probingUpstreamBilling.delete(account.id)
-  }
-}
 const handleAccountUpdated = (updatedAccount: Account) => {
   patchAccountInList(updatedAccount)
   enterAutoRefreshSilentWindow()
-}
-const syncUpstreamGroup = async (account: AccountListItem) => {
-  if (syncingUpstreamGroup.has(account.id)) return
-  syncingUpstreamGroup.add(account.id)
-  try {
-    const fields = await adminAPI.accounts.previewUpstreamGroup({ account_id: account.id })
-    if (!fields.name && !fields.notes) {
-      appStore.showInfo(t('admin.accounts.upstreamBilling.groupUnavailable'))
-      return
-    }
-    if (fields.name === account.name) delete fields.name
-    if (fields.notes === account.notes) delete fields.notes
-    if (fields.name || fields.notes) {
-      handleAccountUpdated(await adminAPI.accounts.update(account.id, fields))
-    }
-    appStore.showSuccess(t('admin.accounts.upstreamBilling.groupSynced'))
-  } catch (error) {
-    appStore.showError(extractApiErrorMessage(error, t('admin.accounts.upstreamBilling.groupFailed')))
-  } finally {
-    syncingUpstreamGroup.delete(account.id)
-  }
 }
 const formatExportTimestamp = () => {
   const now = new Date()
@@ -1920,7 +1677,6 @@ const handleClickOutside = (event: MouseEvent) => {
 
 onMounted(async () => {
   load()
-  loadUpstreamBillingProbeGlobalState()
   window.addEventListener('scroll', handleScroll, true)
   window.addEventListener('resize', handleViewportResize)
   document.addEventListener('click', handleClickOutside)
@@ -1934,12 +1690,11 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
-  upstreamBillingRateAbortController?.abort()
   if (usageBatchFlushTimer !== null) {
     clearTimeout(usageBatchFlushTimer)
     usageBatchFlushTimer = null
   }
-  pendingUsageBatchIds.clear()
+  pendingUsageBatch.clear()
   window.removeEventListener('scroll', handleScroll, true)
   window.removeEventListener('resize', handleViewportResize)
   document.removeEventListener('click', handleClickOutside)

@@ -4,8 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const {
   createAccountMock,
-  probeUpstreamBillingMock,
-  previewUpstreamGroup,
   syncUpstreamModelsMock,
   showWarningMock,
   importCodexSessionMock,
@@ -13,8 +11,6 @@ const {
   authIsSimpleMode,
 } = vi.hoisted(() => ({
   createAccountMock: vi.fn(),
-  probeUpstreamBillingMock: vi.fn(),
-  previewUpstreamGroup: vi.fn(),
   syncUpstreamModelsMock: vi.fn(),
   showWarningMock: vi.fn(),
   importCodexSessionMock: vi.fn(),
@@ -42,8 +38,6 @@ vi.mock('@/api/admin', () => ({
   adminAPI: {
     accounts: {
       create: createAccountMock,
-      probeUpstreamBilling: probeUpstreamBillingMock,
-      previewUpstreamGroup,
       syncUpstreamModels: syncUpstreamModelsMock,
       checkMixedChannelRisk: vi.fn().mockResolvedValue({ has_risk: false }),
       importCodexSession: importCodexSessionMock,
@@ -166,41 +160,27 @@ async function selectButtonByText(wrapper: ReturnType<typeof mountModal>, text: 
   await button?.trigger('click')
 }
 
-async function submitApiKeyAccount(
-  platform: 'openai',
-  enableLongContextBilling = false,
-  disableUpstreamBillingProbe = false
-) {
+async function submitApiKeyAccount(platform: 'openai') {
   const wrapper = mountModal()
   await selectButtonByText(wrapper, 'API Key')
   await wrapper.get('form#create-account-form input[type="text"]').setValue(`${platform} account`)
   await wrapper.get('form#create-account-form input[type="password"]').setValue('test-api-key')
-  if (enableLongContextBilling) {
-    await wrapper.get('[data-testid="openai-long-context-billing-toggle"]').trigger('click')
-  }
-  if (disableUpstreamBillingProbe) {
-    await wrapper.get('[data-testid="upstream-billing-auto-probe"]').trigger('click')
-  }
   await wrapper.get('form#create-account-form').trigger('submit.prevent')
   await flushPromises()
   return wrapper
 }
 
-async function openCodexImportStep(toggleClicks = 0) {
+async function openCodexImportStep() {
   const wrapper = mountModal()
-  for (let click = 0; click < toggleClicks; click += 1) {
-    await wrapper.get('[data-testid="openai-long-context-billing-toggle"]').trigger('click')
-  }
   await wrapper.get('form#create-account-form input[type="text"]').setValue('Codex import')
   await wrapper.get('form#create-account-form').trigger('submit.prevent')
   return wrapper
 }
 
-describe('CreateAccountModal OpenAI long-context billing', () => {
+describe('CreateAccountModal OpenAI', () => {
   beforeEach(() => {
     authIsSimpleMode.value = true
     createAccountMock.mockReset().mockResolvedValue({ id: 42, platform: 'openai', type: 'apikey' })
-    probeUpstreamBillingMock.mockReset().mockResolvedValue({})
     syncUpstreamModelsMock.mockReset().mockResolvedValue({ models: [], metadata: {} })
     showWarningMock.mockReset()
     importCodexSessionMock.mockReset().mockResolvedValue({
@@ -235,25 +215,6 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     const models = wrapper.getComponent(ModelWhitelistSelectorStub).props('modelValue') as string[]
     expect(models.some(model => model.startsWith('gpt-'))).toBe(true)
     expect(models.some(model => model.startsWith('claude-'))).toBe(false)
-  })
-
-  it('creates an API key account with group sync only after opt-in', async () => {
-    const wrapper = mountModal()
-    await selectButtonByText(wrapper, 'API Key')
-    await wrapper.get('[data-tour="account-form-name"]').setValue('local')
-    await wrapper.get('form input[type="password"]').setValue('synthetic-key')
-    const group = wrapper.get('[data-testid="upstream-billing-group-sync"]')
-    const probe = wrapper.get('[data-testid="upstream-billing-auto-probe"]')
-    expect(group.attributes('aria-checked')).toBe('false')
-    await probe.trigger('click')
-    await group.trigger('click')
-    expect(probe.attributes('aria-checked')).toBe('true')
-    await wrapper.get('#create-account-form').trigger('submit.prevent')
-    await flushPromises()
-    expect(createAccountMock.mock.calls[0]?.[0]).toMatchObject({
-      upstream_billing_group_sync_enabled: true, upstream_billing_probe_enabled: true
-    })
-    wrapper.unmount()
   })
 
   it('can create a passthrough account with model filtering enabled', async () => {
@@ -314,37 +275,14 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     wrapper.unmount()
   })
 
-  it('hides only the redundant account toggle when every selected group enables tier pricing', async () => {
-    authIsSimpleMode.value = false
-    const wrapper = mountModal([
-      { id: 1, long_context_pricing_enabled: true },
-      { id: 2, long_context_pricing_enabled: true },
-    ])
-
-    await wrapper.get('[data-testid="select-pricing-groups"]').trigger('click')
-
-    expect(wrapper.find('[data-testid="openai-long-context-billing-toggle"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="create-openai-ws-mode"]').exists()).toBe(true)
-  })
-
-  it('keeps the account toggle when any selected group disables tier pricing', async () => {
-    authIsSimpleMode.value = false
-    const wrapper = mountModal([
-      { id: 1, long_context_pricing_enabled: true },
-      { id: 2, long_context_pricing_enabled: false },
-    ])
-
-    await wrapper.get('[data-testid="select-pricing-groups"]').trigger('click')
-
-    expect(wrapper.find('[data-testid="openai-long-context-billing-toggle"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="create-openai-ws-mode"]').exists()).toBe(true)
-  })
-
-  it('sends false explicitly for normal OpenAI account creation by default', async () => {
+  it('omits custom billing settings when creating an account', async () => {
     await submitApiKeyAccount('openai')
 
     expect(createAccountMock).toHaveBeenCalledTimes(1)
-    expect(createAccountMock.mock.calls[0]?.[0]?.extra?.openai_long_context_billing_enabled).toBe(false)
+    const payload = createAccountMock.mock.calls[0]?.[0]
+    expect(payload).not.toHaveProperty('rate_multiplier')
+    expect(payload).not.toHaveProperty('upstream_billing_probe_enabled')
+    expect(payload?.extra?.openai_long_context_billing_enabled).toBeUndefined()
   })
 
   it('omits the upstream request id header from extra when left empty', async () => {
@@ -537,38 +475,6 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     apiKeyWrapper.unmount()
   })
 
-  it('enables upstream billing probes by default for new OpenAI API key accounts', async () => {
-    await submitApiKeyAccount('openai')
-
-    expect(createAccountMock.mock.calls[0]?.[0]?.upstream_billing_probe_enabled).toBe(true)
-  })
-
-  it('waits for the initial upstream billing probe before refreshing the account list', async () => {
-    let resolveProbe: (() => void) | undefined
-    probeUpstreamBillingMock.mockImplementationOnce(
-      () => new Promise<void>((resolve) => {
-        resolveProbe = resolve
-      })
-    )
-
-    const wrapper = await submitApiKeyAccount('openai')
-
-    expect(probeUpstreamBillingMock).toHaveBeenCalledWith(42)
-    expect(wrapper.emitted('created')).toBeUndefined()
-
-    resolveProbe?.()
-    await flushPromises()
-
-    expect(wrapper.emitted('created')).toHaveLength(1)
-  })
-
-  it('sends an explicit disabled state when the create toggle is turned off', async () => {
-    await submitApiKeyAccount('openai', false, true)
-
-    expect(createAccountMock.mock.calls[0]?.[0]?.upstream_billing_probe_enabled).toBe(false)
-    expect(probeUpstreamBillingMock).not.toHaveBeenCalled()
-  })
-
   describe('account scheduling threshold override', () => {
     const toggleSelector = '[data-testid="create-account-scheduling-threshold"]'
     const enabledSelector = '[data-testid="create-account-scheduling-threshold-enabled"]'
@@ -639,13 +545,6 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     expect(importCodexSessionMock).toHaveBeenCalledTimes(1)
   })
 
-  it('sends true explicitly when OpenAI long-context billing is enabled', async () => {
-    await submitApiKeyAccount('openai', true)
-
-    expect(createAccountMock).toHaveBeenCalledTimes(1)
-    expect(createAccountMock.mock.calls[0]?.[0]?.extra?.openai_long_context_billing_enabled).toBe(true)
-  })
-
   it('leaves Codex session import billing ownership to the backend', async () => {
     const wrapper = await openCodexImportStep()
     await wrapper.get('[data-testid="import-codex-session"]').trigger('click')
@@ -664,37 +563,6 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     expect(createOpenAICodexPATMock.mock.calls[0]?.[0]?.extra?.openai_long_context_billing_enabled).toBeUndefined()
   })
 
-  it('sends explicit true for Codex session import after the toggle is enabled', async () => {
-    const wrapper = await openCodexImportStep(1)
-    await wrapper.get('[data-testid="import-codex-session"]').trigger('click')
-    await flushPromises()
-
-    expect(importCodexSessionMock.mock.calls[0]?.[0]?.extra?.openai_long_context_billing_enabled).toBe(true)
-  })
-
-  it('sends explicit false for Codex session import after the toggle is changed back', async () => {
-    const wrapper = await openCodexImportStep(2)
-    await wrapper.get('[data-testid="import-codex-session"]').trigger('click')
-    await flushPromises()
-
-    expect(importCodexSessionMock.mock.calls[0]?.[0]?.extra?.openai_long_context_billing_enabled).toBe(false)
-  })
-
-  it('sends explicit true for Codex PAT import after the toggle is enabled', async () => {
-    const wrapper = await openCodexImportStep(1)
-    await wrapper.get('[data-testid="import-codex-pat"]').trigger('click')
-    await flushPromises()
-
-    expect(createOpenAICodexPATMock.mock.calls[0]?.[0]?.extra?.openai_long_context_billing_enabled).toBe(true)
-  })
-
-  it('sends explicit false for Codex PAT import after the toggle is changed back', async () => {
-    const wrapper = await openCodexImportStep(2)
-    await wrapper.get('[data-testid="import-codex-pat"]').trigger('click')
-    await flushPromises()
-
-    expect(createOpenAICodexPATMock.mock.calls[0]?.[0]?.extra?.openai_long_context_billing_enabled).toBe(false)
-  })
 })
 
 describe('CreateAccountModal OpenAI ignore default service_tier downgrade', () => {

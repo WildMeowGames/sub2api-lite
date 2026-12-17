@@ -1,17 +1,6 @@
 <template>
   <div v-if="visible" class="space-y-1">
-    <!--
-      Unified action row. Parents that already render their own "local query"
-      affordance (e.g. AccountUsageCell's active-sampling refresh) pass it in
-      via the #pre-actions slot so the user sees a single row of related
-      buttons rather than two near-duplicate "查询" rows.
-
-      The 5h / 7d window bars are deliberately NOT rendered here — the local
-      active-sampling display (UsageProgressBar in AccountUsageCell) already
-      owns that real estate. This cell queries Codex points and reset credits,
-      and lets the operator consume a reset credit if needed.
-    -->
-    <div class="flex flex-wrap items-center gap-1.5">
+    <div class="quota-actions flex min-w-0 items-center gap-1">
       <slot name="pre-actions" />
 
       <button
@@ -73,7 +62,6 @@
         {{ t('admin.accounts.openaiQuotaReset.points') }}
         <span class="truncate tabular-nums">{{ creditsDisplay }}</span>
       </button>
-      <OpenAIReferralCell :account="account" />
     </div>
 
     <div v-if="creditsCacheWarning" class="text-[10px] text-amber-600 dark:text-amber-400">
@@ -168,6 +156,7 @@
     </div>
 
     <ConfirmDialog
+      v-if="showResetConfirm"
       :show="showResetConfirm"
       :title="t('admin.accounts.openaiQuotaReset.confirmTitle')"
       :message="t('admin.accounts.openaiQuotaReset.confirmMessage', { count: availableResetCount })"
@@ -191,7 +180,6 @@ import {
   type OpenAIQuotaResetResult
 } from '@/api/admin/accounts'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
-import OpenAIReferralCell from '@/components/account/OpenAIReferralCell.vue'
 
 const props = defineProps<{
   account: Account
@@ -199,6 +187,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'account-updated': [account: Account]
+  reset: []
 }>()
 
 const { t } = useI18n()
@@ -500,6 +489,7 @@ const confirmReset = async () => {
       data.value = null
     }
     if (result.account) emit('account-updated', result.account)
+    emit('reset')
 
     if (result.warning_code === 'reset_credit_cache_refresh_failed') {
       resetWarning.value = t('admin.accounts.openaiQuotaReset.resetCacheRefreshFailed')
@@ -547,3 +537,13 @@ watch(
   }
 )
 </script>
+
+<style scoped>
+.quota-actions > button,
+.quota-actions > :slotted(button) {
+  @apply h-7 flex-auto justify-center whitespace-nowrap rounded-md bg-gray-50 px-1 text-[11px] font-medium disabled:cursor-not-allowed disabled:opacity-50 dark:bg-dark-700/60;
+}
+.quota-actions > [data-testid="codex-credits"] {
+  @apply min-w-0;
+}
+</style>

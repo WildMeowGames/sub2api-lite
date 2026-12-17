@@ -23,9 +23,6 @@ import type {
   OpenAICodexPATCreateRequest,
   CheckMixedChannelRequest,
   CheckMixedChannelResponse,
-  UpstreamBillingProbeResult,
-  UpstreamBillingProbeSettings,
-  UpstreamBillingRatesResponse,
   OllamaCloudUsageSettings,
   OllamaCloudUsageState,
   GrokMediaEligibilityMode,
@@ -76,45 +73,6 @@ export interface AccountListWithEtagResult {
   notModified: boolean
   etag: string | null
   data: PaginatedResponse<AccountListItem> | null
-}
-
-export interface AccountUpstreamBillingRatesWithEtagResult {
-  notModified: boolean
-  etag: string | null
-  data: UpstreamBillingRatesResponse | null
-}
-
-export async function getUpstreamBillingRatesWithEtag(
-  page: number = 1,
-  pageSize: number = 20,
-  filters?: {
-    platform?: string
-    type?: string
-    status?: string
-    group?: string
-    search?: string
-    privacy_mode?: string
-    sort_by?: string
-    sort_order?: 'asc' | 'desc'
-  },
-  options?: {
-    signal?: AbortSignal
-    etag?: string | null
-  }
-): Promise<AccountUpstreamBillingRatesWithEtagResult> {
-  const headers: Record<string, string> = {}
-  if (options?.etag) headers['If-None-Match'] = options.etag
-
-  const response = await apiClient.get<UpstreamBillingRatesResponse>('/admin/accounts/upstream-billing-rates', {
-    params: { page, page_size: pageSize, ...filters },
-    headers,
-    signal: options?.signal,
-    validateStatus: (status) => (status >= 200 && status < 300) || status === 304
-  })
-
-  const etagHeader = typeof response.headers?.etag === 'string' ? response.headers.etag : null
-  if (response.status === 304) return { notModified: true, etag: etagHeader, data: null }
-  return { notModified: false, etag: etagHeader, data: response.data }
 }
 
 export async function listWithEtag(
@@ -539,7 +497,6 @@ export async function bulkUpdate(
   failed: number
   success_ids?: number[]
   failed_ids?: number[]
-  long_context_inherited_count?: number
   results: Array<{ account_id: number; success: boolean; error?: string }>
   }> {
   const payload = Array.isArray(accountIdsOrPayload)
@@ -553,7 +510,6 @@ export async function bulkUpdate(
     failed: number
     success_ids?: number[]
     failed_ids?: number[]
-    long_context_inherited_count?: number
     results: Array<{ account_id: number; success: boolean; error?: string }>
   }>('/admin/accounts/bulk-update', payload)
   return data
@@ -1017,55 +973,6 @@ export async function createSparkShadow(parentId: number, payload: SparkShadowCr
   return data
 }
 
-export async function getUpstreamBillingProbeSettings(): Promise<UpstreamBillingProbeSettings> {
-  const { data } = await apiClient.get<UpstreamBillingProbeSettings>('/admin/accounts/upstream-billing-probe/settings')
-  return data
-}
-
-export async function updateUpstreamBillingProbeSettings(
-  settings: UpstreamBillingProbeSettings
-): Promise<UpstreamBillingProbeSettings> {
-  const { data } = await apiClient.put<UpstreamBillingProbeSettings>(
-    '/admin/accounts/upstream-billing-probe/settings',
-    settings
-  )
-  return data
-}
-
-export async function setUpstreamBillingProbeEnabled(id: number, enabled: boolean): Promise<void> {
-  await apiClient.put(`/admin/accounts/${id}/upstream-billing-probe`, { enabled })
-}
-
-export async function probeUpstreamBilling(id: number): Promise<UpstreamBillingProbeResult> {
-  const { data } = await apiClient.post<UpstreamBillingProbeResult>(`/admin/accounts/${id}/upstream-billing-probe`)
-  return data
-}
-
-export type UpstreamGroupSource = { account_id: number } | {
-  platform: string
-  base_url: string
-  api_key: string
-  proxy_id?: number | null
-}
-
-export async function previewUpstreamGroup(source: UpstreamGroupSource, signal?: AbortSignal) {
-  const { data } = await apiClient.post<{ group_name?: string; group_description?: string }>(
-    '/admin/accounts/upstream-billing-probe/group-preview', source, { signal }
-  )
-  const fields: { name?: string; notes?: string } = {}
-  if (data.group_name?.trim()) fields.name = data.group_name
-  if (data.group_description?.trim()) fields.notes = data.group_description
-  return fields
-}
-
-export async function probeUpstreamBillingBatch(accountIds: number[]): Promise<UpstreamBillingProbeResult[]> {
-  const { data } = await apiClient.post<{ results: UpstreamBillingProbeResult[] }>(
-    '/admin/accounts/upstream-billing-probe/batch',
-    { account_ids: accountIds }
-  )
-  return data.results
-}
-
 export async function getOllamaCloudUsageSettings(): Promise<OllamaCloudUsageSettings> {
   const { data } = await apiClient.get<OllamaCloudUsageSettings>('/admin/accounts/ollama-cloud-usage/settings')
   return data
@@ -1145,7 +1052,6 @@ export async function refreshOpenCodeGoUsage(id: number): Promise<OpenCodeGoUsag
 export const accountsAPI = {
   list,
   listWithEtag,
-  getUpstreamBillingRatesWithEtag,
   getById,
   create,
   duplicate,
@@ -1194,12 +1100,6 @@ export const accountsAPI = {
   refreshOpenAIQuota,
   resetOpenAIQuota,
   createSparkShadow,
-  getUpstreamBillingProbeSettings,
-  updateUpstreamBillingProbeSettings,
-  setUpstreamBillingProbeEnabled,
-  probeUpstreamBilling,
-  previewUpstreamGroup,
-  probeUpstreamBillingBatch,
   getOllamaCloudUsageSettings,
   updateOllamaCloudUsageSettings,
   getOllamaCloudUsage,

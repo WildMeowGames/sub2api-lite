@@ -29,7 +29,7 @@ describe('AccountBulkActionsBar', () => {
     expect(wrapper.emitted('select-all-results')).toHaveLength(1)
   })
 
-  it('preserves the upstream billing probe action from v0.1.166', async () => {
+  it('omits the retired upstream rate probe when accounts are selected', async () => {
     const wrapper = mount(AccountBulkActionsBar, {
       props: {
         selectedIds: [1],
@@ -43,8 +43,6 @@ describe('AccountBulkActionsBar', () => {
       item.text().includes('admin.accounts.bulkActions.probeUpstreamBilling')
     )
 
-    expect(button).toBeDefined()
-    await button!.trigger('click')
-    expect(wrapper.emitted('probe-upstream-billing')).toHaveLength(1)
+    expect(button).toBeUndefined()
   })
 })

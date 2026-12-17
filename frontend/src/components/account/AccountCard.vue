@@ -34,10 +34,42 @@
             :style="{ width: Math.min(100, Math.max(0, meter.used)) + '%' }"></span>
         </span>
         <span class="w-9 text-right font-medium" :class="meter.used == null ? 'text-gray-400' : ''">{{ meter.used == null ? '—' : Math.round(meter.used) + '%' }}</span>
+        <time v-if="!compact && meter.resetAt" :datetime="meter.resetAt"
+          class="shrink-0 whitespace-nowrap text-[10px] text-gray-500 dark:text-gray-400">
+          {{ meter.resetText }} {{ zh ? '重置' : 'reset' }}
+        </time>
       </span>
       <span v-if="!meters.length" class="text-xs text-gray-500 dark:text-gray-400">{{ usageText }}</span>
     </button>
-    <div class="mt-auto flex items-center gap-0.5 border-t border-gray-100 pt-1.5 dark:border-dark-700">
+    <template v-if="!compact">
+      <div v-if="account.platform === 'openai' && account.type === 'oauth'" class="space-y-1.5">
+        <div class="flex flex-wrap items-center justify-between gap-x-1 text-[11px] tabular-nums text-gray-500 dark:text-gray-400">
+          <span>{{ t('admin.accounts.usageWindow.quotaObservedAt') }}</span>
+          <time v-if="observedAt" :datetime="observedAt">{{ formatDateTime(observedAt) }}</time>
+          <span v-else>—</span>
+        </div>
+        <div v-if="usageError || usage?.error || usage?.error_code" role="alert" class="text-[11px] text-amber-700 dark:text-amber-300">
+          {{ t(hasReading ? 'admin.accounts.usageWindow.quotaRefreshFailedCached' : 'admin.accounts.usageWindow.quotaRefreshFailedUnknown') }}
+        </div>
+        <OpenAIQuotaResetCell :account="account" @account-updated="emit('updated', $event)" @reset="emit('query')">
+          <template #pre-actions>
+            <button type="button" data-testid="query-usage" class="inline-flex items-center gap-1 text-primary-600 hover:bg-primary-50 dark:text-primary-400 dark:hover:bg-primary-900/30"
+              :disabled="usageLoading" @click="emit('query')">
+              <Icon name="refresh" class="h-3 w-3" :class="{ 'animate-spin': usageLoading }" />
+              {{ t('admin.accounts.usageWindow.activeQuery') }}
+            </button>
+          </template>
+        </OpenAIQuotaResetCell>
+      </div>
+      <div class="mt-auto flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400">
+        <span>{{ t('admin.accounts.columns.priority') }}</span>
+        <AccountPriorityCell :account="account" @updated="emit('updated', $event)" @error="emit('error', $event)" />
+        <button class="card-action ml-auto gap-1 !text-primary-600 dark:!text-primary-400" data-testid="card-stats" @click="emit('stats')">
+          <Icon name="chartBar" size="sm" />{{ zh ? '统计' : 'Stats' }}
+        </button>
+      </div>
+    </template>
+    <div :class="{ 'mt-auto': compact }" class="flex items-center gap-0.5 border-t border-gray-100 pt-1.5 dark:border-dark-700">
       <button class="mr-auto min-w-0 truncate text-xs text-gray-500 hover:text-primary-600 dark:text-gray-400" @click="emit('stats')">
         {{ zh ? '今日 ' : 'Today ' }}{{ stats ? stats.requests.toLocaleString() : '—' }}{{ zh ? ' 次' : ' req' }}
         <span v-if="stats?.cost"> · &#36;{{ stats.cost.toFixed(2) }}</span>
@@ -53,13 +85,16 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import AccountPriorityCell from './AccountPriorityCell.vue'
+import OpenAIQuotaResetCell from './OpenAIQuotaResetCell.vue'
 import Icon from '@/components/icons/Icon.vue'
-import type { AccountListItem, AccountUsageInfo, UsageProgress, WindowStats } from '@/types'
+import type { Account, AccountListItem, AccountUsageInfo, UsageProgress, WindowStats } from '@/types'
 import { canSetTraining, trainingStatusKey } from '@/utils/trainingSharing'
 import { formatDateTime } from '@/utils/format'
 
 const props = defineProps<{
   account: AccountListItem
+  compact?: boolean
   selected: boolean
   pending: boolean
   stats?: WindowStats
@@ -69,6 +104,7 @@ const props = defineProps<{
   now: number
 }>()
 const emit = defineEmits<{
+  query: []; updated: [account: Account]; error: [message: string]
   select: []; schedule: []; details: []; stats: []; edit: []; delete: []; more: [event: MouseEvent]
 }>()
 const { t, locale } = useI18n()
@@ -96,12 +132,16 @@ const status = computed(() => {
 })
 const meters = computed(() => {
   const a = props.account
-  const items: Array<{ label: string; used: number | null; hint: string }> = []
+  const items: Array<{ label: string; used: number | null; hint: string; resetAt?: string; resetText?: string }> = []
   const addWindow = (label: string, value?: UsageProgress | null) => {
     if (!value) return
     const used = value.utilization_unknown ? null : value.utilization
-    const hint = value.resets_at ? (zh.value ? '重置时间 ' : 'Resets ') + formatDateTime(value.resets_at) : ''
-    items.push({ label, used, hint })
+    const resetAt = value.resets_at && Number.isFinite(Date.parse(value.resets_at)) ? value.resets_at : undefined
+    const hint = resetAt ? (zh.value ? '重置时间 ' : 'Resets ') + formatDateTime(resetAt) : ''
+    const resetText = resetAt ? formatDateTime(resetAt, {
+      month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
+    }) : ''
+    items.push({ label, used, hint, resetAt, resetText })
   }
   const addQuota = (label: string, used?: number | null, limit?: number | null) => {
     if (!limit || limit <= 0) return
@@ -117,6 +157,8 @@ const meters = computed(() => {
   }
   return items
 })
+const hasReading = computed(() => meters.value.some(meter => meter.used != null))
+const observedAt = computed(() => hasReading.value ? props.usage?.updated_at : null)
 const usageText = computed(() => {
   if (props.account.type === 'apikey') return zh.value ? '未设额度上限' : 'No quota limit'
   if (props.usageLoading) return zh.value ? '正在读取额度…' : 'Loading usage…'
