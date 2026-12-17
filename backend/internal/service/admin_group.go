@@ -93,9 +93,7 @@ func (s *adminServiceImpl) GetGroupModelsListCandidates(ctx context.Context, id 
 			platform = group.Platform
 		}
 	}
-	if platform == "" {
-		platform = PlatformAnthropic
-	}
+	platform = NormalizeGroupPlatform(platform)
 
 	candidates := defaultModelsListCandidateIDs(platform)
 	if id <= 0 || s.accountRepo == nil {

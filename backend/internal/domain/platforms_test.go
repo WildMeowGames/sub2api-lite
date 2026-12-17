@@ -10,7 +10,7 @@ import (
 // （Command Code、Cline、Ollama Cloud）按同类平台（OpenCode）的位置补入。
 var (
 	legacyDisplayOrder = []string{
-		PlatformAnthropic, PlatformOpenAI, PlatformGemini, PlatformAntigravity, PlatformGrok,
+		PlatformOpenAI, PlatformAnthropic, PlatformGemini, PlatformAntigravity, PlatformGrok,
 		PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo, PlatformTypeSafe,
 		PlatformCommandCode,
 		PlatformCline,
@@ -73,5 +73,5 @@ func TestPlatformListPredicates(t *testing.T) {
 func TestPlatformsReturnsCopy(t *testing.T) {
 	platforms := Platforms()
 	platforms[0].ID = "mutated"
-	require.Equal(t, PlatformAnthropic, Platforms()[0].ID)
+	require.Equal(t, PlatformOpenAI, Platforms()[0].ID)
 }

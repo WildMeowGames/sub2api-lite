@@ -5,60 +5,21 @@ import (
 	"fmt"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
+	"github.com/Wei-Shaw/sub2api/ent/apikey"
 	"github.com/Wei-Shaw/sub2api/ent/group"
+	"github.com/Wei-Shaw/sub2api/ent/user"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
-const simpleModeDefaultGroupDescription = "Auto-created default group"
+const simpleModeDefaultGroupDescription = service.PersonalGroupName
 
 func ensureSimpleModeDefaultGroups(ctx context.Context, client *dbent.Client) error {
 	if client == nil {
 		return fmt.Errorf("nil ent client")
 	}
 
-	if err := backfillSimpleModeGrokDefaultImageGeneration(ctx, client); err != nil {
-		return err
-	}
-
-	requiredByPlatform := map[string]int{
-		service.PlatformAnthropic:   1,
-		service.PlatformOpenAI:      1,
-		service.PlatformGemini:      1,
-		service.PlatformAntigravity: 2,
-		service.PlatformGrok:        1,
-	}
-
-	for platform, minCount := range requiredByPlatform {
-		count, err := client.Group.Query().
-			Where(group.PlatformEQ(platform), group.DeletedAtIsNil()).
-			Count(ctx)
-		if err != nil {
-			return fmt.Errorf("count groups for platform %s: %w", platform, err)
-		}
-
-		if platform == service.PlatformAntigravity {
-			if count < minCount {
-				for i := count; i < minCount; i++ {
-					name := fmt.Sprintf("%s-default-%d", platform, i+1)
-					if err := createGroupIfNotExists(ctx, client, name, platform); err != nil {
-						return err
-					}
-				}
-			}
-			continue
-		}
-
-		// Non-antigravity platforms: ensure <platform>-default exists.
-		name := platform + "-default"
-		if err := createGroupIfNotExists(ctx, client, name, platform); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-func createGroupIfNotExists(ctx context.Context, client *dbent.Client, name, platform string) error {
+	const platform = service.PlatformOpenAI
+	const name = service.PersonalGroupName
 	exists, err := client.Group.Query().
 		Where(group.NameEQ(name), group.DeletedAtIsNil()).
 		Exist(ctx)
@@ -89,20 +50,25 @@ func createGroupIfNotExists(ctx context.Context, client *dbent.Client, name, pla
 	return nil
 }
 
-func backfillSimpleModeGrokDefaultImageGeneration(ctx context.Context, client *dbent.Client) error {
-	_, err := client.Group.Update().
-		Where(
-			group.NameEQ(service.PlatformGrok+"-default"),
-			group.PlatformEQ(service.PlatformGrok),
-			group.DescriptionEQ(simpleModeDefaultGroupDescription),
-			group.StatusEQ(service.StatusActive),
-			group.AllowImageGenerationEQ(false),
-			group.DeletedAtIsNil(),
-		).
-		SetAllowImageGeneration(true).
-		Save(ctx)
+// Only create a secret on first launch. An existing key keeps its ID and usage.
+func ensurePersonalKey(ctx context.Context, client *dbent.Client, prefix string) error {
+	ownerID, err := client.User.Query().Where(user.RoleEQ(service.RoleAdmin), user.DeletedAtIsNil()).OnlyID(ctx)
 	if err != nil {
-		return fmt.Errorf("backfill auto-created grok default image generation: %w", err)
+		return fmt.Errorf("load local owner: %w", err)
 	}
-	return nil
+	groupID, err := client.Group.Query().Where(group.NameEQ(service.PersonalGroupName), group.DeletedAtIsNil()).OnlyID(ctx)
+	if err != nil {
+		return err
+	}
+	exists, err := client.APIKey.Query().Where(apikey.UserIDEQ(ownerID), apikey.DeletedAtIsNil()).Exist(ctx)
+	if err != nil || exists {
+		return err
+	}
+	key, err := service.GeneratePersonalKey(prefix)
+	if err != nil {
+		return err
+	}
+	return client.APIKey.Create().SetUserID(ownerID).SetGroupID(groupID).
+		SetName(service.PersonalGroupName).SetStatus(service.StatusActive).SetKey(key).
+		OnConflict().DoNothing().Exec(ctx)
 }

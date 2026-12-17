@@ -1448,63 +1448,7 @@ func TestGatewayVideoReadFullMiddlewareChainStalledUploadTimeout(t *testing.T) {
 	require.Equal(t, http.StatusOK, wNext.Code, "%s", wNext.Body.String())
 }
 
-func TestGatewayVideoReadCompositeDeleteBypassDoesNotBreakCustomVoicesAndInflightReservation(t *testing.T) {
-	t.Run("composite DELETE /v1/custom-voices/:voice_id still resolves model platform while DELETE /v1/files/:file_id bypasses", func(t *testing.T) {
-		gid := int64(7100)
-		apiKey := &service.APIKey{
-			ID:      801,
-			UserID:  901,
-			Key:     "sk-video-alice",
-			Status:  service.StatusActive,
-			GroupID: &gid,
-			Group:   &service.Group{ID: gid, Platform: service.PlatformComposite, Status: service.StatusActive},
-		}
-		injectKey := func(c *gin.Context) {
-			c.Set(string(servermiddleware.ContextKeyAPIKey), apiKey)
-			c.Next()
-		}
-		mw := compositeTargetPlatformMiddleware(service.NewCompositeRouteResolver(nil))
-
-		var resolvedVoicePlatform string
-		var resolvedVoiceOK bool
-		var voiceBodyAfter []byte
-		r := gin.New()
-		r.Use(injectKey, mw)
-		r.DELETE("/v1/custom-voices/:voice_id", func(c *gin.Context) {
-			resolvedVoicePlatform, resolvedVoiceOK = service.ResolvedTargetPlatformFromContext(c.Request.Context())
-			voiceBodyAfter, _ = io.ReadAll(c.Request.Body)
-			c.Status(http.StatusNoContent)
-		})
-		r.DELETE("/v1/files/:file_id", func(c *gin.Context) {
-			_, resolved := service.ResolvedTargetPlatformFromContext(c.Request.Context())
-			require.False(t, resolved, "staged file DELETE must bypass composite model resolution")
-			c.Status(http.StatusOK)
-		})
-
-		wVoice := httptest.NewRecorder()
-		reqVoice := httptest.NewRequest(http.MethodDelete, "/v1/custom-voices/voice-123", strings.NewReader(`{"model":"grok-3"}`))
-		reqVoice.Header.Set("Content-Type", "application/json")
-		r.ServeHTTP(wVoice, reqVoice)
-		require.Equal(t, http.StatusNoContent, wVoice.Code)
-		require.True(t, resolvedVoiceOK)
-		require.Equal(t, service.PlatformGrok, resolvedVoicePlatform)
-		require.JSONEq(t, `{"model":"grok-3"}`, string(voiceBodyAfter))
-
-		// Staged file upload + DELETE still work in a full composite router without JSON body.
-		oauthAccount := newOAuthVideoTestAccount(902, 1, nil)
-		h := newVideoRouteHarness(t, true, service.PlatformComposite, []service.Account{oauthAccount})
-		wUp := httptest.NewRecorder()
-		h.router.ServeHTTP(wUp, buildMultipartMP4Request(t, "/v1/files", "sk-video-alice", routeTestMP4Bytes()))
-		require.Equal(t, http.StatusOK, wUp.Code, "%s", wUp.Body.String())
-		fileID := gjson.GetBytes(wUp.Body.Bytes(), "id").String()
-
-		wDel := httptest.NewRecorder()
-		reqDel := httptest.NewRequest(http.MethodDelete, "/v1/files/"+fileID, nil)
-		reqDel.Header.Set("Authorization", "Bearer sk-video-alice")
-		h.router.ServeHTTP(wDel, reqDel)
-		require.Equal(t, http.StatusOK, wDel.Code, "%s", wDel.Body.String())
-	})
-
+func TestGatewayVideoReadInflightReservation(t *testing.T) {
 	t.Run("concurrent video_read requests reserve full multi-turn and frame budget in flight", func(t *testing.T) {
 		acc := newOAuthVideoTestAccount(910, 1, nil)
 		h := newVideoRouteHarness(t, true, service.PlatformOpenAI, []service.Account{acc})

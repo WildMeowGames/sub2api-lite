@@ -50,8 +50,7 @@ export function isUserTimingAPIPath(requestURL: string): boolean {
     return true
   }
   if (path === '/user' || path.startsWith('/user/')) return true
-  if (path === '/keys' || path.startsWith('/keys/')) return true
-  if (path === '/groups/available' || path === '/groups/rates') return true
+  if (path === '/proxy' || path === '/access' || path.startsWith('/access/')) return true
   if (path === '/usage' || path.startsWith('/usage/')) return true
   if (path === '/announcements' || path.startsWith('/announcements/')) return true
   if (path === '/redeem' || path.startsWith('/redeem/')) return true

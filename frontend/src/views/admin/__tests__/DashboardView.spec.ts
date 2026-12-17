@@ -42,7 +42,7 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
-      t: (key: string) => key
+      locale: { value: 'zh' }, t: (key: string) => key
     })
   }
 })
@@ -76,6 +76,7 @@ const createDashboardStats = (): DashboardStats => ({
   total_tokens: 0,
   total_cost: 0,
   total_actual_cost: 0,
+  total_account_cost: 0,
   today_requests: 0,
   today_input_tokens: 0,
   today_output_tokens: 0,
@@ -84,6 +85,7 @@ const createDashboardStats = (): DashboardStats => ({
   today_tokens: 0,
   today_cost: 0,
   today_actual_cost: 0,
+  today_account_cost: 0,
   average_duration_ms: 0,
   uptime: 0,
   rpm: 0,
@@ -108,7 +110,7 @@ describe('admin DashboardView', () => {
   it('loads personal metrics without user rankings or user trends', async () => {
     const wrapper = mount(DashboardView, {
       global: { stubs: {
-        AppLayout: { template: '<div><slot /></div>' }, LoadingSpinner: true,
+        AppLayout: { template: '<div><slot /></div>' }, ApiAccessCard: true, LoadingSpinner: true,
         Icon: true, DateRangePicker: true, Select: true, ModelDistributionChart: true,
         TokenUsageTrend: true, RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' }
       } }
@@ -116,9 +118,9 @@ describe('admin DashboardView', () => {
     await flushPromises()
     expect(getUserUsageTrend).not.toHaveBeenCalled()
     expect(getUserSpendingRanking).not.toHaveBeenCalled()
-    expect(wrapper.findAll('a').map(link => link.attributes('href'))).toEqual(['/admin/accounts', '/keys', '/usage'])
+    expect(wrapper.findAll('a').map(link => link.attributes('href'))).toEqual(['/admin/accounts', '/usage', '/usage', '/usage'])
     expect(wrapper.text()).not.toContain('admin.dashboard.totalUsers')
-    expect(wrapper.text()).toContain('admin.dashboard.apiKeys')
+    expect(wrapper.text()).toContain('正常账号 / 全部')
   })
 
   it('uses last 24 hours as default dashboard range', async () => {
@@ -126,7 +128,7 @@ describe('admin DashboardView', () => {
       global: {
         stubs: {
           AppLayout: { template: '<div><slot /></div>' },
-          LoadingSpinner: true,
+          ApiAccessCard: true, LoadingSpinner: true,
           Icon: true,
           DateRangePicker: true,
           Select: true,

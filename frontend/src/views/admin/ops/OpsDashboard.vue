@@ -26,7 +26,6 @@
         :custom-start-time="customStartTime"
         :custom-end-time="customEndTime"
         @update:time-range="onTimeRangeChange"
-        @update:platform="onPlatformChange"
         @update:group="onGroupChange"
         @update:query-mode="onQueryModeChange"
         @update:custom-time-range="onCustomTimeRangeChange"
@@ -55,12 +54,10 @@
         <div class="lg:col-span-2 h-[360px]">
           <OpsThroughputTrendChart
             :points="throughputTrend?.points ?? []"
-            :by-platform="throughputTrend?.by_platform ?? []"
             :top-groups="throughputTrend?.top_groups ?? []"
             :loading="loadingTrend"
             :time-range="timeRange"
             :fullscreen="isFullscreen"
-            @select-platform="handleThroughputSelectPlatform"
             @select-group="handleThroughputSelectGroup"
             @open-details="handleOpenRequestDetails"
           />
@@ -194,7 +191,7 @@ const errorMessage = ref('')
 const lastUpdated = ref<Date | null>(new Date())
 
 const timeRange = ref<TimeRange>('1h')
-const platform = ref<string>('')
+const platform = ref('openai')
 const groupId = ref<number | null>(null)
 const queryMode = ref<QueryMode>('auto')
 const customStartTime = ref<string | null>(null)
@@ -205,7 +202,6 @@ const switchTrendWindowMs = switchTrendWindowHours * 60 * 60 * 1000
 
 const QUERY_KEYS = {
   timeRange: 'tr',
-  platform: 'platform',
   groupId: 'group_id',
   queryMode: 'mode',
   fullscreen: 'fullscreen',
@@ -282,7 +278,6 @@ const applyRouteQueryToState = () => {
     timeRange.value = nextTimeRange as TimeRange
   }
 
-  platform.value = readQueryString(QUERY_KEYS.platform) || ''
 
   const groupIdRaw = readQueryNumber(QUERY_KEYS.groupId)
   groupId.value = typeof groupIdRaw === 'number' && groupIdRaw > 0 ? groupIdRaw : null
@@ -322,7 +317,6 @@ const buildQueryFromState = () => {
   })
 
   if (timeRange.value !== '1h') next[QUERY_KEYS.timeRange] = timeRange.value
-  if (platform.value) next[QUERY_KEYS.platform] = platform.value
   if (typeof groupId.value === 'number' && groupId.value > 0) next[QUERY_KEYS.groupId] = String(groupId.value)
   if (queryMode.value !== 'auto') next[QUERY_KEYS.queryMode] = queryMode.value
 
@@ -440,11 +434,6 @@ async function loadDashboardAdvancedSettings() {
   }
 }
 
-function handleThroughputSelectPlatform(nextPlatform: string) {
-  platform.value = nextPlatform || ''
-  groupId.value = null
-}
-
 function handleThroughputSelectGroup(nextGroupId: number) {
   const id = Number.isFinite(nextGroupId) && nextGroupId > 0 ? nextGroupId : null
   groupId.value = id
@@ -488,10 +477,6 @@ async function onSettingsSaved() {
   await loadDashboardAdvancedSettings()
   loadThresholds()
   fetchData()
-}
-
-function onPlatformChange(v: string | number | boolean | null) {
-  platform.value = typeof v === 'string' ? v : ''
 }
 
 function onGroupChange(v: string | number | boolean | null) {

@@ -110,6 +110,27 @@ type OpenAIGenerateAuthURLRequest struct {
 	RedirectURI string `json:"redirect_uri"`
 }
 
+// OAuth exchanges happen before the account exists, so use the workspace proxy directly.
+func (h *OpenAIOAuthHandler) personalProxy(c *gin.Context) (*service.Proxy, bool) {
+	proxies, err := h.adminService.GetAllProxies(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return nil, false
+	}
+	if len(proxies) == 0 {
+		return nil, true
+	}
+	return &proxies[0], true
+}
+
+func (h *OpenAIOAuthHandler) personalProxyID(c *gin.Context) (*int64, bool) {
+	p, ok := h.personalProxy(c)
+	if p == nil {
+		return nil, ok
+	}
+	return &p.ID, true
+}
+
 // GenerateAuthURL generates OpenAI OAuth authorization URL
 // POST /api/v1/admin/openai/generate-auth-url
 func (h *OpenAIOAuthHandler) GenerateAuthURL(c *gin.Context) {
@@ -119,9 +140,13 @@ func (h *OpenAIOAuthHandler) GenerateAuthURL(c *gin.Context) {
 		req = OpenAIGenerateAuthURLRequest{}
 	}
 
+	proxyID, ok := h.personalProxyID(c)
+	if !ok {
+		return
+	}
 	result, err := h.openaiOAuthService.GenerateAuthURL(
 		c.Request.Context(),
-		req.ProxyID,
+		proxyID,
 		req.RedirectURI,
 		oauthPlatformFromPath(c),
 	)
@@ -151,12 +176,16 @@ func (h *OpenAIOAuthHandler) ExchangeCode(c *gin.Context) {
 		return
 	}
 
+	proxyID, ok := h.personalProxyID(c)
+	if !ok {
+		return
+	}
 	tokenInfo, err := h.openaiOAuthService.ExchangeCode(c.Request.Context(), &service.OpenAIExchangeCodeInput{
 		SessionID:   req.SessionID,
 		Code:        req.Code,
 		State:       req.State,
 		RedirectURI: req.RedirectURI,
-		ProxyID:     req.ProxyID,
+		ProxyID:     proxyID,
 	})
 	if err != nil {
 		response.ErrorFrom(c, err)
@@ -178,7 +207,7 @@ type OpenAICodexPATCreateRequest struct {
 	AccessToken             string         `json:"access_token" binding:"required"`
 	Name                    string         `json:"name"`
 	Notes                   *string        `json:"notes"`
-	GroupIDs                []int64        `json:"group_ids"`
+	GroupIDs                []int64        `json:"-"`
 	ProxyID                 *int64         `json:"proxy_id"`
 	Concurrency             *int           `json:"concurrency"`
 	Priority                *int           `json:"priority"`
@@ -188,7 +217,7 @@ type OpenAICodexPATCreateRequest struct {
 	AutoPauseOnExpired      *bool          `json:"auto_pause_on_expired"`
 	CredentialExtras        map[string]any `json:"credential_extras"`
 	Extra                   map[string]any `json:"extra"`
-	SkipDefaultGroupBind    *bool          `json:"skip_default_group_bind"`
+	SkipDefaultGroupBind    *bool          `json:"-"`
 	ConfirmMixedChannelRisk *bool          `json:"confirm_mixed_channel_risk"`
 }
 
@@ -214,16 +243,13 @@ func (h *OpenAIOAuthHandler) RefreshToken(c *gin.Context) {
 		return
 	}
 
+	proxy, ok := h.personalProxy(c)
+	if !ok {
+		return
+	}
 	var proxyURL string
-	if req.ProxyID != nil {
-		proxy, err := h.adminService.GetProxy(c.Request.Context(), *req.ProxyID)
-		if scoped && (err != nil || proxy == nil || !proxy.IsActive() || proxy.IsExpired(time.Now())) {
-			response.BadRequest(c, "代理不可用")
-			return
-		}
-		if err == nil && proxy != nil {
-			proxyURL = proxy.URL()
-		}
+	if proxy != nil {
+		proxyURL = proxy.URL()
 	}
 
 	// 未指定 client_id 时，根据请求路径平台自动设置默认值，避免 repository 层盲猜
@@ -322,7 +348,7 @@ func (h *OpenAIOAuthHandler) CreateAccountFromOAuth(c *gin.Context) {
 		Name        string  `json:"name"`
 		Concurrency int     `json:"concurrency"`
 		Priority    int     `json:"priority"`
-		GroupIDs    []int64 `json:"group_ids"`
+		GroupIDs    []int64 `json:"-"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
@@ -330,12 +356,16 @@ func (h *OpenAIOAuthHandler) CreateAccountFromOAuth(c *gin.Context) {
 	}
 
 	// Exchange code for tokens
+	proxyID, ok := h.personalProxyID(c)
+	if !ok {
+		return
+	}
 	tokenInfo, err := h.openaiOAuthService.ExchangeCode(c.Request.Context(), &service.OpenAIExchangeCodeInput{
 		SessionID:   req.SessionID,
 		Code:        req.Code,
 		State:       req.State,
 		RedirectURI: req.RedirectURI,
-		ProxyID:     req.ProxyID,
+		ProxyID:     proxyID,
 	})
 	if err != nil {
 		response.ErrorFrom(c, err)
@@ -363,7 +393,7 @@ func (h *OpenAIOAuthHandler) CreateAccountFromOAuth(c *gin.Context) {
 		Type:        "oauth",
 		Credentials: credentials,
 		Extra:       nil,
-		ProxyID:     req.ProxyID,
+
 		Concurrency: req.Concurrency,
 		Priority:    req.Priority,
 		GroupIDs:    req.GroupIDs,
@@ -409,16 +439,13 @@ func (h *OpenAIOAuthHandler) CreateAccountFromCodexPAT(c *gin.Context) {
 		return
 	}
 
+	proxy, ok := h.personalProxy(c)
+	if !ok {
+		return
+	}
 	var proxyURL string
-	if req.ProxyID != nil {
-		proxy, err := h.adminService.GetProxy(c.Request.Context(), *req.ProxyID)
-		if err != nil {
-			response.ErrorFrom(c, err)
-			return
-		}
-		if proxy != nil {
-			proxyURL = proxy.URL()
-		}
+	if proxy != nil {
+		proxyURL = proxy.URL()
 	}
 
 	tokenInfo, err := h.openaiOAuthService.ValidateCodexPersonalAccessToken(c.Request.Context(), req.AccessToken, proxyURL)
@@ -452,13 +479,13 @@ func (h *OpenAIOAuthHandler) CreateAccountFromCodexPAT(c *gin.Context) {
 	}
 
 	account, err := h.adminService.CreateAccount(c.Request.Context(), &service.CreateAccountInput{
-		Name:                  buildOpenAICodexPATAccountName(req.Name, tokenInfo),
-		Notes:                 req.Notes,
-		Platform:              service.PlatformOpenAI,
-		Type:                  service.AccountTypeOAuth,
-		Credentials:           credentials,
-		Extra:                 extra,
-		ProxyID:               req.ProxyID,
+		Name:        buildOpenAICodexPATAccountName(req.Name, tokenInfo),
+		Notes:       req.Notes,
+		Platform:    service.PlatformOpenAI,
+		Type:        service.AccountTypeOAuth,
+		Credentials: credentials,
+		Extra:       extra,
+
 		Concurrency:           concurrency,
 		Priority:              priority,
 		RateMultiplier:        req.RateMultiplier,
@@ -574,7 +601,7 @@ type CreateShadowRequest struct {
 	Name        string  `json:"name"`
 	Priority    int     `json:"priority"`
 	Concurrency int     `json:"concurrency"`
-	GroupIDs    []int64 `json:"group_ids"`
+	GroupIDs    []int64 `json:"-"`
 }
 
 // CreateShadow creates a spark-dimension shadow account for a parent OpenAI OAuth account.

@@ -26,7 +26,7 @@ type CodexSessionImportRequest struct {
 	Contents                []string       `json:"contents"`
 	Name                    string         `json:"name"`
 	Notes                   *string        `json:"notes"`
-	GroupIDs                []int64        `json:"group_ids"`
+	GroupIDs                []int64        `json:"-"`
 	ProxyID                 *int64         `json:"proxy_id"`
 	Concurrency             *int           `json:"concurrency"`
 	Priority                *int           `json:"priority"`
@@ -37,7 +37,7 @@ type CodexSessionImportRequest struct {
 	CredentialExtras        map[string]any `json:"credential_extras"`
 	Extra                   map[string]any `json:"extra"`
 	UpdateExisting          *bool          `json:"update_existing"`
-	SkipDefaultGroupBind    *bool          `json:"skip_default_group_bind"`
+	SkipDefaultGroupBind    *bool          `json:"-"`
 	ConfirmMixedChannelRisk *bool          `json:"confirm_mixed_channel_risk"`
 }
 
@@ -186,11 +186,6 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 		priority = *req.Priority
 	}
 	credentialExtras := sanitizeCodexImportCredentialExtras(req.CredentialExtras)
-	skipDefaultGroupBind := false
-	if req.SkipDefaultGroupBind != nil {
-		skipDefaultGroupBind = *req.SkipDefaultGroupBind
-	}
-	skipMixedChannelCheck := req.ConfirmMixedChannelRisk != nil && *req.ConfirmMixedChannelRisk
 
 	seenIdentity := map[string]codexSeenIdentity{}
 	for _, entry := range entries {
@@ -293,11 +288,6 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 			if req.ProxyID != nil {
 				updateInput.ProxyID = req.ProxyID
 			}
-			if len(req.GroupIDs) > 0 {
-				groupIDs := append([]int64(nil), req.GroupIDs...)
-				updateInput.GroupIDs = &groupIDs
-				updateInput.SkipMixedChannelCheck = skipMixedChannelCheck
-			}
 			updated, updateErr := h.adminService.UpdateAccount(ctx, existing.ID, updateInput)
 			if updateErr != nil {
 				result.Failed++
@@ -333,22 +323,19 @@ func (h *AccountHandler) importCodexSessions(ctx context.Context, req CodexSessi
 		}
 
 		account, createErr := h.adminService.CreateAccount(ctx, &service.CreateAccountInput{
-			Name:                  accountName,
-			Notes:                 req.Notes,
-			Platform:              service.PlatformOpenAI,
-			Type:                  service.AccountTypeOAuth,
-			Credentials:           credentials,
-			Extra:                 extra,
-			ProxyID:               req.ProxyID,
-			Concurrency:           concurrency,
-			Priority:              priority,
-			RateMultiplier:        req.RateMultiplier,
-			LoadFactor:            req.LoadFactor,
-			GroupIDs:              req.GroupIDs,
-			ExpiresAt:             effectiveExpiresAt,
-			AutoPauseOnExpired:    autoPauseOnExpired,
-			SkipDefaultGroupBind:  skipDefaultGroupBind,
-			SkipMixedChannelCheck: skipMixedChannelCheck,
+			Name:               accountName,
+			Notes:              req.Notes,
+			Platform:           service.PlatformOpenAI,
+			Type:               service.AccountTypeOAuth,
+			Credentials:        credentials,
+			Extra:              extra,
+			ProxyID:            req.ProxyID,
+			Concurrency:        concurrency,
+			Priority:           priority,
+			RateMultiplier:     req.RateMultiplier,
+			LoadFactor:         req.LoadFactor,
+			ExpiresAt:          effectiveExpiresAt,
+			AutoPauseOnExpired: autoPauseOnExpired,
 		})
 		if createErr != nil {
 			result.Failed++

@@ -30,7 +30,7 @@ type AdminHandlers struct {
 
 // Handlers contains all HTTP handlers
 type Handlers struct {
-	APIKey        *APIKeyHandler
+	Workspace     *WorkspaceHandler
 	Usage         *UsageHandler
 	Admin         *AdminHandlers
 	Gateway       *GatewayHandler

@@ -56,7 +56,7 @@ type CreateGroupRequest struct {
 	Name        string            `json:"name" binding:"required"`
 	Description string            `json:"description"`
 	I18n        service.GroupI18n `json:"i18n"` // 名称与描述的界面语言译文
-	Platform    string            `json:"platform" binding:"omitempty,group_platform"`
+	Platform    string            `json:"platform" binding:"omitempty,oneof=openai"`
 }
 
 // UpdateGroupRequest represents update group request
@@ -153,15 +153,11 @@ func (h *GroupHandler) Create(c *gin.Context) {
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
 	}
-	if req.Platform == service.PlatformComposite {
-		response.BadRequest(c, "Platform is not supported in simple mode")
-		return
-	}
 	group, err := h.adminService.CreateGroup(c.Request.Context(), &service.CreateGroupInput{
 		Name:           req.Name,
 		Description:    req.Description,
 		I18n:           req.I18n,
-		Platform:       req.Platform,
+		Platform:       service.PlatformOpenAI,
 		RateMultiplier: 1, SubscriptionType: service.SubscriptionTypeStandard,
 	})
 	if err != nil {

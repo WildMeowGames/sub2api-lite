@@ -139,7 +139,7 @@ func ProvideSystemHandler(updateService *service.UpdateService, lockService *ser
 
 // ProvideHandlers creates the Handlers struct
 func ProvideHandlers(
-	apiKeyHandler *APIKeyHandler,
+	workspaceHandler *WorkspaceHandler,
 	usageHandler *UsageHandler,
 	adminHandlers *AdminHandlers,
 	gatewayHandler *GatewayHandler,
@@ -153,8 +153,8 @@ func ProvideHandlers(
 ) *Handlers {
 	return &Handlers{
 
-		APIKey: apiKeyHandler,
-		Usage:  usageHandler,
+		Workspace: workspaceHandler,
+		Usage:     usageHandler,
 
 		Admin:         adminHandlers,
 		Gateway:       gatewayHandler,
@@ -169,7 +169,7 @@ func ProvideHandlers(
 // ProviderSet is the Wire provider set for all handlers
 var ProviderSet = wire.NewSet(
 	// Top-level handlers
-	NewAPIKeyHandler,
+	NewWorkspaceHandler,
 	NewUsageHandler,
 	ProvideGatewayHandler,
 	ProvideOpenAIGatewayHandler,

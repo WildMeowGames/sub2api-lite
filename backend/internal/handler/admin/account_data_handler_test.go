@@ -125,8 +125,7 @@ func TestExportDataIncludesSecrets(t *testing.T) {
 	require.Equal(t, 0, resp.Code)
 	require.Empty(t, resp.Data.Type)
 	require.Equal(t, 0, resp.Data.Version)
-	require.Len(t, resp.Data.Proxies, 1)
-	require.Equal(t, "pass", resp.Data.Proxies[0].Password)
+	require.Empty(t, resp.Data.Proxies)
 	require.Len(t, resp.Data.Accounts, 1)
 	require.Equal(t, "secret", resp.Data.Accounts[0].Credentials["token"])
 }
@@ -259,7 +258,7 @@ func TestExportDataSelectedIDsOverrideFilters(t *testing.T) {
 	require.Equal(t, 0, adminSvc.lastListAccounts.calls)
 }
 
-func TestImportDataReusesProxyAndSkipsDefaultGroup(t *testing.T) {
+func TestImportIgnoresProxyAndUsesPersonalGroup(t *testing.T) {
 	router, adminSvc := setupAccountDataRouter()
 
 	adminSvc.proxies = []service.Proxy{
@@ -315,5 +314,5 @@ func TestImportDataReusesProxyAndSkipsDefaultGroup(t *testing.T) {
 
 	require.Len(t, adminSvc.createdProxies, 0)
 	require.Len(t, adminSvc.createdAccounts, 1)
-	require.True(t, adminSvc.createdAccounts[0].SkipDefaultGroupBind)
+	require.False(t, adminSvc.createdAccounts[0].SkipDefaultGroupBind)
 }

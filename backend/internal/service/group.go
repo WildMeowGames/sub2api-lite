@@ -15,6 +15,8 @@ type OpenAIMessagesDispatchModelConfig = domain.OpenAIMessagesDispatchModelConfi
 type GroupCodexModelsManifestConfig = domain.GroupCodexModelsManifestConfig
 type ReasoningEffortMapping = domain.ReasoningEffortMapping
 
+const PersonalGroupName = "OpenAI"
+
 type Group struct {
 	ID             int64
 	Name           string
@@ -408,13 +410,10 @@ func validProfitControlRatio(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 && v < 1
 }
 
-// NormalizeGroupPlatform 把创建分组时省略的 platform 归一化为默认平台。
-// handler 的入参预校验必须与 CreateGroup 落库时用同一个归一化结果，否则
-// 「省略 platform + 启用利润控制」会被 handler 以「平台不支持」400 掉，
-// 而该分组本会被建成受支持的 anthropic 分组。
+// NormalizeGroupPlatform 在创建分组时将省略的平台设为 OpenAI，保留显式选择。
 func NormalizeGroupPlatform(platform string) string {
 	if platform == "" {
-		return PlatformAnthropic
+		return PlatformOpenAI
 	}
 	return platform
 }

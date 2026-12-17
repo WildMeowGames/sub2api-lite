@@ -4,11 +4,8 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 const routes: RouteRecordRaw[] = [
   { path: '/', name: 'AdminDashboard', component: () => import('@/views/admin/DashboardView.vue'), meta: { titleKey: 'nav.dashboard' } },
   { path: '/admin/accounts', name: 'AdminAccounts', component: () => import('@/views/admin/AccountsView.vue'), meta: { titleKey: 'nav.accounts' } },
-  { path: '/admin/groups', name: 'AdminGroups', component: () => import('@/views/admin/GroupsView.vue'), meta: { titleKey: 'nav.groups' } },
-  { path: '/keys', name: 'Keys', component: () => import('@/views/user/KeysView.vue'), meta: { titleKey: 'nav.apiKeys' } },
   { path: '/usage', name: 'Usage', component: () => import('@/views/user/UsageView.vue'), meta: { titleKey: 'nav.usage' } },
   { path: '/admin/usage', redirect: '/usage' },
-  { path: '/admin/proxies', name: 'AdminProxies', component: () => import('@/views/admin/ProxiesView.vue'), meta: { titleKey: 'nav.proxies' } },
   { path: '/admin/ops', name: 'AdminOps', component: () => import('@/views/admin/ops/OpsDashboard.vue'), meta: { titleKey: 'nav.ops' } },
   { path: '/admin/settings', name: 'AdminSettings', component: () => import('@/views/admin/PersonalSettingsView.vue'), meta: { titleKey: 'nav.settings' } },
   { path: '/:pathMatch(.*)*', redirect: '/' }

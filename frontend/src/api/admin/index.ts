@@ -4,9 +4,7 @@
  */
 
 import dashboardAPI from './dashboard'
-import groupsAPI from './groups'
 import accountsAPI from './accounts'
-import proxiesAPI from './proxies'
 import settingsAPI from './settings'
 import systemAPI from './system'
 import geminiAPI from './gemini'
@@ -24,9 +22,7 @@ import riskControlAPI from './riskControl'
  */
 export const adminAPI = {
   dashboard: dashboardAPI,
-  groups: groupsAPI,
   accounts: accountsAPI,
-  proxies: proxiesAPI,
   settings: settingsAPI,
   system: systemAPI,
   gemini: geminiAPI,
@@ -42,9 +38,7 @@ export const adminAPI = {
 
 export {
   dashboardAPI,
-  groupsAPI,
   accountsAPI,
-  proxiesAPI,
   settingsAPI,
   systemAPI,
   geminiAPI,

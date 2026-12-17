@@ -1,6 +1,4 @@
 export { apiClient, default } from './client'
-export { keysAPI } from './keys'
 export { usageAPI } from './usage'
-export { userGroupsAPI } from './groups'
 export { adminAPI } from './admin'
 export { getPublicSettings } from './settings'

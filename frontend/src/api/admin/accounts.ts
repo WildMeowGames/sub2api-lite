@@ -733,7 +733,6 @@ export async function exportData(options?: {
     sort_by?: string
     sort_order?: 'asc' | 'desc'
   }
-  includeProxies?: boolean
 }): Promise<AdminDataPayload> {
   const params: Record<string, string> = {}
   if (options?.ids && options.ids.length > 0) {
@@ -749,20 +748,15 @@ export async function exportData(options?: {
     if (sort_by) params.sort_by = sort_by
     if (sort_order) params.sort_order = sort_order
   }
-  if (options?.includeProxies === false) {
-    params.include_proxies = 'false'
-  }
   const { data } = await apiClient.get<AdminDataPayload>('/admin/accounts/data', { params })
   return data
 }
 
 export async function importData(payload: {
   data: AdminDataPayload
-  skip_default_group_bind?: boolean
 }): Promise<AdminDataImportResult> {
   const { data } = await apiClient.post<AdminDataImportResult>('/admin/accounts/data', {
-    data: payload.data,
-    skip_default_group_bind: payload.skip_default_group_bind
+    data: payload.data
   })
   return data
 }

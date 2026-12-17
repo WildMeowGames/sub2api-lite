@@ -103,12 +103,9 @@ const sections = computed(() => [
   [
     { path: '/', label: 'nav.dashboard', icon: 'home' },
     { path: '/admin/accounts', label: 'nav.accounts', icon: 'globe' },
-    { path: '/admin/groups', label: 'nav.groups', icon: 'grid' },
-    { path: '/keys', label: 'nav.apiKeys', icon: 'key' },
     { path: '/usage', label: 'nav.usage', icon: 'chart' },
   ],
   [
-    { path: '/admin/proxies', label: 'nav.proxies', icon: 'server' },
     { path: '/admin/ops', label: 'nav.ops', icon: 'cpu' },
     { path: '/admin/settings', label: 'nav.settings', icon: 'cog' },
   ]

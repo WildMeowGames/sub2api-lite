@@ -2,12 +2,27 @@
   <AppLayout>
     <section class="mx-auto max-w-3xl space-y-5">
       <div class="card p-5 sm:p-6">
-        <h2 class="font-semibold text-gray-900 dark:text-white">{{ zh ? '本机接口' : 'Local endpoint' }}</h2>
-        <div class="mt-3 flex items-center gap-3">
-          <code class="min-w-0 flex-1 break-all rounded-lg bg-gray-100 px-3 py-2 text-sm dark:bg-dark-800 dark:text-gray-200">{{ endpoint }}</code>
-          <button class="btn btn-secondary" @click="copyEndpoint">{{ t('common.copy') }}</button>
-        </div>
-        <p class="mt-3 text-sm text-gray-500">{{ zh ? '管理页面仅限本机访问。应用调用模型时需提供 API 密钥。' : 'The console is local only. Apps still need an API key to call models.' }}</p>
+        <h2 class="font-semibold text-gray-900 dark:text-white">{{ zh ? '全局 HTTP 代理' : 'Global HTTP proxy' }}</h2>
+        <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
+          {{ zh ? '所有账号共用，长期有效。两项留空并保存即可恢复直连。' : 'Shared by all accounts with no expiry. Clear both fields and save to connect directly.' }}
+        </p>
+        <form class="mt-4 grid grid-cols-[minmax(0,1fr)_6.5rem] items-end gap-3 sm:grid-cols-[1fr_7rem_auto]" @submit.prevent="saveProxy">
+          <label class="text-sm dark:text-gray-200">{{ zh ? '主机' : 'Host' }}
+            <input v-model.trim="host" class="input mt-1" autocomplete="off" placeholder="host.docker.internal" maxlength="255"
+              :disabled="!proxyReady || savingProxy" :required="!!port" />
+          </label>
+          <label class="text-sm dark:text-gray-200">{{ zh ? '端口' : 'Port' }}
+            <input v-model.number="port" class="input mt-1" type="number" min="1" max="65535" placeholder="7890"
+              :disabled="!proxyReady || savingProxy" :required="!!host" />
+          </label>
+          <button type="submit" class="btn btn-primary" :disabled="!proxyReady || savingProxy">{{ t('common.save') }}</button>
+        </form>
+        <p v-if="proxyFailed" role="alert" class="mt-2 text-sm text-red-600">{{ zh ? '无法加载代理设置' : 'Could not load proxy' }}
+          <button class="underline" @click="loadProxy">{{ zh ? '重试' : 'Retry' }}</button>
+        </p>
+        <p v-else class="mt-3 text-xs text-gray-500 dark:text-gray-400">
+          {{ zh ? '代理运行在本机时，Docker Desktop 可用 host.docker.internal 访问宿主机。' : 'Use host.docker.internal for a proxy running on the Docker Desktop host.' }}
+        </p>
       </div>
       <div class="card p-5 sm:p-6">
         <h2 class="font-semibold text-gray-900 dark:text-white">{{ zh ? '上游请求冷却' : 'Upstream cooldowns' }}</h2>
@@ -32,25 +47,52 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
+import { workspaceAPI } from '@/api/workspace'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import { getOverloadCooldownSettings, getRateLimit429CooldownSettings, updateOverloadCooldownSettings, updateRateLimit429CooldownSettings } from '@/api/admin/settings'
 
 const { t, locale } = useI18n()
 const zh = computed(() => locale.value.startsWith('zh'))
 const app = useAppStore()
-const endpoint = window.location.origin + '/v1'
+
 type Cooldown = { code: number; enabled: boolean; value: number; saving: boolean }
 const rows = ref<Cooldown[]>([])
 const failed = ref(false)
 
-async function copyEndpoint() {
+const host = ref('')
+const port = ref<number | ''>('')
+const savingProxy = ref(false)
+const proxyReady = ref(false)
+const proxyFailed = ref(false)
+
+async function loadProxy() {
+  proxyFailed.value = false
   try {
-    await navigator.clipboard.writeText(endpoint)
-    app.showSuccess(zh.value ? '已复制接口地址' : 'Endpoint copied')
+    const endpoint = await workspaceAPI.proxy()
+    host.value = endpoint.host
+    port.value = endpoint.port || ''
+    proxyReady.value = true
   } catch {
-    app.showError(zh.value ? '请手动复制接口地址' : 'Please copy the address manually')
+    proxyFailed.value = true
   }
 }
+
+async function saveProxy() {
+  if (!proxyReady.value || savingProxy.value) return
+  savingProxy.value = true
+  try {
+    const result = await workspaceAPI.saveProxy({ host: host.value.trim(), port: Number(port.value) })
+    host.value = result.host
+    port.value = result.port || ''
+    app.showSuccess(zh.value ? '代理设置已保存' : 'Proxy saved')
+  } catch {
+    app.showError(zh.value ? '保存失败，请检查主机和端口' : 'Could not save. Check host and port.')
+  } finally {
+    savingProxy.value = false
+  }
+}
+
+onMounted(loadProxy)
 
 onMounted(async () => {
   try {

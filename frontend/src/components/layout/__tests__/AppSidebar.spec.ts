@@ -17,7 +17,7 @@ describe('personal navigation', () => {
     } })
     const links = view.findAll('nav a')
     expect(links.map(link => link.attributes('href'))).toEqual([
-      '/', '/admin/accounts', '/admin/groups', '/keys', '/usage', '/admin/proxies',
+      '/', '/admin/accounts', '/usage',
       '/admin/ops', '/admin/settings'
     ])
     expect(links[0].text()).toContain('nav.dashboard')

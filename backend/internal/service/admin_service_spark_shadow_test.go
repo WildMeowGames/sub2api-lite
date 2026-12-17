@@ -437,13 +437,13 @@ func (s *sparkShadowGroupRepoStub) ListActiveByPlatform(_ context.Context, _ str
 }
 
 // TestCreateShadow_DefaultGroupBinding 验证外审 F4:未指定 group_ids 时
-// 影子回落绑定 openai-default 组(否则无组、组内路由选不到)。
+// 影子回落绑定 OpenAI 组(否则无组、组内路由选不到)。
 func TestCreateShadow_DefaultGroupBinding(t *testing.T) {
 	ctx := context.Background()
 	repo := newSparkShadowRepoStub()
 	groupRepo := &sparkShadowGroupRepoStub{
 		groups: []Group{
-			{ID: 99, Name: PlatformOpenAI + "-default"},
+			{ID: 99, Name: PersonalGroupName},
 			{ID: 7, Name: "some-other-group"},
 		},
 	}
@@ -457,16 +457,16 @@ func TestCreateShadow_DefaultGroupBinding(t *testing.T) {
 
 	shadow, err := svc.CreateShadow(ctx, parent.ID, ShadowOptions{Name: "grp-shadow"})
 	require.NoError(t, err)
-	require.Equal(t, []int64{99}, repo.groupsOf[shadow.ID], "未指定分组应回落绑定 openai-default(id=99)")
+	require.Equal(t, []int64{99}, repo.groupsOf[shadow.ID], "未指定分组应回落绑定 OpenAI(id=99)")
 }
 
 // TestCreateShadow_InheritsParentGroups 验证外审 G1:未指定 group_ids 时
-// 影子继承母账号当前分组(而非仅 openai-default),以便母在自定义组时影子也可路由。
+// 影子继承母账号当前分组(而非仅 OpenAI),以便母在自定义组时影子也可路由。
 func TestCreateShadow_InheritsParentGroups(t *testing.T) {
 	ctx := context.Background()
 	repo := newSparkShadowRepoStub()
-	// groupRepo 故意提供 openai-default,以证明「继承母分组」优先于「回落 openai-default」。
-	groupRepo := &sparkShadowGroupRepoStub{groups: []Group{{ID: 99, Name: PlatformOpenAI + "-default"}}}
+	// groupRepo 故意提供 OpenAI,以证明「继承母分组」优先于「回落 OpenAI」。
+	groupRepo := &sparkShadowGroupRepoStub{groups: []Group{{ID: 99, Name: PersonalGroupName}}}
 	svc := &adminServiceImpl{accountRepo: repo, groupRepo: groupRepo}
 
 	parent := &Account{
@@ -478,7 +478,7 @@ func TestCreateShadow_InheritsParentGroups(t *testing.T) {
 
 	shadow, err := svc.CreateShadow(ctx, parent.ID, ShadowOptions{Name: "grp-shadow"})
 	require.NoError(t, err)
-	require.Equal(t, []int64{11, 22}, repo.groupsOf[shadow.ID], "未指定分组应继承母账号分组,而非 openai-default")
+	require.Equal(t, []int64{11, 22}, repo.groupsOf[shadow.ID], "未指定分组应继承母账号分组,而非 OpenAI")
 }
 
 // TestCreateShadow_RejectsShadowAsParent 验证外审 G6:不允许把影子当母创建二级影子。

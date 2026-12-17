@@ -1,12 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Select from '@/components/common/Select.vue'
-import { CONCRETE_PLATFORM_OPTIONS } from '@/constants/platforms'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
-import { adminAPI } from '@/api'
 import { opsAPI, type OpsDashboardOverview, type OpsMetricThresholds, type OpsRealtimeTrafficSummary } from '@/api/admin/ops'
 import type { OpsRequestDetailsPreset } from './OpsRequestDetailsModal.vue'
 import { useAdminSettingsStore } from '@/stores'
@@ -32,7 +30,6 @@ interface Props {
 }
 
 interface Emits {
-  (e: 'update:platform', value: string): void
   (e: 'update:group', value: number | null): void
   (e: 'update:timeRange', value: string): void
   (e: 'update:queryMode', value: string): void
@@ -106,12 +103,6 @@ function formatCustomTimeRangeLabel(startTime: string, endTime: string): string 
   return `${formatDate(start)} ~ ${formatDate(end)}`
 }
 
-const groups = ref<Array<{ id: number; name: string; platform: string }>>([])
-
-const platformOptions = computed(() => [
-  { value: '', label: t('common.all') },
-  ...CONCRETE_PLATFORM_OPTIONS
-])
 
 const timeRangeOptions = computed(() => [
   { value: '5m', label: t('admin.ops.timeRange.5m') },
@@ -132,45 +123,6 @@ const queryModeOptions = computed(() => [
   { value: 'raw', label: t('admin.ops.queryMode.raw') },
   { value: 'preagg', label: t('admin.ops.queryMode.preagg') }
 ])
-
-const groupOptions = computed(() => {
-  const filtered = props.platform ? groups.value.filter((g) => g.platform === props.platform) : groups.value
-  return [{ value: null, label: t('common.all') }, ...filtered.map((g) => ({ value: g.id, label: g.name }))]
-})
-
-watch(
-  () => props.platform,
-  (newPlatform) => {
-    if (!newPlatform) return
-    const currentGroup = groups.value.find((g) => g.id === props.groupId)
-    if (currentGroup && currentGroup.platform !== newPlatform) {
-      emit('update:group', null)
-    }
-  }
-)
-
-onMounted(async () => {
-  try {
-    const list = await adminAPI.groups.getAll()
-    groups.value = list.map((g) => ({ id: g.id, name: g.name, platform: g.platform }))
-  } catch (e) {
-    console.error('[OpsDashboardHeader] Failed to load groups', e)
-    groups.value = []
-  }
-})
-
-function handlePlatformChange(val: string | number | boolean | null) {
-  emit('update:platform', String(val || ''))
-}
-
-function handleGroupChange(val: string | number | boolean | null) {
-  if (val === null || val === '' || typeof val === 'boolean') {
-    emit('update:group', null)
-    return
-  }
-  const id = typeof val === 'number' ? val : Number.parseInt(String(val), 10)
-  emit('update:group', Number.isFinite(id) && id > 0 ? id : null)
-}
 
 function handleTimeRangeChange(val: string | number | boolean | null) {
   const newValue = String(val || '1h')
@@ -895,22 +847,6 @@ function handleToolbarRefresh() {
 
       <div class="flex flex-wrap items-center gap-3">
         <template v-if="!props.fullscreen">
-          <Select
-            :model-value="platform"
-            :options="platformOptions"
-            class="w-full sm:w-[140px]"
-            @update:model-value="handlePlatformChange"
-          />
-
-          <Select
-            :model-value="groupId"
-            :options="groupOptions"
-            class="w-full sm:w-[160px]"
-            @update:model-value="handleGroupChange"
-          />
-
-          <div class="mx-1 hidden h-4 w-[1px] bg-gray-200 dark:bg-dark-700 sm:block"></div>
-
           <Select
             :model-value="timeRange"
             :options="timeRangeOptions"

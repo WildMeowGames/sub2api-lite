@@ -124,21 +124,25 @@ func (h *AccountHandler) PreviewUpstreamGroup(c *gin.Context) {
 			return
 		}
 	} else {
-		if !service.IsUpstreamBillingProbeIdentity(req.Platform, service.AccountTypeAPIKey) || strings.TrimSpace(req.BaseURL) == "" || strings.TrimSpace(req.APIKey) == "" {
+		if req.Platform == "" {
+			req.Platform = service.PlatformOpenAI
+		}
+		if req.Platform != service.PlatformOpenAI || strings.TrimSpace(req.BaseURL) == "" || strings.TrimSpace(req.APIKey) == "" {
 			response.BadRequest(c, "A supported platform, base URL and API key are required")
 			return
 		}
 		account = &service.Account{
-			Platform: req.Platform, Type: service.AccountTypeAPIKey, ProxyID: req.ProxyID,
+			Platform: req.Platform, Type: service.AccountTypeAPIKey,
 			Credentials: map[string]any{"base_url": strings.TrimSpace(req.BaseURL), "api_key": strings.TrimSpace(req.APIKey)},
 		}
-		if req.ProxyID != nil {
-			proxy, err := h.adminService.GetProxy(ctx, *req.ProxyID)
-			if err != nil {
-				response.ErrorFrom(c, err)
-				return
-			}
-			account.Proxy = proxy
+		proxies, err := h.adminService.GetAllProxies(ctx)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		if len(proxies) > 0 {
+			account.Proxy = &proxies[0]
+			account.ProxyID = &proxies[0].ID
 		}
 	}
 	group, err := h.upstreamBillingProbe.PreviewGroup(ctx, account)
