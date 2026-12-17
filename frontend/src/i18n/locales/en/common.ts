@@ -121,7 +121,8 @@ export default {
   },
 
   procurement: {
-    category: 'Phone unverified',
+    category: 'ChatGPT Plus · Unverified',
+    phone: 'OpenAI SMS verification',
     filtered: 'Self-hosted shops excluded',
     search: 'Search loaded shops or products',
     refresh: 'Refresh offers',

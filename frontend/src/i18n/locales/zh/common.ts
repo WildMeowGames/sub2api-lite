@@ -121,7 +121,8 @@ export default {
   },
 
   procurement: {
-    category: '未接码成品号',
+    category: 'ChatGPT Plus 未接码成品号',
+    phone: 'OpenAI 接码',
     filtered: '已过滤自建卡网',
     search: '搜索已载入的商家或商品',
     refresh: '刷新报价',

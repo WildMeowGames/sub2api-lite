@@ -23,7 +23,13 @@ func TestProcurementOffers(t *testing.T) {
 	calls := 0
 	h.offers.client.Transport = offerTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
-		require.Equal(t, "https://priceai.cc/api/products/chatgpt-plus/offers", r.URL.Scheme+"://"+r.URL.Host+r.URL.Path)
+		require.Equal(t, "https://priceai.cc", r.URL.Scheme+"://"+r.URL.Host)
+		if r.URL.Path == "/api/products/openai-phone-verification/offers" {
+			require.Equal(t, "limit=30&offset=0&collectors=third_party", r.URL.RawQuery)
+			body := `{"offers":[{"id":"phone","sourceId":"s1","price":1}],"total":1}`
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+		}
+		require.Equal(t, "/api/products/chatgpt-plus/offers", r.URL.Path)
 		require.Equal(t, "account_unverified", r.URL.Query().Get("tags"))
 		require.Equal(t, "third_party", r.URL.Query().Get("collectors"))
 		require.Equal(t, "30", r.URL.Query().Get("limit"))
@@ -53,15 +59,24 @@ func TestProcurementOffers(t *testing.T) {
 	require.Contains(t, page.Body.String(), `"sourceId":"s1"`)
 	require.Contains(t, page.Body.String(), `"stockCount":null`)
 	require.NotContains(t, page.Body.String(), "unused")
-	require.Equal(t, 200, get("?offset=0").Code)
-	require.Equal(t, 1, calls)
+	require.Equal(t, 400, get("?product=unknown").Code)
+	phone := get("?product=openai-phone-verification&tags=account_unverified")
+	require.Equal(t, 200, phone.Code)
+	require.Contains(t, phone.Body.String(), `"id":"phone"`)
+	require.Equal(t, page.Body.String(), get("?product=chatgpt-plus&offset=0").Body.String())
+	require.Equal(t, phone.Body.String(), get("?product=openai-phone-verification").Body.String())
+	require.Equal(t, 2, calls)
 	require.Equal(t, 429, get("?offset=30").Code)
 	require.Equal(t, 429, get("?offset=60").Code)
 	require.Contains(t, get("").Body.String(), `"degraded":false`)
-	h.offers.pages.Delete("0")
+	h.offers.pages.Delete("chatgpt-plus:0")
+	h.offers.pages.Delete("openai-phone-verification:0")
 	fallback := get("")
 	require.Equal(t, 200, fallback.Code)
 	require.Contains(t, fallback.Body.String(), `"degraded":true`)
-	require.Contains(t, fallback.Body.String(), `"sourceId":"s1"`)
-	require.Equal(t, 2, calls)
+	require.Contains(t, fallback.Body.String(), `"id":"one"`)
+	phoneFallback := get("?product=openai-phone-verification")
+	require.Contains(t, phoneFallback.Body.String(), `"degraded":true`)
+	require.Contains(t, phoneFallback.Body.String(), `"id":"phone"`)
+	require.Equal(t, 3, calls)
 }

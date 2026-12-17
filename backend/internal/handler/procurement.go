@@ -18,10 +18,12 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-const (
-	procurementPageSize = 30
-	procurementURL      = "https://priceai.cc/api/products/chatgpt-plus/offers?limit=%d&offset=%d&tags=account_unverified&collectors=third_party"
-)
+const procurementPageSize = 30
+
+var procurementEndpoints = map[string]string{
+	"chatgpt-plus":              "https://priceai.cc/api/products/chatgpt-plus/offers?limit=%d&offset=%d&tags=account_unverified&collectors=third_party",
+	"openai-phone-verification": "https://priceai.cc/api/products/openai-phone-verification/offers?limit=%d&offset=%d&collectors=third_party",
+}
 
 type procurementOffer struct {
 	ID                string   `json:"id"`
@@ -76,6 +78,12 @@ func newProcurementFeed() *procurementFeed {
 var errPriceLimited = errors.New("PriceAI rate limited")
 
 func (h *WorkspaceHandler) ProcurementOffers(c *gin.Context) {
+	product := c.DefaultQuery("product", "chatgpt-plus")
+	endpoint, ok := procurementEndpoints[product]
+	if !ok {
+		response.BadRequest(c, "Invalid procurement product")
+		return
+	}
 	offset, err := strconv.Atoi(c.DefaultQuery("offset", "0"))
 	if err != nil || offset < 0 || offset%procurementPageSize != 0 {
 		response.BadRequest(c, "Invalid offer offset")
@@ -86,7 +94,7 @@ func (h *WorkspaceHandler) ProcurementOffers(c *gin.Context) {
 		return
 	}
 
-	key := strconv.Itoa(offset)
+	key := product + ":" + strconv.Itoa(offset)
 	page, err, _ := h.offers.requests.Do(key, func() (any, error) {
 		if cached, ok := h.offers.pages.Get(key); ok {
 			return cached, nil
@@ -94,7 +102,7 @@ func (h *WorkspaceHandler) ProcurementOffers(c *gin.Context) {
 		fetchErr := errPriceLimited
 		if _, limited := h.offers.pages.Get("limited"); !limited {
 			var fresh *procurementPage
-			fresh, fetchErr = h.offers.fetch(c.Request.Context(), offset)
+			fresh, fetchErr = h.offers.fetch(c.Request.Context(), fmt.Sprintf(endpoint, procurementPageSize, offset))
 			if fetchErr == nil {
 				h.offers.pages.SetDefault(key, fresh)
 				h.offers.pages.Set("last:"+key, fresh, 15*time.Minute)
@@ -118,10 +126,8 @@ func (h *WorkspaceHandler) ProcurementOffers(c *gin.Context) {
 	}
 }
 
-// The browser supplies only the offset. Console headers, cookies and gateway
-// credentials are never forwarded to the external catalog.
-func (f *procurementFeed) fetch(ctx context.Context, offset int) (*procurementPage, error) {
-	endpoint := fmt.Sprintf(procurementURL, procurementPageSize, offset)
+// Only the fixed catalog URL is sent upstream, without console credentials.
+func (f *procurementFeed) fetch(ctx context.Context, endpoint string) (*procurementPage, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
