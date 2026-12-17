@@ -7,13 +7,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// RegisterPersonalRoutes exposes only keys and usage owned by this workspace.
+// RegisterPersonalRoutes exposes the local workspace tools.
 func RegisterPersonalRoutes(v1 *gin.RouterGroup, h *handler.Handlers, owner middleware.AdminAuthMiddleware,
 	auditLog middleware.AuditLogMiddleware, panelRateLimiter *middleware.PanelRateLimiter) {
 	authenticated := v1.Group("", gin.HandlerFunc(owner), panelRateLimiter.Global(), gin.HandlerFunc(auditLog))
 	authenticated.GET("/access", h.Workspace.Access)
 	authenticated.POST("/access/copy", h.Workspace.CopyKey)
 	authenticated.POST("/access/reset", h.Workspace.ResetKey)
+	authenticated.GET("/procurement/offers", h.Workspace.ProcurementOffers)
 	authenticated.GET("/proxy", h.Workspace.GetProxy)
 	authenticated.PUT("/proxy", h.Workspace.SetProxy)
 	// 使用记录（聚合统计属重查询，叠加更严格的按用户限流）

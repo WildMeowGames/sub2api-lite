@@ -120,6 +120,34 @@ export default {
     }
   },
 
+  procurement: {
+    category: '未接码成品号',
+    filtered: '已过滤自建卡网',
+    search: '搜索已载入的商家或商品',
+    refresh: '刷新报价',
+    refreshHint: '重新载入首批报价，30 秒内复用缓存',
+    merchants: '{count} 家商家',
+    loaded: '已载入 {count} / {total} 条报价',
+    sorted: '有货优先，价格从低到高',
+    inStockOnly: '仅看有货',
+    seeAll: '共 {count} 条报价',
+    inStock: '有货',
+    stock: '库存 {count}',
+    outOfStock: '缺货',
+    unknown: '库存待确认',
+    minimum: '{count} 件起购',
+    updated: '{time} 更新',
+    view: '查看商品',
+    more: '继续加载报价',
+    empty: '暂无符合条件的报价',
+    noMatch: '已载入的报价中没有匹配项',
+    reset: '清空筛选',
+    failed: '暂时无法获取 PriceAI 报价，请稍后重试。',
+    limited: 'PriceAI 暂时限制了请求频率，请稍后重试。',
+    degraded: 'PriceAI 提供了备用数据，价格和库存可能有延迟。',
+    retry: '重试'
+  },
+
   nav: {
     dashboard: '主页',
     announcements: '公告',
@@ -138,6 +166,7 @@ export default {
     modelPlaza: '模型广场',
     subscriptions: '订阅管理',
     accounts: '账号管理',
+    procurement: '自动采购',
     plugins: '插件管理',
     proxies: 'IP管理',
     redeemCodes: '兑换码',

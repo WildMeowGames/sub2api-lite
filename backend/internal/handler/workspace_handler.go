@@ -14,12 +14,13 @@ import (
 )
 
 type WorkspaceHandler struct {
-	keys *service.APIKeyService
-	repo service.PersonalRepository
+	keys   *service.APIKeyService
+	repo   service.PersonalRepository
+	offers *procurementFeed
 }
 
 func NewWorkspaceHandler(keys *service.APIKeyService, repo service.PersonalRepository) *WorkspaceHandler {
-	return &WorkspaceHandler{keys: keys, repo: repo}
+	return &WorkspaceHandler{keys: keys, repo: repo, offers: newProcurementFeed()}
 }
 
 func (h *WorkspaceHandler) key(c *gin.Context) (int64, string, bool) {

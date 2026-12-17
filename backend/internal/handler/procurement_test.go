@@ -1,0 +1,61 @@
+package handler
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
+)
+
+type offerTransport func(*http.Request) (*http.Response, error)
+
+func (fn offerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return fn(req)
+}
+
+func TestProcurementOffers(t *testing.T) {
+	t.Setenv("LITE_PRICEAI_PROXY", "")
+	h := NewWorkspaceHandler(nil, nil)
+	calls := 0
+	h.offers.client.Transport = offerTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		require.Equal(t, "https://priceai.cc/api/products/chatgpt-plus/offers", r.URL.Scheme+"://"+r.URL.Host+r.URL.Path)
+		require.Equal(t, "account_unverified", r.URL.Query().Get("tags"))
+		require.Equal(t, "third_party", r.URL.Query().Get("collectors"))
+		require.Equal(t, "30", r.URL.Query().Get("limit"))
+		require.Empty(t, r.Header.Get("Authorization"))
+		require.Empty(t, r.Header.Get("Cookie"))
+		if r.URL.Query().Get("offset") == "30" {
+			return &http.Response{StatusCode: 429, Body: http.NoBody, Header: http.Header{"Retry-After": {"120"}}}, nil
+		}
+		body := `{"offers":[{"id":"one","sourceId":"s1","price":3.8,"stockCount":null,"private":"unused"}],"total":70,"limited":true}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	get := func(query string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest("GET", "/procurement/offers"+query, nil)
+		c.Request.Header.Set("Authorization", "local-only")
+		c.Request.Header.Set("Cookie", "session=local")
+		h.ProcurementOffers(c)
+		return w
+	}
+	for _, offset := range []string{"-30", "abc", "3"} {
+		require.Equal(t, 400, get("?offset="+offset).Code)
+	}
+	page := get("?tags=other&collectors=all&limit=200")
+	require.Equal(t, 200, page.Code)
+	require.Contains(t, page.Body.String(), `"sourceId":"s1"`)
+	require.Contains(t, page.Body.String(), `"stockCount":null`)
+	require.NotContains(t, page.Body.String(), "unused")
+	require.Equal(t, 200, get("?offset=0").Code)
+	require.Equal(t, 1, calls)
+	require.Equal(t, 429, get("?offset=30").Code)
+	require.Equal(t, 429, get("?offset=60").Code)
+	require.Equal(t, 200, get("").Code)
+	require.Equal(t, 2, calls)
+}

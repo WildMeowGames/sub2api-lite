@@ -120,6 +120,34 @@ export default {
     }
   },
 
+  procurement: {
+    category: 'Phone unverified',
+    filtered: 'Self-hosted shops excluded',
+    search: 'Search loaded shops or products',
+    refresh: 'Refresh offers',
+    refreshHint: 'Reload the first page. Offers are cached for 30 seconds.',
+    merchants: '{count} shops',
+    loaded: '{count} of {total} offers loaded',
+    sorted: 'In stock first, lowest price first',
+    inStockOnly: 'In stock only',
+    seeAll: '{count} offers',
+    inStock: 'In stock',
+    stock: '{count} in stock',
+    outOfStock: 'Sold out',
+    unknown: 'Stock unknown',
+    minimum: 'Min. {count}',
+    updated: 'Updated {time}',
+    view: 'View product',
+    more: 'Load more offers',
+    empty: 'No offers available',
+    noMatch: 'No matches in the loaded offers',
+    reset: 'Clear filters',
+    failed: 'Could not load PriceAI offers. Try again later.',
+    limited: 'PriceAI is limiting requests. Try again later.',
+    degraded: 'PriceAI is using fallback data. Prices and stock may be delayed.',
+    retry: 'Retry'
+  },
+
   nav: {
     dashboard: 'Home',
     announcements: 'Announcements',
@@ -138,6 +166,7 @@ export default {
     modelPlaza: 'Model Plaza',
     subscriptions: 'Subscriptions',
     accounts: 'Accounts',
+    procurement: 'Procurement',
     plugins: 'Plugins',
     proxies: 'Proxies',
     redeemCodes: 'Redeem Codes',

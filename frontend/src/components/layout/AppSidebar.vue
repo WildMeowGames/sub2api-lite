@@ -100,6 +100,7 @@ function toggleTheme() {
 const items = [
   { path: '/', label: 'nav.dashboard', icon: 'home' },
   { path: '/admin/accounts', label: 'nav.accounts', icon: 'globe' },
+  { path: '/admin/procurement', label: 'nav.procurement', icon: 'shoppingBag' },
   { path: '/usage', label: 'nav.usage', icon: 'chart' },
   { path: '/admin/ops', label: 'nav.ops', icon: 'cpu' },
   { path: '/admin/settings', label: 'nav.settings', icon: 'cog' },

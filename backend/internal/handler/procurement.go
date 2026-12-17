@@ -1,0 +1,146 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strconv"
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/httpclient"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/gin-gonic/gin"
+	cache "github.com/patrickmn/go-cache"
+	"golang.org/x/sync/singleflight"
+)
+
+const (
+	procurementPageSize = 30
+	procurementURL      = "https://priceai.cc/api/products/chatgpt-plus/offers?limit=%d&offset=%d&tags=account_unverified&collectors=third_party"
+)
+
+type procurementOffer struct {
+	ID                string   `json:"id"`
+	SourceID          string   `json:"sourceId"`
+	SourceStoreName   string   `json:"sourceStoreName"`
+	SourceName        string   `json:"sourceName"`
+	SourceTitle       string   `json:"sourceTitle"`
+	Price             *float64 `json:"price"`
+	Currency          string   `json:"currency"`
+	StockCount        *int     `json:"stockCount"`
+	Status            string   `json:"status"`
+	EffectiveStatus   string   `json:"effectiveStatus"`
+	URL               string   `json:"url"`
+	ShopURL           string   `json:"shopUrl"`
+	SourceUpdatedAt   string   `json:"sourceUpdatedAt"`
+	CapturedAt        string   `json:"capturedAt"`
+	MinOrderQuantity  *int     `json:"minOrderQuantity"`
+	PlatformSalesText string   `json:"platformSalesText"`
+}
+
+type procurementPage struct {
+	Offers      []procurementOffer `json:"offers"`
+	Total       int                `json:"total"`
+	GeneratedAt string             `json:"generatedAt"`
+	Degraded    bool               `json:"degraded"`
+}
+
+type procurementFeed struct {
+	client   *http.Client
+	pages    *cache.Cache
+	requests singleflight.Group
+}
+
+func newProcurementFeed() *procurementFeed {
+	client, err := httpclient.GetClient(httpclient.Options{
+		ProxyURL: os.Getenv("LITE_PRICEAI_PROXY"),
+		Timeout:  12 * time.Second,
+	})
+	if err != nil {
+		// A bad optional proxy should only affect the procurement page.
+		return nil
+	}
+	return &procurementFeed{
+		client: &http.Client{
+			Transport: client.Transport, Timeout: client.Timeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		pages: cache.New(30*time.Second, time.Minute),
+	}
+}
+
+var errPriceLimited = errors.New("PriceAI rate limited")
+
+func (h *WorkspaceHandler) ProcurementOffers(c *gin.Context) {
+	offset, err := strconv.Atoi(c.DefaultQuery("offset", "0"))
+	if err != nil || offset < 0 || offset%procurementPageSize != 0 {
+		response.BadRequest(c, "Invalid offer offset")
+		return
+	}
+	if h.offers == nil {
+		response.Error(c, http.StatusServiceUnavailable, "Invalid LITE_PRICEAI_PROXY")
+		return
+	}
+
+	key := strconv.Itoa(offset)
+	page, err, _ := h.offers.requests.Do(key, func() (any, error) {
+		if cached, ok := h.offers.pages.Get(key); ok {
+			return cached, nil
+		}
+		if _, limited := h.offers.pages.Get("limited"); limited {
+			return nil, errPriceLimited
+		}
+		return h.offers.fetch(c.Request.Context(), offset)
+	})
+	switch {
+	case errors.Is(err, errPriceLimited):
+		response.Error(c, http.StatusTooManyRequests, err.Error())
+	case err != nil:
+		response.Error(c, http.StatusBadGateway, "Unable to load PriceAI offers")
+	default:
+		response.Success(c, page)
+	}
+}
+
+// The browser supplies only the offset. Console headers, cookies and gateway
+// credentials are never forwarded to the external catalog.
+func (f *procurementFeed) fetch(ctx context.Context, offset int) (*procurementPage, error) {
+	endpoint := fmt.Sprintf(procurementURL, procurementPageSize, offset)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	res, err := f.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusTooManyRequests {
+		wait := time.Minute
+		retry := res.Header.Get("Retry-After")
+		if seconds, err := strconv.ParseInt(retry, 10, 32); err == nil && seconds > 0 {
+			wait = time.Duration(seconds) * time.Second
+		} else if until, err := http.ParseTime(retry); err == nil && until.After(time.Now()) {
+			wait = time.Until(until)
+		}
+		f.pages.Set("limited", true, wait)
+		return nil, errPriceLimited
+	}
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("PriceAI HTTP %d", res.StatusCode)
+	}
+	var page procurementPage
+	if err := json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&page); err != nil {
+		return nil, err
+	}
+	if page.Offers == nil || len(page.Offers) > procurementPageSize || page.Total < 0 {
+		return nil, errors.New("invalid PriceAI page")
+	}
+	f.pages.SetDefault(strconv.Itoa(offset), &page)
+	return &page, nil
+}
