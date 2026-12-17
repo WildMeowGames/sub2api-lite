@@ -8,7 +8,7 @@
         </p>
         <form class="mt-4 grid grid-cols-[minmax(0,1fr)_6.5rem] items-end gap-3 sm:grid-cols-[1fr_7rem_auto]" @submit.prevent="saveProxy">
           <label class="text-sm dark:text-gray-200">{{ zh ? '主机' : 'Host' }}
-            <input v-model.trim="host" class="input mt-1" autocomplete="off" placeholder="host.docker.internal" maxlength="255"
+            <input v-model.trim="host" class="input mt-1" autocomplete="off" placeholder="127.0.0.1" maxlength="255"
               :disabled="!proxyReady || savingProxy" :required="!!port" />
           </label>
           <label class="text-sm dark:text-gray-200">{{ zh ? '端口' : 'Port' }}
@@ -21,7 +21,7 @@
           <button class="underline" @click="loadProxy">{{ zh ? '重试' : 'Retry' }}</button>
         </p>
         <p v-else class="mt-3 text-xs text-gray-500 dark:text-gray-400">
-          {{ zh ? '代理运行在本机时，Docker Desktop 可用 host.docker.internal 访问宿主机。' : 'Use host.docker.internal for a proxy running on the Docker Desktop host.' }}
+          {{ zh ? '使用本机代理时，直接运行 Lite 请填 127.0.0.1，通过 Docker Desktop 运行请填 host.docker.internal。' : 'For a proxy on this computer, use 127.0.0.1 when running Lite directly or host.docker.internal when running Lite in Docker Desktop.' }}
         </p>
       </div>
       <div class="card p-5 sm:p-6">
