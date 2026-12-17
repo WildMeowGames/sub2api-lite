@@ -260,7 +260,7 @@ func (r *usageLogRepository) GetUserUsageTrendByUserID(ctx context.Context, user
 		}
 	}()
 
-	results, err = scanTrendRows(rows)
+	results, err = scanTrendRows(rows, false)
 	if err != nil {
 		return nil, err
 	}
@@ -274,26 +274,42 @@ func (r *usageLogRepository) GetUserModelStats(ctx context.Context, userID int64
 
 // GetUsageTrendWithFilters returns usage trend data with optional filters
 func (r *usageLogRepository) GetUsageTrendWithFilters(ctx context.Context, startTime, endTime time.Time, granularity string, userID, apiKeyID, accountID, groupID int64, model string, requestType *int16, stream *bool, billingType *int8) (results []TrendDataPoint, err error) {
-	return r.getUsageTrendWithFilters(ctx, startTime, endTime, granularity, userID, apiKeyID, accountID, groupID, model, "", requestType, stream, billingType, "", nil, nil)
+	return r.GetUsageTrendWithUsageFilters(ctx, startTime, endTime, granularity, UsageLogFilters{
+		UserID: userID, APIKeyID: apiKeyID, AccountID: accountID, GroupID: groupID,
+		Model: model, RequestType: requestType, Stream: stream, BillingType: billingType,
+	})
 }
 
 func (r *usageLogRepository) GetUsageTrendWithUsageFilters(ctx context.Context, startTime, endTime time.Time, granularity string, filters UsageLogFilters) (results []TrendDataPoint, err error) {
-	return r.getUsageTrendWithFilters(ctx, startTime, endTime, granularity, filters.UserID, filters.APIKeyID, filters.AccountID, filters.GroupID, filters.Model, filters.ModelFilterSource, filters.RequestType, filters.Stream, filters.BillingType, filters.BillingMode, filters.UpstreamModelMismatch, filters.NativeCompactionV2)
-}
-
-func (r *usageLogRepository) getUsageTrendWithFilters(ctx context.Context, startTime, endTime time.Time, granularity string, userID, apiKeyID, accountID, groupID int64, model string, modelSource string, requestType *int16, stream *bool, billingType *int8, billingMode string, upstreamModelMismatch *bool, nativeCompactionV2 *bool) (results []TrendDataPoint, err error) {
-	if shouldUsePreaggregatedTrend(granularity, userID, apiKeyID, accountID, groupID, model, requestType, stream, billingType, billingMode, upstreamModelMismatch, nativeCompactionV2) {
+	userID, apiKeyID, accountID, groupID := filters.UserID, filters.APIKeyID, filters.AccountID, filters.GroupID
+	model, modelSource := filters.Model, filters.ModelFilterSource
+	requestType, stream, billingType, billingMode := filters.RequestType, filters.Stream, filters.BillingType, filters.BillingMode
+	upstreamModelMismatch, nativeCompactionV2 := filters.UpstreamModelMismatch, filters.NativeCompactionV2
+	if !filters.TrendByModel && shouldUsePreaggregatedTrend(granularity, userID, apiKeyID, accountID, groupID, model, requestType, stream, billingType, billingMode, upstreamModelMismatch, nativeCompactionV2) {
 		aggregated, aggregatedErr := r.getUsageTrendFromAggregates(ctx, startTime, endTime, granularity)
 		if aggregatedErr == nil && len(aggregated) > 0 {
 			return aggregated, nil
 		}
 	}
 
-	dateFormat := safeDateFormat(granularity)
+	args := []any{startTime, endTime}
+	timeColumn, modelColumns := "created_at", ""
+	groupBy := " GROUP BY date ORDER BY date ASC"
+	if filters.TrendByModel {
+		// Hourly and daily rollups don't retain the requested model. Bucket
+		// the logs in the same timezone used to parse the selected dates.
+		if zone := startTime.Location().String(); zone != "Local" {
+			timeColumn = "created_at AT TIME ZONE $3"
+			args = append(args, zone)
+		}
+		modelColumns = ", " + resolveModelDimensionExpression(usagestats.ModelSourceRequested) + ` AS trend_model,
+			COALESCE(SUM(COALESCE(account_stats_cost, total_cost) * COALESCE(account_rate_multiplier, 1)), 0) AS account_cost`
+		groupBy = " GROUP BY date, trend_model ORDER BY date, trend_model"
+	}
 
 	query := fmt.Sprintf(`
 		SELECT
-			TO_CHAR(created_at, '%s') as date,
+			TO_CHAR(%s, '%s') as date,
 			COUNT(*) as requests,
 			COALESCE(SUM(input_tokens), 0) as input_tokens,
 			COALESCE(SUM(output_tokens), 0) as output_tokens,
@@ -301,12 +317,11 @@ func (r *usageLogRepository) getUsageTrendWithFilters(ctx context.Context, start
 			COALESCE(SUM(cache_read_tokens), 0) as cache_read_tokens,
 			COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens), 0) as total_tokens,
 			COALESCE(SUM(total_cost), 0) as cost,
-			COALESCE(SUM(actual_cost), 0) as actual_cost
+			COALESCE(SUM(actual_cost), 0) as actual_cost%s
 		FROM usage_logs
 		WHERE created_at >= $1 AND created_at < $2
-	`, dateFormat)
+	`, timeColumn, safeDateFormat(granularity), modelColumns)
 
-	args := []any{startTime, endTime}
 	if userID > 0 {
 		query += fmt.Sprintf(" AND user_id = $%d", len(args)+1)
 		args = append(args, userID)
@@ -334,7 +349,7 @@ func (r *usageLogRepository) getUsageTrendWithFilters(ctx context.Context, start
 	if upstreamModelMismatch != nil {
 		query += " AND " + upstreamModelMismatchCondition("upstream_model_mismatch", *upstreamModelMismatch)
 	}
-	query += " GROUP BY date ORDER BY date ASC"
+	query += groupBy
 
 	rows, err := r.sql.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -349,7 +364,7 @@ func (r *usageLogRepository) getUsageTrendWithFilters(ctx context.Context, start
 		}
 	}()
 
-	results, err = scanTrendRows(rows)
+	results, err = scanTrendRows(rows, filters.TrendByModel)
 	if err != nil {
 		return nil, err
 	}
@@ -426,7 +441,7 @@ func (r *usageLogRepository) getUsageTrendFromAggregates(ctx context.Context, st
 		}
 	}()
 
-	results, err = scanTrendRows(rows)
+	results, err = scanTrendRows(rows, false)
 	if err != nil {
 		return nil, err
 	}
@@ -747,11 +762,11 @@ func resolveModelDimensionExpressionWithAlias(modelType, alias string) string {
 	}
 }
 
-func scanTrendRows(rows *sql.Rows) ([]TrendDataPoint, error) {
+func scanTrendRows(rows *sql.Rows, byModel bool) ([]TrendDataPoint, error) {
 	results := make([]TrendDataPoint, 0)
 	for rows.Next() {
 		var row TrendDataPoint
-		if err := rows.Scan(
+		fields := []any{
 			&row.Date,
 			&row.Requests,
 			&row.InputTokens,
@@ -761,7 +776,11 @@ func scanTrendRows(rows *sql.Rows) ([]TrendDataPoint, error) {
 			&row.TotalTokens,
 			&row.Cost,
 			&row.ActualCost,
-		); err != nil {
+		}
+		if byModel {
+			fields = append(fields, &row.Model, &row.AccountCost)
+		}
+		if err := rows.Scan(fields...); err != nil {
 			return nil, err
 		}
 		results = append(results, row)

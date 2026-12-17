@@ -577,16 +577,6 @@
     @apply hover:bg-primary-100 dark:hover:bg-primary-900/30;
   }
 
-  .sidebar-section {
-    @apply mb-6;
-  }
-
-  .sidebar-section-title {
-    @apply mb-2 px-3;
-    @apply text-xs font-semibold uppercase tracking-wider;
-    @apply text-gray-400 dark:text-dark-500;
-  }
-
   /* ============ 页面头部 ============ */
   .page-header {
     @apply mb-6;

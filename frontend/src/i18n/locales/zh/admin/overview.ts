@@ -41,6 +41,8 @@ export default {
       metricTokens: '按 Token',
       metricActualCost: '按实际消费',
       tokenUsageTrend: 'Token 使用趋势',
+      showAllModels: '显示全部模型',
+      filterModelHint: '点击单独查看该模型，再次点击显示全部',
       userUsageTrend: '用户使用趋势（Top 12）',
       noDataAvailable: '暂无数据',
       model: '模型',

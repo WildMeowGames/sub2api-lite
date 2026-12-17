@@ -35,20 +35,10 @@ type dashboardSnapshotV2Response struct {
 	Groups []usagestats.GroupStat      `json:"groups,omitempty"`
 }
 
-type dashboardSnapshotV2Filters struct {
-	UserID                int64
-	APIKeyID              int64
-	AccountID             int64
-	GroupID               int64
-	Model                 string
-	RequestType           *int16
-	Stream                *bool
-	NativeCompactionV2    *bool
-	BillingType           *int8
-	UpstreamModelMismatch *bool
-}
-
 type dashboardSnapshotV2CacheKey struct {
+	Last24Hours           bool   `json:"last_24_hours"`
+	TrendByModel          bool   `json:"trend_by_model"`
+	Timezone              string `json:"timezone"`
 	StartTime             string `json:"start_time"`
 	EndTime               string `json:"end_time"`
 	Granularity           string `json:"granularity"`
@@ -86,7 +76,11 @@ func (h *DashboardHandler) GetSnapshotV2(c *gin.Context) {
 		return
 	}
 
+	last24Hours := filters.TrendByModel && c.Query("period") == "last24h"
 	keyRaw, _ := json.Marshal(dashboardSnapshotV2CacheKey{
+		Last24Hours:           last24Hours,
+		TrendByModel:          filters.TrendByModel,
+		Timezone:              startTime.Location().String(),
 		StartTime:             startTime.UTC().Format(time.RFC3339),
 		EndTime:               endTime.UTC().Format(time.RFC3339),
 		Granularity:           granularity,
@@ -108,6 +102,12 @@ func (h *DashboardHandler) GetSnapshotV2(c *gin.Context) {
 	cacheKey := string(keyRaw)
 
 	cached, hit, err := dashboardSnapshotV2Cache.GetOrLoad(cacheKey, func() (any, error) {
+		// The picker sends calendar dates even for a rolling 24-hour range.
+		// Resolve that range once per snapshot so cache hits share the same cutoff.
+		if last24Hours {
+			endTime = time.Now().In(startTime.Location())
+			startTime = endTime.Add(-24 * time.Hour)
+		}
 		return h.buildSnapshotV2Response(
 			c.Request.Context(),
 			startTime,
@@ -140,13 +140,13 @@ func (h *DashboardHandler) buildSnapshotV2Response(
 	ctx context.Context,
 	startTime, endTime time.Time,
 	granularity string,
-	filters *dashboardSnapshotV2Filters,
+	filters *usagestats.UsageLogFilters,
 	includeStats, includeTrend, includeModels, includeGroups bool,
 ) (*dashboardSnapshotV2Response, error) {
 	resp := &dashboardSnapshotV2Response{
 		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
 		StartDate:   startTime.Format("2006-01-02"),
-		EndDate:     endTime.Add(-24 * time.Hour).Format("2006-01-02"),
+		EndDate:     endTime.Add(-time.Nanosecond).Format("2006-01-02"),
 		Granularity: granularity,
 	}
 
@@ -161,7 +161,15 @@ func (h *DashboardHandler) buildSnapshotV2Response(
 		}
 	}
 
-	if includeTrend {
+	if includeTrend && filters.TrendByModel {
+		// Only the snapshot uses the model breakdown. Keep one cached copy,
+		// without creating a new trend cache key for every rolling cutoff.
+		trend, err := h.dashboardService.GetUsageTrendWithUsageFilters(ctx, startTime, endTime, granularity, *filters)
+		if err != nil {
+			return nil, errors.New("failed to get model usage trend")
+		}
+		resp.Trend = trend
+	} else if includeTrend {
 		trend, _, err := h.getUsageTrendCached(
 			ctx,
 			startTime,
@@ -230,9 +238,10 @@ func (h *DashboardHandler) buildSnapshotV2Response(
 	return resp, nil
 }
 
-func parseDashboardSnapshotV2Filters(c *gin.Context) (*dashboardSnapshotV2Filters, error) {
-	filters := &dashboardSnapshotV2Filters{
-		Model: strings.TrimSpace(c.Query("model")),
+func parseDashboardSnapshotV2Filters(c *gin.Context) (*usagestats.UsageLogFilters, error) {
+	filters := &usagestats.UsageLogFilters{
+		Model:        strings.TrimSpace(c.Query("model")),
+		TrendByModel: parseBoolQueryWithDefault(c.Query("trend_by_model"), false),
 	}
 
 	if userIDStr := strings.TrimSpace(c.Query("user_id")); userIDStr != "" {

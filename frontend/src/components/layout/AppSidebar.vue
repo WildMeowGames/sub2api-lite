@@ -28,15 +28,13 @@
     </div>
 
     <nav class="sidebar-nav scrollbar-hide">
-      <div v-for="section in sections" :key="section[0].path" class="sidebar-section">
-        <router-link v-for="item in section" :key="item.path" :to="item.path"
-          class="sidebar-link mb-1" :title="t(item.label)" :aria-label="t(item.label)"
-          :class="{ 'sidebar-link-active': route.path === item.path, 'sidebar-link-collapsed': sidebarCollapsed }"
-          @click="closeMobile">
-          <Icon :name="item.icon" size="md" class="shrink-0" />
-          <span v-if="!sidebarCollapsed" class="sidebar-label">{{ t(item.label) }}</span>
-        </router-link>
-      </div>
+      <router-link v-for="item in items" :key="item.path" :to="item.path"
+        class="sidebar-link mb-1" :title="t(item.label)" :aria-label="t(item.label)"
+        :class="{ 'sidebar-link-active': route.path === item.path, 'sidebar-link-collapsed': sidebarCollapsed }"
+        @click="closeMobile">
+        <Icon :name="item.icon" size="md" class="shrink-0" />
+        <span v-if="!sidebarCollapsed" class="sidebar-label">{{ t(item.label) }}</span>
+      </router-link>
     </nav>
 
     <!-- Bottom Section -->
@@ -99,17 +97,13 @@ function toggleTheme() {
   localStorage.setItem('theme', isDark.value ? 'dark' : 'light')
 }
 
-const sections = computed(() => [
-  [
-    { path: '/', label: 'nav.dashboard', icon: 'home' },
-    { path: '/admin/accounts', label: 'nav.accounts', icon: 'globe' },
-    { path: '/usage', label: 'nav.usage', icon: 'chart' },
-  ],
-  [
-    { path: '/admin/ops', label: 'nav.ops', icon: 'cpu' },
-    { path: '/admin/settings', label: 'nav.settings', icon: 'cog' },
-  ]
-] as const)
+const items = [
+  { path: '/', label: 'nav.dashboard', icon: 'home' },
+  { path: '/admin/accounts', label: 'nav.accounts', icon: 'globe' },
+  { path: '/usage', label: 'nav.usage', icon: 'chart' },
+  { path: '/admin/ops', label: 'nav.ops', icon: 'cpu' },
+  { path: '/admin/settings', label: 'nav.settings', icon: 'cog' },
+] as const
 </script>
 
 <style scoped>
@@ -154,52 +148,6 @@ const sections = computed(() => [
   gap: 0;
   padding-left: 0.875rem;
   padding-right: 0.875rem;
-}
-
-.sidebar-section-title {
-  position: relative;
-  display: flex;
-  align-items: center;
-  min-height: 1.25rem;
-  overflow: hidden;
-  white-space: nowrap;
-}
-
-.sidebar-section-title-text {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  transition:
-    opacity 0.16s ease,
-    transform 0.16s ease;
-}
-
-.sidebar-section-title::after {
-  content: '';
-  position: absolute;
-  left: 0.75rem;
-  right: 0.75rem;
-  top: 50%;
-  height: 1px;
-  background: rgb(229 231 235);
-  opacity: 0;
-  transform: translateY(-50%);
-  transition: opacity 0.18s ease;
-}
-
-.dark .sidebar-section-title::after {
-  background: rgb(55 65 81);
-}
-
-.sidebar-section-title-text-collapsed {
-  opacity: 0;
-  transform: translateX(-4px);
-}
-
-.sidebar-section-title-collapsed::after {
-  opacity: 1;
-  transition-delay: 0.08s;
 }
 
 .sidebar-label {

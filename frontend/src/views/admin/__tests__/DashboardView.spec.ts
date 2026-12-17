@@ -11,10 +11,6 @@ const { getSnapshotV2, getUserUsageTrend, getUserSpendingRanking } = vi.hoisted(
   getUserSpendingRanking: vi.fn()
 }))
 
-vi.mock('vue-chartjs', () => ({
-  Line: { name: 'Line', props: ['data', 'options'], template: '<div class="line-chart" />' }
-}))
-
 vi.mock('@/api/admin', () => ({
   adminAPI: {
     dashboard: {
@@ -101,6 +97,7 @@ describe('admin DashboardView', () => {
     getUserSpendingRanking.mockReset()
 
     getSnapshotV2.mockResolvedValue({
+      generated_at: new Date().toISOString(),
       stats: createDashboardStats(),
       trend: [],
       models: []
@@ -111,8 +108,8 @@ describe('admin DashboardView', () => {
     const wrapper = mount(DashboardView, {
       global: { stubs: {
         AppLayout: { template: '<div><slot /></div>' }, ApiAccessCard: true, LoadingSpinner: true,
-        Icon: true, DateRangePicker: true, Select: true, ModelDistributionChart: true,
-        TokenUsageTrend: true, RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' }
+        Icon: true, DateRangePicker: true, ModelTokenTrend: true,
+        RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' }
       } }
     })
     await flushPromises()
@@ -124,16 +121,14 @@ describe('admin DashboardView', () => {
   })
 
   it('uses last 24 hours as default dashboard range', async () => {
-    mount(DashboardView, {
+    const wrapper = mount(DashboardView, {
       global: {
         stubs: {
           AppLayout: { template: '<div><slot /></div>' },
           ApiAccessCard: true, LoadingSpinner: true,
           Icon: true,
           DateRangePicker: true,
-          Select: true,
-          ModelDistributionChart: true,
-          TokenUsageTrend: true,
+          ModelTokenTrend: true,
           RouterLink: true
         }
       }
@@ -148,7 +143,23 @@ describe('admin DashboardView', () => {
     expect(getSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({
       start_date: formatLocalDate(yesterday),
       end_date: formatLocalDate(now),
-      granularity: 'hour'
+      granularity: 'hour',
+      period: 'last24h',
+      trend_by_model: true,
+      include_model_stats: false
+    }))
+    expect(wrapper.findAll('model-token-trend-stub')).toHaveLength(1)
+    await wrapper.findAll('button[aria-pressed]')[1].trigger('click')
+    await flushPromises()
+    expect(getSnapshotV2).toHaveBeenLastCalledWith(expect.objectContaining({
+      granularity: 'day', period: 'last24h', include_stats: false, trend_by_model: true
+    }))
+    wrapper.findComponent({ name: 'DateRangePicker' }).vm.$emit('change', {
+      preset: '7days', startDate: '2026-04-01', endDate: '2026-04-07'
+    })
+    await flushPromises()
+    expect(getSnapshotV2).toHaveBeenLastCalledWith(expect.objectContaining({
+      period: undefined, granularity: 'day'
     }))
   })
 })

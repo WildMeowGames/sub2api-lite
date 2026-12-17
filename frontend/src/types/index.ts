@@ -2076,6 +2076,8 @@ export interface UsageStatsResponse {
 
 export interface TrendDataPoint {
   date: string
+  model?: string
+  account_cost?: number
   requests: number
   input_tokens: number
   output_tokens: number

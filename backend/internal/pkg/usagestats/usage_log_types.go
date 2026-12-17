@@ -82,6 +82,8 @@ type DashboardStats struct {
 // TrendDataPoint represents a single point in trend data
 type TrendDataPoint struct {
 	Date                string  `json:"date"`
+	Model               string  `json:"model,omitempty"`
+	AccountCost         float64 `json:"account_cost,omitempty"`
 	Requests            int64   `json:"requests"`
 	InputTokens         int64   `json:"input_tokens"`
 	OutputTokens        int64   `json:"output_tokens"`
@@ -288,6 +290,8 @@ type UsageLogFilters struct {
 	EndTime               *time.Time
 	// ExactTotal requests exact COUNT(*) for pagination. Default false for fast large-table paging.
 	ExactTotal bool
+	// TrendByModel splits each time bucket by requested model on the dashboard.
+	TrendByModel bool
 }
 
 // UsageStats represents usage statistics

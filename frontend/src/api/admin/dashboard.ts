@@ -128,6 +128,8 @@ export interface GroupStatsResponse {
 }
 
 export interface DashboardSnapshotV2Params extends TrendParams {
+  period?: 'last24h'
+  trend_by_model?: boolean
   include_stats?: boolean
   include_trend?: boolean
   include_model_stats?: boolean

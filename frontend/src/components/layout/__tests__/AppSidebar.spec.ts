@@ -16,6 +16,7 @@ describe('personal navigation', () => {
       stubs: { Icon: true, RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } }
     } })
     const links = view.findAll('nav a')
+    expect(view.findAll('nav > a')).toHaveLength(5)
     expect(links.map(link => link.attributes('href'))).toEqual([
       '/', '/admin/accounts', '/usage',
       '/admin/ops', '/admin/settings'

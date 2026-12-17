@@ -38,6 +38,8 @@ export default {
       metricTokens: 'By Tokens',
       metricActualCost: 'By Actual Cost',
       tokenUsageTrend: 'Token Usage Trend',
+      showAllModels: 'Show all models',
+      filterModelHint: 'Select to isolate this model. Select again to show all.',
       userUsageTrend: 'User Usage Trend (Top 12)',
       model: 'Model',
       group: 'Group',
