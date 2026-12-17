@@ -153,7 +153,16 @@ defineEmits<{ openProfile: [] }>()
 const props = defineProps<{ product: ProcurementProduct; sourceUrl: string }>()
 const { t } = useI18n()
 const search = ref('')
-const favorites = useStorage('procurement.' + props.product + '.favorites', new Set<string>())
+const favoritesKey = 'procurement.' + props.product + '.favorites'
+const favorites = useStorage(favoritesKey, new Set<string>())
+if (props.product === 'openai-phone-verification') {
+  // 旧版已保存过空收藏列表。只补一次默认商家，手动取消后不再添加。
+  const seeded = useStorage(favoritesKey + '.seeded', false)
+  if (!seeded.value) {
+    favorites.value.add('ldxp-2xz9m71j') // 云智仓AI
+    seeded.value = true
+  }
+}
 // Seed once per product. An explicitly cleared set must stay empty on reload.
 const blocked = useStorage('procurement.' + props.product + '.blocked', new Set([
   '16688-s654941', // 传统ai
