@@ -14,11 +14,14 @@
         </label>
         <label class="relative">
           <Icon name="search" size="sm" class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input v-model="search" type="search" class="input w-64 pl-9" :placeholder="t('procurement.search')" :aria-label="t('procurement.search')" />
+          <input v-model="search" type="search" class="input w-56 pl-9" :placeholder="t('procurement.search')" :aria-label="t('procurement.search')" />
         </label>
         <button class="btn btn-primary" :disabled="loading" :title="t('procurement.refreshHint')" @click="load(0)">
           <Icon name="refresh" size="sm" :class="{ 'animate-spin': loading && !requestedOffset }" />
           {{ t('procurement.refresh') }}
+        </button>
+        <button type="button" class="btn btn-secondary" @click="$emit('openProfile')">
+          <Icon name="user" size="sm" /> {{ t('procurement.profile') }}
         </button>
       </div>
     </div>
@@ -120,6 +123,7 @@ import { workspaceAPI, type ProcurementOffer, type ProcurementProduct } from '@/
 import Icon from '@/components/icons/Icon.vue'
 import { availability, groupMerchants } from './procurement'
 
+defineEmits<{ openProfile: [] }>()
 const props = defineProps<{ product: ProcurementProduct; sourceUrl: string }>()
 const { t } = useI18n()
 const search = ref('')

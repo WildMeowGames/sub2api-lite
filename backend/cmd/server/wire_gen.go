@@ -75,7 +75,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 		return nil, err
 	}
 	personalRepository := repository.NewPersonalRepository(client, db, schedulerCache)
-	workspaceHandler := handler.NewWorkspaceHandler(apiKeyService, personalRepository)
+	workspaceHandler := handler.NewWorkspaceHandler(apiKeyService, personalRepository, settingRepository, secretEncryptor)
 	usageLogRepository := repository.NewUsageLogRepository(client, db)
 	usageService := service.NewUsageService(usageLogRepository, userRepository, client, apiKeyAuthCacheInvalidator)
 	opsRepository := repository.NewOpsRepository(db)

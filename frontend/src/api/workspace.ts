@@ -3,6 +3,12 @@ import { apiClient } from './client'
 type ProxyEndpoint = { host: string; port: number }
 type Access = { masked_key: string }
 
+export interface PurchaseProfile {
+  email: string
+  contact: string
+  password: string
+}
+
 export type ProcurementProduct = 'chatgpt-plus' | 'openai-phone-verification'
 
 export interface ProcurementOffer {
@@ -32,6 +38,10 @@ interface ProcurementPage {
 }
 
 export const workspaceAPI = {
+  purchaseProfile: async () =>
+    (await apiClient.post<PurchaseProfile>('/procurement/profile/read')).data,
+  savePurchaseProfile: async (profile: PurchaseProfile) =>
+    (await apiClient.put<{ saved: boolean }>('/procurement/profile', profile)).data,
   offers: async (product: ProcurementProduct, offset = 0) =>
     (await apiClient.get<ProcurementPage>('/procurement/offers', { params: { product, offset } })).data,
   access: async () => (await apiClient.get<Access>('/access')).data,

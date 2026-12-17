@@ -15,6 +15,8 @@ func RegisterPersonalRoutes(v1 *gin.RouterGroup, h *handler.Handlers, owner midd
 	authenticated.POST("/access/copy", h.Workspace.CopyKey)
 	authenticated.POST("/access/reset", h.Workspace.ResetKey)
 	authenticated.GET("/procurement/offers", h.Workspace.ProcurementOffers)
+	authenticated.POST("/procurement/profile/read", h.Workspace.ReadPurchaseProfile)
+	authenticated.PUT("/procurement/profile", h.Workspace.SavePurchaseProfile)
 	authenticated.GET("/proxy", h.Workspace.GetProxy)
 	authenticated.PUT("/proxy", h.Workspace.SetProxy)
 	// 使用记录（聚合统计属重查询，叠加更严格的按用户限流）

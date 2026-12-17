@@ -19,7 +19,7 @@ func (fn offerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func TestProcurementOffers(t *testing.T) {
 	t.Setenv("LITE_PRICEAI_PROXY", "")
-	h := NewWorkspaceHandler(nil, nil)
+	h := NewWorkspaceHandler(nil, nil, nil, nil)
 	calls := 0
 	h.offers.client.Transport = offerTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
