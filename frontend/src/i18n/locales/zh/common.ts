@@ -162,6 +162,8 @@ export default {
     compared: '只比较连续两次都有货的商家',
     recorded: '采集时间',
     price: '单价',
+    knownStock: '已知库存',
+    stockCoverage: '首批报价中 {known}/{total} 条提供库存，按链接求和',
     inventory: '库存',
     status: '状态',
     unavailable: '暂不可购',

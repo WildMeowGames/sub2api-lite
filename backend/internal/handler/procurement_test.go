@@ -86,11 +86,13 @@ func TestProcurementOffers(t *testing.T) {
 
 type quoteRecorder struct {
 	service.ProcurementPrices
-	saved []string
+	saved  []string
+	stocks []*int
 }
 
 func (r *quoteRecorder) RecordQuotes(ctx context.Context, product string, offset int, at time.Time, quotes []service.PriceQuote) error {
 	r.saved = append(r.saved, product+":"+quotes[0].URL)
+	r.stocks = append(r.stocks, quotes[0].Stock)
 	return nil
 }
 
@@ -99,22 +101,31 @@ func TestProcurementSnapshots(t *testing.T) {
 	store := &quoteRecorder{}
 	feed := newProcurementFeed(store)
 	status := http.StatusOK
+	stock := "9"
 	feed.client.Transport = offerTransport(func(r *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"offers":[{"url":"https://example.com/1","price":3.5}],"total":1}`))}, nil
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"offers":[{"url":"https://example.com/1","price":3.5,"stockCount":` + stock + `}],"total":1}`))}, nil
 	})
 	ctx := context.Background()
 	feed.refresh(ctx)
 	require.Equal(t, []string{"chatgpt-plus:https://example.com/1", "openai-phone-verification:https://example.com/1"}, store.saved)
+	stock = "0"
 	for _, force := range []bool{false, true} {
 		_, err := feed.load(ctx, "chatgpt-plus", 0, force)
 		require.NoError(t, err)
 	}
 	require.Len(t, store.saved, 3)
+	require.Equal(t, 9, *store.stocks[0])
+	require.Equal(t, 0, *store.stocks[2])
+	stock = "null"
+	_, err := feed.load(ctx, "chatgpt-plus", 0, true)
+	require.NoError(t, err)
+	require.Len(t, store.saved, 4)
+	require.Nil(t, store.stocks[3])
 	status = 503
 	page, err := feed.load(ctx, "chatgpt-plus", 0, true)
 	require.NoError(t, err)
 	require.True(t, page.Degraded)
-	require.Len(t, store.saved, 3)
+	require.Len(t, store.saved, 4)
 }
 
 func TestProcurementLimits(t *testing.T) {

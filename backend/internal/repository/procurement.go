@@ -55,6 +55,8 @@ func (r *personalRepository) PriceHistory(ctx context.Context, product, url stri
 func (r *personalRepository) MarketHistory(ctx context.Context, product string, since time.Time) ([]service.MarketPoint, error) {
 	rows, err := r.db.QueryContext(ctx, `WITH shops AS (
         SELECT recorded_at, merchant, count(*) AS n,
+            sum(stock) FILTER (WHERE stock >= 0) AS stock,
+            count(*) FILTER (WHERE stock >= 0) AS stock_samples,
             min(price) FILTER (WHERE available AND price > 0 AND currency='CNY') AS price
         FROM procurement_prices
         WHERE product=$1 AND page_offset=0 AND recorded_at >= $2
@@ -66,7 +68,7 @@ func (r *personalRepository) MarketHistory(ctx context.Context, product string, 
     SELECT t.recorded_at, sum(s.n), count(s.price), min(s.price),
         percentile_cont(0.5) WITHIN GROUP (ORDER BY s.price::double precision),
         count(*) FILTER (WHERE s.price > p.price), count(*) FILTER (WHERE s.price < p.price),
-        count(*) FILTER (WHERE s.price = p.price)
+        count(*) FILTER (WHERE s.price = p.price), sum(s.stock), sum(s.stock_samples)
     FROM ticks t JOIN shops s ON s.recorded_at=t.recorded_at
     LEFT JOIN shops p ON p.recorded_at=t.prev AND s.merchant=p.merchant
     GROUP BY t.recorded_at ORDER BY t.recorded_at`, product, since)
@@ -77,7 +79,7 @@ func (r *personalRepository) MarketHistory(ctx context.Context, product string, 
 	result := []service.MarketPoint{}
 	for rows.Next() {
 		var p service.MarketPoint
-		if err := rows.Scan(&p.At, &p.Samples, &p.Shops, &p.Low, &p.Median, &p.Up, &p.Down, &p.Flat); err != nil {
+		if err := rows.Scan(&p.At, &p.Samples, &p.Shops, &p.Low, &p.Median, &p.Up, &p.Down, &p.Flat, &p.Stock, &p.StockSamples); err != nil {
 			return nil, err
 		}
 		result = append(result, p)

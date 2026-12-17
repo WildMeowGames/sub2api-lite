@@ -29,12 +29,14 @@ type PricePoint struct {
 }
 
 type MarketPoint struct {
-	At      time.Time `json:"at"`
-	Samples int       `json:"samples"`
-	Shops   int       `json:"shops"`
-	Low     *float64  `json:"low"`
-	Median  *float64  `json:"median"`
-	Up      int       `json:"up"`
-	Down    int       `json:"down"`
-	Flat    int       `json:"flat"`
+	Stock        *int64    `json:"stock"`
+	StockSamples int       `json:"stock_samples"`
+	At           time.Time `json:"at"`
+	Samples      int       `json:"samples"`
+	Shops        int       `json:"shops"`
+	Low          *float64  `json:"low"`
+	Median       *float64  `json:"median"`
+	Up           int       `json:"up"`
+	Down         int       `json:"down"`
+	Flat         int       `json:"flat"`
 }

@@ -37,6 +37,8 @@ export interface PurchaseLimits {
 }
 
 export interface MarketPoint {
+  stock: number | null
+  stock_samples: number
   at: string
   samples: number
   shops: number

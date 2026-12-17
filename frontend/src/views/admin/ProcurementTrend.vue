@@ -3,6 +3,14 @@
     <header class="mb-3 flex flex-wrap items-center gap-3">
       <h3 class="text-sm font-semibold text-gray-900 dark:text-white">{{ t(link ? 'procurement.history' : 'procurement.market') }}</h3>
       <span v-if="latestMarket">{{ t('procurement.sample', { count: latestMarket.samples }) }}</span>
+      <template v-if="latestQuote">
+        <span class="inline-flex items-center gap-1.5"><i class="h-2 w-2 rounded-full" :style="{ backgroundColor: colors.price }"></i>
+          {{ t('procurement.price') }} {{ formatQuote(latestQuote.price, latestQuote.currency) }}
+        </span>
+        <span class="inline-flex items-center gap-1.5"><i class="h-2 w-2 rounded-full" :style="{ backgroundColor: colors.stock }"></i>
+          {{ t('procurement.inventory') }} {{ formatStock(latestQuote.stock) }}
+        </span>
+      </template>
       <span v-if="!link" class="inline-flex items-center gap-1.5">
         <span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>{{ t('procurement.automatic') }}
       </span>
@@ -23,15 +31,15 @@
     </div>
     <div v-if="!points.length" class="py-4 text-center">{{ t(loading ? 'common.loading' : 'procurement.collecting') }}</div>
     <div v-else :class="!link && !collapsed ? 'grid grid-cols-[minmax(280px,32%)_1fr] gap-6' : ''">
-      <div v-if="latestMarket" class="grid items-center gap-3" :class="collapsed ? 'grid-cols-4' : 'grid-cols-2'">
-        <div v-for="item in stats" :key="item.title" class="space-y-1">
+      <div v-if="latestMarket" class="grid items-center gap-3" :class="collapsed ? 'grid-cols-5' : 'grid-cols-2'">
+        <div v-for="item in stats" :key="item.title" class="space-y-1" :title="item.hint">
           <div class="flex items-center gap-1.5">
             <i v-if="item.color" class="h-2 w-2 rounded-full" :style="{ backgroundColor: item.color }"></i>
             {{ item.title }}
           </div>
           <div class="text-xl font-semibold text-gray-900 dark:text-white">{{ item.value }}</div>
         </div>
-        <div class="space-y-1" :title="t('procurement.compared')">
+        <div class="space-y-1" :class="{ 'col-span-2': !collapsed }" :title="t('procurement.compared')">
           <div>{{ t('procurement.moves') }}</div>
           <div v-if="latestMarket.up + latestMarket.down + latestMarket.flat" class="flex gap-2 text-base font-semibold">
             <span class="text-rose-600 dark:text-rose-400">↑{{ latestMarket.up }}</span>
@@ -52,11 +60,12 @@
                 <td>{{ localTime(p.at, true) }}</td>
                 <template v-if="'price' in p">
                   <td>{{ formatQuote(p.price, p.currency) }}</td>
-                  <td>{{ p.stock ?? '—' }}</td>
+                  <td>{{ formatStock(p.stock) }}</td>
                   <td>{{ t(p.available ? 'procurement.inStock' : 'procurement.unavailable') }}</td>
                 </template>
                 <template v-else>
                   <td>{{ formatQuote(p.low) }}</td><td>{{ formatQuote(p.median) }}</td><td>{{ p.shops }}</td>
+                  <td :title="coverage(p)">{{ formatStock(p.stock) }}</td>
                   <td>{{ p.up + p.down + p.flat ? '↑' + p.up + '  ↓' + p.down + '  — ' + p.flat : '—' }}</td>
                 </template>
               </tr>
@@ -123,13 +132,21 @@ const latestMarket = computed(() => {
   const last = points.value[points.value.length - 1]
   return last && 'low' in last ? last : null
 })
-const colors = ['#059669', '#6366f1']
+const latestQuote = computed(() => {
+  const last = points.value[points.value.length - 1]
+  return last && 'price' in last ? last : null
+})
+const colors = { price: '#059669', low: '#059669', median: '#6366f1', stock: '#d97706' }
+const formatStock = (stock: number | null) => stock == null ? '—' : stock.toLocaleString()
+const coverage = (point: MarketPoint) => t('procurement.stockCoverage', { known: point.stock_samples, total: point.samples })
 const stats = computed(() => [
-  { title: t('procurement.low'), value: formatQuote(latestMarket.value?.low), color: colors[0] },
-  { title: t('procurement.median'), value: formatQuote(latestMarket.value?.median), color: colors[1] },
-  { title: t('procurement.shops'), value: latestMarket.value?.shops }
+  { title: t('procurement.low'), value: formatQuote(latestMarket.value?.low), color: colors.low },
+  { title: t('procurement.median'), value: formatQuote(latestMarket.value?.median), color: colors.median },
+  { title: t('procurement.shops'), value: latestMarket.value?.shops },
+  { title: t('procurement.knownStock'), value: formatStock(latestMarket.value?.stock ?? null), color: colors.stock,
+    hint: latestMarket.value ? coverage(latestMarket.value) : '' }
 ])
-const columns = computed(() => props.link ? ['recorded', 'price', 'inventory', 'status'] : ['recorded', 'low', 'median', 'shops', 'moves'])
+const columns = computed(() => props.link ? ['recorded', 'price', 'inventory', 'status'] : ['recorded', 'low', 'median', 'shops', 'knownStock', 'moves'])
 
 function localTime(value: string | number, long = false) {
   const d = new Date(value)
@@ -139,11 +156,15 @@ function localTime(value: string | number, long = false) {
 }
 
 const data = computed(() => ({
-  datasets: (props.link ? ['price'] : ['low', 'median']).map((key, i) => ({
-    label: t('procurement.' + key),
-    data: points.value.map(p => ({ x: Date.parse(p.at), y: 'price' in p ? p.price : i ? p.median : p.low })),
-    borderColor: colors[i],
-    backgroundColor: colors[i],
+  datasets: (props.link ? ['price', 'stock'] as const : ['low', 'median', 'stock'] as const).map(key => ({
+    label: t('procurement.' + (key === 'stock' ? (props.link ? 'inventory' : 'knownStock') : key)),
+    yAxisID: key === 'stock' ? 'stock' : 'y',
+    data: points.value.map(p => ({
+      x: Date.parse(p.at),
+      y: key === 'stock' ? p.stock : 'price' in p ? p.price : key === 'median' ? p.median : p.low
+    })),
+    borderColor: colors[key],
+    backgroundColor: colors[key],
     pointRadius: points.value.length > 48 ? 0 : 2.5,
     pointHoverRadius: 4,
     borderWidth: 2,
@@ -157,12 +178,21 @@ const options: ChartOptions<'line'> = {
     legend: { display: false },
     tooltip: { callbacks: {
       title: items => items[0]?.parsed.x == null ? '' : localTime(items[0].parsed.x, true),
-      label: item => item.dataset.label + '  ' + formatQuote(item.parsed.y)
+      label: item => {
+        const point = points.value[item.dataIndex]
+        if (item.dataset.yAxisID === 'stock') {
+          const hint = 'stock_samples' in point ? ' · ' + coverage(point) : ''
+          return item.dataset.label + '  ' + formatStock(point.stock) + hint
+        }
+        return item.dataset.label + '  ' + formatQuote(item.parsed.y, 'currency' in point ? point.currency : 'CNY')
+      }
     } }
   },
   scales: {
     x: { type: 'linear', grid: { display: false }, ticks: { callback: value => localTime(Number(value)), maxTicksLimit: 6, maxRotation: 0 } },
-    y: { grace: '10%', grid: { color: 'rgba(148,163,184,0.15)' }, ticks: { maxTicksLimit: 5, callback: value => formatQuote(Number(value)) } }
+    stock: { type: 'linear', position: 'right', display: 'auto', beginAtZero: true, grid: { display: false },
+      ticks: { maxTicksLimit: 5, precision: 0, color: colors.stock, callback: value => formatStock(Number(value)) } },
+    y: { grace: '10%', grid: { color: 'rgba(148,163,184,0.15)' }, ticks: { maxTicksLimit: 5, callback: value => formatQuote(Number(value), latestQuote.value?.currency) } }
   }
 }
 </script>

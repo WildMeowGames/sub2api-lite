@@ -162,6 +162,8 @@ export default {
     compared: 'Only shops with stock in both samples',
     recorded: 'Recorded',
     price: 'Unit price',
+    knownStock: 'Reported stock',
+    stockCoverage: 'Stock summed across {known}/{total} first-page offers with counts',
     inventory: 'Stock',
     status: 'Status',
     unavailable: 'Unavailable',
