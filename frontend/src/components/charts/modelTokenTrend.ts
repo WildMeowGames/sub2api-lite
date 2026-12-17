@@ -1,12 +1,16 @@
 import type { TrendDataPoint } from '@/types'
 
-export interface ModelTrendProps {
-  points: TrendDataPoint[]
+export interface TrendRange {
   granularity: 'hour' | 'day'
   startDate: string
   endDate: string
   rolling: boolean
+}
+
+export interface ModelTrendProps extends TrendRange {
+  points: TrendDataPoint[]
   generatedAt: string
+  showAccountCost?: boolean
 }
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -14,6 +18,16 @@ const pad = (n: number) => String(n).padStart(2, '0')
 function bucketKey(date: Date, hourly: boolean) {
   const day = [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join('-')
   return hourly ? day + ' ' + pad(date.getHours()) + ':00' : day
+}
+
+export function lastDayRange(): TrendRange {
+  const now = new Date()
+  return {
+    startDate: bucketKey(new Date(now.getTime() - 86_400_000), false),
+    endDate: bucketKey(now, false),
+    granularity: 'hour',
+    rolling: true
+  }
 }
 
 // SQL omits inactive buckets. Keep those gaps on the time axis, including

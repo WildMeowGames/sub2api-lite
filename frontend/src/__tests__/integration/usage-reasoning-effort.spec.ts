@@ -141,10 +141,8 @@ const sharedPageStubs = {
   DateRangePicker: true,
   Icon: iconStub,
   UsageStatsCards: chartStub,
-  ModelDistributionChart: chartStub,
-  GroupDistributionChart: chartStub,
   EndpointDistributionChart: chartStub,
-  TokenUsageTrend: chartStub,
+  ModelTokenTrend: chartStub,
   IpGeoCell: true,
   EmptyState: true,
 }

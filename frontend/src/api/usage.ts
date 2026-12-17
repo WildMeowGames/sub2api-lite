@@ -103,6 +103,8 @@ export interface ApiKeyDailyUsageResponse {
 }
 
 export interface UsageDashboardSnapshotV2Params extends TrendParams {
+  period?: 'last24h'
+  trend_by_model?: boolean
   include_trend?: boolean
   include_model_stats?: boolean
   include_group_stats?: boolean

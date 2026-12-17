@@ -22,6 +22,7 @@ type userUsageRepoCapture struct {
 	statsFilters usagestats.UsageLogFilters
 	trendFilters usagestats.UsageLogFilters
 	groupFilters usagestats.UsageLogFilters
+	trend        []usagestats.TrendDataPoint
 	listRows     []service.UsageLog
 	stats        *usagestats.UsageStats
 	modelStats   []usagestats.ModelStat
@@ -47,18 +48,9 @@ func (s *userUsageRepoCapture) GetStatsWithFilters(ctx context.Context, filters 
 	return &usagestats.UsageStats{}, nil
 }
 
-func (s *userUsageRepoCapture) GetUsageTrendWithFilters(ctx context.Context, startTime, endTime time.Time, granularity string, userID, apiKeyID, accountID, groupID int64, model string, requestType *int16, stream *bool, billingType *int8) ([]usagestats.TrendDataPoint, error) {
-	s.trendFilters = usagestats.UsageLogFilters{
-		UserID:      userID,
-		APIKeyID:    apiKeyID,
-		AccountID:   accountID,
-		GroupID:     groupID,
-		Model:       model,
-		RequestType: requestType,
-		Stream:      stream,
-		BillingType: billingType,
-	}
-	return []usagestats.TrendDataPoint{}, nil
+func (s *userUsageRepoCapture) GetUsageTrendWithUsageFilters(ctx context.Context, startTime, endTime time.Time, granularity string, filters usagestats.UsageLogFilters) ([]usagestats.TrendDataPoint, error) {
+	s.trendFilters = filters
+	return s.trend, nil
 }
 
 func (s *userUsageRepoCapture) GetModelStatsWithFilters(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, accountID, groupID int64, requestType *int16, stream *bool, billingType *int8) ([]usagestats.ModelStat, error) {
@@ -341,6 +333,7 @@ func TestUserUsageSnapshotUsesScopedFilters(t *testing.T) {
 	router.ServeHTTP(rec, req)
 
 	require.Equal(t, http.StatusOK, rec.Code)
+	require.False(t, repo.trendFilters.TrendByModel)
 	require.Equal(t, int64(42), repo.trendFilters.UserID)
 	require.Equal(t, int64(11), repo.trendFilters.GroupID)
 	require.NotNil(t, repo.trendFilters.RequestType)
@@ -356,6 +349,7 @@ func TestUserUsageSnapshotRejectsInvalidIncludeFlags(t *testing.T) {
 
 	for _, query := range []string{
 		"include_trend=bad",
+		"trend_by_model=bad",
 		"include_model_stats=bad",
 		"include_group_stats=bad",
 	} {
@@ -364,5 +358,39 @@ func TestUserUsageSnapshotRejectsInvalidIncludeFlags(t *testing.T) {
 		router.ServeHTTP(rec, req)
 
 		require.Equal(t, http.StatusBadRequest, rec.Code, query)
+	}
+}
+
+func TestUserUsageModelTrendSharesRollingRangeAndFilters(t *testing.T) {
+	repo := &userUsageRepoCapture{
+		trend: []usagestats.TrendDataPoint{{Model: "gpt-5", AccountCost: 0.07, ActualCost: 0.09}},
+	}
+	router := newUserUsageRequestTypeTestRouter(repo)
+	params := "?period=last24h&timezone=Asia%2FSingapore&start_date=2026-03-01&end_date=2026-03-02&model=gpt-5&billing_mode=token&native_compaction_v2=true"
+	before := time.Now()
+	for _, path := range []string{"/usage", "/usage/stats", "/usage/dashboard/snapshot-v2"} {
+		req := httptest.NewRequest(http.MethodGet, path+params+"&trend_by_model=true&include_model_stats=false", nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		if path == "/usage/dashboard/snapshot-v2" {
+			require.Contains(t, rec.Body.String(), `"model":"gpt-5"`)
+			require.Contains(t, rec.Body.String(), `"actual_cost":0.09`)
+			require.NotContains(t, rec.Body.String(), "account_cost")
+		}
+	}
+	require.True(t, repo.trendFilters.TrendByModel)
+	for _, f := range []usagestats.UsageLogFilters{repo.trendFilters, repo.listFilters, repo.statsFilters} {
+		require.Equal(t, int64(42), f.UserID)
+		require.Equal(t, "gpt-5", f.Model)
+		require.Equal(t, usagestats.ModelSourceRequested, f.ModelFilterSource)
+		require.Equal(t, "token", f.BillingMode)
+		require.NotNil(t, f.NativeCompactionV2)
+		require.True(t, *f.NativeCompactionV2)
+		require.NotNil(t, f.StartTime)
+		require.NotNil(t, f.EndTime)
+		require.Equal(t, 24*time.Hour, f.EndTime.Sub(*f.StartTime))
+		require.WithinRange(t, *f.EndTime, before, time.Now())
+		require.Equal(t, "Asia/Singapore", f.StartTime.Location().String())
 	}
 }

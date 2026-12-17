@@ -162,10 +162,8 @@ function mountUsageView() {
         UsageStatsCards: { name: 'UsageStatsCards', props: ['stats'], template: '<div />' },
         UsageTable: { ...chartStub, props: ['columns'] },
         UserErrorRequestsTable: { name: 'UserErrorRequestsTable', props: ['rows', 'total', 'loading'], template: '<div />' },
-        ModelDistributionChart: chartStub,
-        GroupDistributionChart: chartStub,
         EndpointDistributionChart: chartStub,
-        TokenUsageTrend: chartStub,
+        ModelTokenTrend: true,
       },
     },
   })
@@ -199,17 +197,15 @@ describe('user UsageView', () => {
       upstream_endpoints: [],
       endpoint_paths: [],
     })
-    getDashboardModels.mockResolvedValue({
-      models: [{ model: 'gpt-5.4', requests: 1, input_tokens: 10, output_tokens: 20, cache_creation_tokens: 0, cache_read_tokens: 0, total_tokens: 30, cost: 0.1, actual_cost: 0.08 }],
-      start_date: '2026-03-08',
-      end_date: '2026-03-08',
-    })
     getDashboardSnapshotV2.mockResolvedValue({
       generated_at: '2026-03-08T00:00:00Z',
       start_date: '2026-03-08',
       end_date: '2026-03-08',
       granularity: 'hour',
-      trend: [],
+      trend: [
+        { date: '2026-03-08 00:00', model: 'gpt-5.4', total_tokens: 10 },
+        { date: '2026-03-08 00:00', model: 'gpt-5.4-mini', total_tokens: 20 },
+      ],
       groups: [],
     })
     listMyErrorRequests.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20, pages: 0 })
@@ -217,7 +213,7 @@ describe('user UsageView', () => {
     getAvailable.mockResolvedValue([{ id: 1, name: 'default' }])
   })
 
-  it('invalidates the summary when the key changes and recovers on refresh', async () => {
+  it('invalidates the summary when the model changes and recovers on refresh', async () => {
     const wrapper = mountUsageView()
     await flushPromises()
     const cards = () => wrapper.findComponent({ name: 'UsageStatsCards' })
@@ -226,10 +222,10 @@ describe('user UsageView', () => {
     let rejectStats!: (error: Error) => void
     getStats.mockReturnValueOnce(new Promise((_, reject) => { rejectStats = reject }))
     const select = wrapper.findAllComponents(Select).find((item) =>
-      item.props('options').some((option: SelectOption) => option.label === 'All API Keys')
+      item.props('options').some((option: SelectOption) => option.label === 'All models')
     )!
-    select.vm.$emit('update:modelValue', 1)
-    select.vm.$emit('change', 1)
+    select.vm.$emit('update:modelValue', 'gpt-5.4')
+    select.vm.$emit('change', 'gpt-5.4')
     await flushPromises()
     expect(cards().exists()).toBe(false)
 
@@ -270,109 +266,83 @@ describe('user UsageView', () => {
     wrapper.unmount()
   })
 
-  it('loads logs, stats, model stats, and snapshot on first render', async () => {
+  it('uses one model trend for the chart and filter, with a rolling day across the page', async () => {
     const wrapper = mountUsageView()
     await flushPromises()
-
     expect(wrapper.findComponent(UsageTable).props('columns').map((column: { key: string }) => column.key)).toContain('latency')
-    expect(query).toHaveBeenCalled()
-    expect(getStats).toHaveBeenCalled()
-    expect(getDashboardModels).toHaveBeenCalled()
+    expect(query).toHaveBeenCalledWith(expect.objectContaining({ period: 'last24h' }), expect.anything())
+    expect(getStats).toHaveBeenCalledWith(expect.objectContaining({ period: 'last24h' }))
+    expect(getDashboardModels).not.toHaveBeenCalled()
     expect(getDashboardSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({
-      include_trend: true,
-      include_model_stats: false,
-      include_group_stats: true,
+      period: 'last24h', granularity: 'hour', trend_by_model: true,
+      include_trend: true, include_model_stats: false, include_group_stats: false,
     }))
-    expect(list).toHaveBeenCalledTimes(1)
-    expect(list).toHaveBeenCalledWith(1, 100)
-    expect(getAvailable).toHaveBeenCalled()
-  })
-
-  it('includes API keys after the first page in both record filters and queries by the selected key', async () => {
-    const firstPageKeys = Array.from({ length: 100 }, (_, index) => ({
-      id: index + 1,
-      name: `key-${index + 1}`,
-    }))
-    const laterKey = { id: 101, name: 'key-from-second-page' }
-    list
-      .mockResolvedValueOnce({ items: firstPageKeys, total: 101, page: 1, page_size: 100, pages: 2 })
-      .mockResolvedValueOnce({ items: [laterKey], total: 101, page: 2, page_size: 100, pages: 2 })
-
-    const wrapper = mountUsageView()
-    await flushPromises()
-
-    expect(list.mock.calls).toEqual([[1, 100], [2, 100]])
-    const usageKeySelect = wrapper.findAllComponents(Select).find((select) =>
-      select.props('options').some((option: SelectOption) => option.label === 'All API Keys')
-    )!
-    expect(usageKeySelect.props('options')).toHaveLength(102)
-    expect(usageKeySelect.props('options')).toContainEqual({ value: laterKey.id, label: laterKey.name })
-
-    query.mockClear()
-    usageKeySelect.vm.$emit('update:modelValue', laterKey.id)
-    usageKeySelect.vm.$emit('change', laterKey.id)
-    await flushPromises()
-
-    expect(query).toHaveBeenCalledWith(
-      expect.objectContaining({ api_key_id: laterKey.id, page: 1 }),
-      expect.anything()
-    )
-
-    await wrapper.findAll('button').find((button) => button.text() === 'Error records')!.trigger('click')
-    await flushPromises()
-
-    const errorKeySelect = wrapper.findAllComponents(Select).find((select) =>
-      select.props('options').some((option: SelectOption) => option.label === 'All API Keys')
-    )!
-    expect(errorKeySelect.props('options')).toHaveLength(102)
-    expect(errorKeySelect.props('options')).toContainEqual({ value: laterKey.id, label: laterKey.name })
-
-    listMyErrorRequests.mockClear()
-    errorKeySelect.vm.$emit('update:modelValue', laterKey.id)
-    errorKeySelect.vm.$emit('change', laterKey.id)
-    await flushPromises()
-
-    expect(listMyErrorRequests).toHaveBeenCalledWith(
-      expect.objectContaining({ api_key_id: laterKey.id, page: 1 })
-    )
-    expect(list).toHaveBeenCalledTimes(2)
+    expect(wrapper.getComponent({ name: 'ModelTokenTrend' }).props()).toMatchObject({
+      rolling: true, generatedAt: '2026-03-08T00:00:00Z', showAccountCost: false,
+      points: [{ model: 'gpt-5.4' }, { model: 'gpt-5.4-mini' }],
+    })
+    expect(wrapper.getComponent(Select).props('options').map((item: SelectOption) => item.value))
+      .toEqual([null, 'gpt-5.4', 'gpt-5.4-mini'])
+    expect(list).not.toHaveBeenCalled()
+    expect(getAvailable).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
-  it('does not request another API key page when the user has no keys', async () => {
-    list.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 100, pages: 0 })
-
+  it('refreshes only the chart on granularity changes, and all records on date changes', async () => {
     const wrapper = mountUsageView()
     await flushPromises()
-
-    expect(list.mock.calls).toEqual([[1, 100]])
-    const keySelect = wrapper.findAllComponents(Select).find((select) =>
-      select.props('options').some((option: SelectOption) => option.label === 'All API Keys')
-    )!
-    expect(keySelect.props('options')).toEqual([{ value: null, label: 'All API Keys' }])
-    expect(getAvailable).toHaveBeenCalled()
+    await wrapper.get('button[aria-pressed="false"]').trigger('click')
+    await flushPromises()
+    expect(getDashboardSnapshotV2).toHaveBeenLastCalledWith(expect.objectContaining({ granularity: 'day', period: 'last24h' }))
+    expect(query).toHaveBeenCalledTimes(1)
+    expect(getStats).toHaveBeenCalledTimes(1)
+    wrapper.getComponent(DateRangePicker).vm.$emit('change', { startDate: '2026-03-01', endDate: '2026-03-07', preset: '7days' })
+    await flushPromises()
+    const dates = { start_date: '2026-03-01', end_date: '2026-03-07', period: undefined }
+    expect(query).toHaveBeenLastCalledWith(expect.objectContaining(dates), expect.anything())
+    expect(getStats).toHaveBeenLastCalledWith(expect.objectContaining(dates))
+    expect(getDashboardSnapshotV2).toHaveBeenLastCalledWith(expect.objectContaining({ ...dates, granularity: 'day' }))
+    expect(wrapper.getComponent({ name: 'ModelTokenTrend' }).props('rolling')).toBe(false)
+    await wrapper.findAll('button').find(button => button.text() === 'Reset')!.trigger('click')
+    await flushPromises()
+    expect(getDashboardSnapshotV2).toHaveBeenLastCalledWith(expect.objectContaining({ granularity: 'hour', period: 'last24h' }))
     wrapper.unmount()
   })
 
-  it('stops loading API keys when a later page is empty despite an outdated page count', async () => {
-    const firstPageKeys = Array.from({ length: 100 }, (_, index) => ({
-      id: index + 1,
-      name: `key-${index + 1}`,
-    }))
-    list
-      .mockResolvedValueOnce({ items: firstPageKeys, total: 201, page: 1, page_size: 100, pages: 3 })
-      .mockResolvedValueOnce({ items: [], total: 201, page: 2, page_size: 100, pages: 3 })
-
+  it('keeps other model choices and ignores a late response after filtering', async () => {
     const wrapper = mountUsageView()
     await flushPromises()
-
-    expect(list.mock.calls).toEqual([[1, 100], [2, 100]])
-    const keySelect = wrapper.findAllComponents(Select).find((select) =>
-      select.props('options').some((option: SelectOption) => option.label === 'All API Keys')
-    )!
-    expect(keySelect.props('options')).toHaveLength(101)
-    expect(keySelect.props('options')).toContainEqual({ value: 100, label: 'key-100' })
+    let resolveStale!: (value: unknown) => void
+    getDashboardSnapshotV2.mockReturnValueOnce(new Promise(resolve => { resolveStale = resolve }))
+    await wrapper.get('button[aria-pressed="false"]').trigger('click')
+    const select = wrapper.getComponent(Select)
+    getDashboardSnapshotV2.mockResolvedValueOnce({
+      generated_at: '2026-03-08T00:00:00Z', trend: [{ date: '2026-03-08', model: 'gpt-5.4', total_tokens: 10 }],
+    })
+    select.vm.$emit('update:modelValue', 'gpt-5.4')
+    select.vm.$emit('change', 'gpt-5.4')
+    await flushPromises()
+    resolveStale({ trend: [{ model: 'stale' }] })
+    await flushPromises()
+    expect(getDashboardSnapshotV2).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'gpt-5.4', trend_by_model: true }))
+    expect(wrapper.getComponent({ name: 'ModelTokenTrend' }).props('points')).toMatchObject([{ model: 'gpt-5.4' }])
+    expect(select.props('options').map((item: SelectOption) => item.value)).toEqual([null, 'gpt-5.4', 'gpt-5.4-mini'])
     wrapper.unmount()
+  })
+
+  it('distinguishes a failed snapshot from an empty result and retries', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    getDashboardSnapshotV2.mockRejectedValueOnce(new Error('timeout'))
+    const wrapper = mountUsageView()
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toBe('Failed to load')
+    getDashboardSnapshotV2.mockResolvedValueOnce({ generated_at: '2026-03-08T00:00:00Z' })
+    await wrapper.get('button[aria-label="Refresh"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.getComponent({ name: 'ModelTokenTrend' }).props('points')).toEqual([])
+    wrapper.unmount()
+    log.mockRestore()
   })
 
   it('propagates and resets the native compaction filter across page requests', async () => {
@@ -398,7 +368,6 @@ describe('user UsageView', () => {
       expect.anything()
     )
     expect(getStats).toHaveBeenCalledWith(expect.objectContaining({ native_compaction_v2: true }))
-    expect(getDashboardModels).toHaveBeenCalledWith(expect.objectContaining({ native_compaction_v2: true }))
     expect(getDashboardSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({ native_compaction_v2: true }))
 
     query.mockClear()
@@ -415,7 +384,6 @@ describe('user UsageView', () => {
       expect.anything()
     )
     expect(getStats).toHaveBeenCalledWith(expect.objectContaining({ native_compaction_v2: null }))
-    expect(getDashboardModels).toHaveBeenCalledWith(expect.objectContaining({ native_compaction_v2: null }))
     expect(getDashboardSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({ native_compaction_v2: null }))
   })
 
@@ -453,8 +421,8 @@ describe('user UsageView', () => {
     expect(showSuccess).toHaveBeenCalled()
     expect(csvContent.startsWith('\uFEFF')).toBe(true)
     expect(csvContent.slice(1)).toBe([
-      'Time,API Key Name,Model,Reasoning Effort,Inbound Endpoint,IP Address,Type,Billing Mode,Input Tokens,Output Tokens,Cache Read Tokens,Cache Creation Tokens,Rate Multiplier,Billed Cost,Original Cost,First Token (ms),Duration (ms)',
-      '2026-03-08T00:00:00Z,demo-key,gpt-5.4,-,,203.0.113.10,Sync,Token,4057,101,278272,4,1,0.09288300,0.09288300,12,345',
+      'Time,Model,Reasoning Effort,Inbound Endpoint,IP Address,Type,Billing Mode,Input Tokens,Output Tokens,Cache Read Tokens,Cache Creation Tokens,Rate Multiplier,Billed Cost,Original Cost,First Token (ms),Duration (ms)',
+      '2026-03-08T00:00:00Z,gpt-5.4,-,,203.0.113.10,Sync,Token,4057,101,278272,4,1,0.09288300,0.09288300,12,345',
     ].join('\n'))
     expect(csvContent).toContain('IP Address')
     expect(csvContent).toContain('203.0.113.10')
@@ -472,7 +440,7 @@ describe('user UsageView', () => {
 
   it('keeps formula-injection protection for dangerous exported values', async () => {
     query.mockResolvedValue({
-      items: [{ ...usageLog, api_key: { name: '-1+1' } }],
+      items: [{ ...usageLog, model: '-1+1' }],
       total: 1,
       pages: 1,
     })
@@ -493,7 +461,7 @@ describe('user UsageView', () => {
 
     await (wrapper.vm as any).exportToCSV()
 
-    expect(csvContent).toContain(',"\'-1+1",gpt-5.4,-,')
+    expect(csvContent).toContain(',"\'-1+1",-,')
     expect(showSuccess).toHaveBeenCalled()
 
     window.URL.createObjectURL = originalCreateObjectURL
@@ -536,16 +504,16 @@ describe('user UsageView', () => {
         sort_by: 'created_at', sort_order: 'desc',
       })
 
-      const keySelect = wrapper.findAllComponents(Select).find((select) =>
-        select.props('options').some((option: SelectOption) => option.label === 'All API Keys')
+      const modelSelect = wrapper.findAllComponents(Select).find((select) =>
+        select.props('options').some((option: SelectOption) => option.label === 'All models')
       )!
-      keySelect.vm.$emit('update:modelValue', 1)
-      keySelect.vm.$emit('change', 1)
+      modelSelect.vm.$emit('update:modelValue', 'gpt-5.4')
+      modelSelect.vm.$emit('change', 'gpt-5.4')
       datePicker.vm.$emit('change', { startDate: '2026-04-01', endDate: '2026-04-08', preset: null })
       wrapper.findComponent(UsageTable).vm.$emit('sort', 'actual_cost', 'asc')
       await flushPromises()
       expect(query).toHaveBeenCalledWith(expect.objectContaining({
-        api_key_id: 1, start_date: '2026-04-01', end_date: '2026-04-08',
+        model: 'gpt-5.4', start_date: '2026-04-01', end_date: '2026-04-08',
         sort_by: 'actual_cost', sort_order: 'asc',
       }), expect.anything())
 

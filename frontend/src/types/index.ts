@@ -2282,6 +2282,7 @@ export interface UserErrorRequestDetail extends UserErrorRequest {
 }
 
 export interface UserErrorListParams {
+  period?: 'last24h'
   page?: number
   page_size?: number
   start_date?: string
@@ -2297,6 +2298,7 @@ export interface UserErrorListParams {
 }
 
 export interface UsageQueryParams {
+  period?: 'last24h'
   page?: number
   page_size?: number
   api_key_id?: number

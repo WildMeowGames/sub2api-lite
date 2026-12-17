@@ -7,56 +7,25 @@
         {{ endpointStatsLoading ? t('common.loading') : t('usage.statsUnavailable') }}
       </p>
 
-      <div class="space-y-4">
-        <div class="card p-4">
-          <div class="flex flex-wrap items-center gap-4">
-            <div class="flex items-center gap-2">
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ t('admin.dashboard.timeRange') }}:</span>
-              <DateRangePicker
-                v-model:start-date="startDate"
-                v-model:end-date="endDate"
-                @change="onDateRangeChange"
-              />
-            </div>
-            <div class="ml-auto flex items-center gap-2">
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ t('admin.dashboard.granularity') }}:</span>
-              <div class="w-28">
-                <Select v-model="granularity" :options="granularityOptions" @change="loadChartData" />
-              </div>
-            </div>
-          </div>
-        </div>
+      <TokenTrendCard v-model="range" :points="trendData" :generated-at="generatedAt"
+        :loading="chartsLoading" :failed="chartFailed" :show-account-cost="false" error-key="usage.failedToLoad"
+        @change="onTrendChange" @refresh="refreshData" />
 
-        <div class="grid grid-cols-1 gap-6">
-          <ModelDistributionChart
-            v-model:metric="modelDistributionMetric"
-            :model-stats="requestedModelStats"
-            :loading="modelStatsLoading"
-            :show-source-toggle="false"
-            :show-metric-toggle="true"
-            :show-account-cost="false"
-          />
-        </div>
-
-        <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <EndpointDistributionChart
-            v-model:source="endpointDistributionSource"
-            v-model:metric="endpointDistributionMetric"
-            :endpoint-stats="inboundEndpointStats"
-            :upstream-endpoint-stats="upstreamEndpointStats"
-            :endpoint-path-stats="endpointPathStats"
-            :loading="endpointStatsLoading"
-            :show-source-toggle="false"
-            :show-metric-toggle="true"
-            :enable-breakdown="false"
-            :show-account-cost="false"
-            :title="t('usage.endpointDistribution')"
-            :start-date="startDate"
-            :end-date="endDate"
-          />
-          <TokenUsageTrend :trend-data="trendData" :loading="chartsLoading" />
-        </div>
-      </div>
+      <EndpointDistributionChart
+        v-model:source="endpointDistributionSource"
+        v-model:metric="endpointDistributionMetric"
+        :endpoint-stats="inboundEndpointStats"
+        :upstream-endpoint-stats="upstreamEndpointStats"
+        :endpoint-path-stats="endpointPathStats"
+        :loading="endpointStatsLoading"
+        :show-source-toggle="false"
+        :show-metric-toggle="true"
+        :enable-breakdown="false"
+        :show-account-cost="false"
+        :title="t('usage.endpointDistribution')"
+        :start-date="range.startDate"
+        :end-date="range.endDate"
+      />
 
       <div class="card p-6">
         <div class="flex flex-wrap items-end justify-between gap-4">
@@ -195,19 +164,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { usageAPI } from '@/api'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import Select, { type SelectOption } from '@/components/common/Select.vue'
-import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import UsageStatsCards from '@/components/admin/usage/UsageStatsCards.vue'
 import UsageTable from '@/components/admin/usage/UsageTable.vue'
-import ModelDistributionChart from '@/components/charts/ModelDistributionChart.vue'
+import TokenTrendCard from '@/components/charts/TokenTrendCard.vue'
+import { lastDayRange } from '@/components/charts/modelTokenTrend'
 import EndpointDistributionChart from '@/components/charts/EndpointDistributionChart.vue'
-import TokenUsageTrend from '@/components/charts/TokenUsageTrend.vue'
 import Icon from '@/components/icons/Icon.vue'
 import UserErrorRequestsTable from '@/components/user/UserErrorRequestsTable.vue'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
@@ -216,7 +184,6 @@ import { getBillingModeLabel, getDisplayBillingMode as resolveDisplayBillingMode
 import { resolveUsageRequestType, requestTypeToLegacyStream } from '@/utils/usageRequestType'
 import type {
   EndpointStat,
-  ModelStat,
   TrendDataPoint,
   UsageLog,
   UsageQueryParams,
@@ -234,15 +201,15 @@ type EndpointSource = 'inbound' | 'upstream' | 'path'
 
 const usageStats = ref<UsageStatsResponse | null>(null)
 const usageLogs = ref<UsageLog[]>([])
-const trendData = ref<TrendDataPoint[]>([])
-const requestedModelStats = ref<ModelStat[]>([])
+const trendData = shallowRef<TrendDataPoint[]>([])
+const generatedAt = ref('')
 const inboundEndpointStats = ref<EndpointStat[]>([])
 const upstreamEndpointStats = ref<EndpointStat[]>([])
 const endpointPathStats = ref<EndpointStat[]>([])
 
 const loading = ref(false)
 const chartsLoading = ref(false)
-const modelStatsLoading = ref(false)
+const chartFailed = ref(false)
 const endpointStatsLoading = ref(false)
 const exporting = ref(false)
 const errorRows = ref<UserErrorRequest[]>([])
@@ -295,37 +262,20 @@ let abortController: AbortController | null = null
 let chartReqSeq = 0
 let statsReqSeq = 0
 let errorReqSeq = 0
-let modelStatsReqSeq = 0
 
-const formatLocalDate = (date: Date): string =>
-  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+const range = ref(lastDayRange())
+const dateParams = computed(() => ({
+  start_date: range.value.startDate,
+  end_date: range.value.endDate,
+  period: range.value.rolling ? 'last24h' as const : undefined,
+}))
 
-const getLast24HoursRangeDates = () => {
-  const end = new Date()
-  const start = new Date(end.getTime() - 24 * 60 * 60 * 1000)
-  return { start: formatLocalDate(start), end: formatLocalDate(end) }
-}
-
-const getGranularityForRange = (start: string, end: string): 'day' | 'hour' => {
-  const startTime = new Date(`${start}T00:00:00`).getTime()
-  const endTime = new Date(`${end}T00:00:00`).getTime()
-  return Math.ceil((endTime - startTime) / (1000 * 60 * 60 * 24)) <= 1 ? 'hour' : 'day'
-}
-
-const defaultRange = getLast24HoursRangeDates()
-const startDate = ref(defaultRange.start)
-const endDate = ref(defaultRange.end)
-const granularity = ref<'day' | 'hour'>(getGranularityForRange(startDate.value, endDate.value))
-
-const modelDistributionMetric = ref<DistributionMetric>('tokens')
 const endpointDistributionMetric = ref<DistributionMetric>('tokens')
 const endpointDistributionSource = ref<EndpointSource>('inbound')
 const activeTab = ref<'usage' | 'errors'>('usage')
 const errorViewEnabled = computed(() => appStore.cachedPublicSettings?.allow_user_view_error_requests ?? false)
 
 const filters = ref<UsageQueryParams>({
-  start_date: startDate.value,
-  end_date: endDate.value,
   request_type: undefined,
   native_compaction_v2: null,
   billing_mode: null,
@@ -341,10 +291,6 @@ const sortState = reactive({
   sort_order: 'desc' as 'asc' | 'desc',
 })
 
-const granularityOptions = computed<SelectOption[]>(() => [
-  { value: 'day', label: t('admin.dashboard.day') },
-  { value: 'hour', label: t('admin.dashboard.hour') },
-])
 const requestTypeOptions = computed<SelectOption[]>(() => [
   { value: null, label: t('admin.usage.allTypes') },
   { value: 'ws_v2', label: t('usage.ws') },
@@ -377,8 +323,7 @@ const normalizedFilters = computed<UsageQueryParams>(() => {
   const legacyStream = requestType ? requestTypeToLegacyStream(requestType) : filters.value.stream
   return {
     ...filters.value,
-    start_date: startDate.value,
-    end_date: endDate.value,
+    ...dateParams.value,
     stream: legacyStream === null ? undefined : legacyStream,
   }
 })
@@ -435,41 +380,26 @@ const loadStats = async () => {
   }
 }
 
-const loadModelStats = async () => {
-  const seq = ++modelStatsReqSeq
-  modelStatsLoading.value = true
-  try {
-    const response = await usageAPI.getDashboardModels({
-      ...normalizedFilters.value,
-      model_source: 'requested',
-    })
-    if (seq !== modelStatsReqSeq) return
-    requestedModelStats.value = response.models || []
-    refreshModelOptions(response.models || [])
-  } catch (error) {
-    if (seq !== modelStatsReqSeq) return
-    console.error('Failed to load model stats:', error)
-    requestedModelStats.value = []
-  } finally {
-    if (seq === modelStatsReqSeq) modelStatsLoading.value = false
-  }
-}
-
 const loadChartData = async () => {
   const seq = ++chartReqSeq
   chartsLoading.value = true
+  chartFailed.value = false
   try {
     const snapshot = await usageAPI.getDashboardSnapshotV2({
       ...normalizedFilters.value,
-      granularity: granularity.value,
+      granularity: range.value.granularity,
+      trend_by_model: true,
       include_trend: true,
       include_model_stats: false,
       include_group_stats: false,
     })
     if (seq !== chartReqSeq) return
     trendData.value = snapshot.trend || []
+    generatedAt.value = snapshot.generated_at
+    refreshModelOptions(trendData.value)
   } catch (error) {
     if (seq !== chartReqSeq) return
+    chartFailed.value = true
     console.error('Failed to load chart data:', error)
     trendData.value = []
   } finally {
@@ -477,7 +407,7 @@ const loadChartData = async () => {
   }
 }
 
-const refreshModelOptions = (models: ModelStat[]) => {
+const refreshModelOptions = (models: TrendDataPoint[]) => {
   const current = filters.value.model
   const set = new Set(modelOptionValues.value)
   models.forEach((item) => {
@@ -491,7 +421,6 @@ const applyFilters = () => {
   pagination.page = 1
   void loadLogs()
   void loadStats()
-  void loadModelStats()
   void loadChartData()
   resetErrorRows()
 }
@@ -499,23 +428,17 @@ const applyFilters = () => {
 const refreshData = () => {
   void loadLogs()
   void loadStats()
-  void loadModelStats()
   void loadChartData()
   if (activeTab.value === 'errors') void loadErrors()
 }
 
 const resetFilters = () => {
-  const range = getLast24HoursRangeDates()
-  startDate.value = range.start
-  endDate.value = range.end
+  range.value = lastDayRange()
   filters.value = {
-    start_date: range.start,
-    end_date: range.end,
     request_type: undefined,
     native_compaction_v2: null,
     billing_mode: null,
   }
-  granularity.value = getGranularityForRange(range.start, range.end)
   applyFilters()
   if (activeTab.value === 'errors') {
     errorFilter.value = { model: '', category: '', status_code: null }
@@ -523,13 +446,9 @@ const resetFilters = () => {
   }
 }
 
-const onDateRangeChange = (range: { startDate: string; endDate: string; preset: string | null }) => {
-  startDate.value = range.startDate
-  endDate.value = range.endDate
-  filters.value.start_date = range.startDate
-  filters.value.end_date = range.endDate
-  granularity.value = getGranularityForRange(range.startDate, range.endDate)
-  applyFilters()
+const onTrendChange = (field: 'dates' | 'granularity') => {
+  if (field === 'dates') applyFilters()
+  else void loadChartData()
 }
 
 const handlePageChange = (page: number) => {
@@ -794,8 +713,7 @@ const loadErrors = async () => {
     const resp = await usageAPI.listMyErrorRequests({
       page: errorPage.value,
       page_size: errorPageSize.value,
-      start_date: startDate.value,
-      end_date: endDate.value,
+      ...dateParams.value,
       model: (errorFilter.value.model ?? '').trim() || undefined,
       category: errorFilter.value.category || undefined,
       status_code: errorFilter.value.status_code ?? undefined,
@@ -850,9 +768,5 @@ onUnmounted(() => {
   ++errorReqSeq
   abortController?.abort()
   document.removeEventListener('click', handleColumnClickOutside)
-})
-
-watch(endpointDistributionSource, () => {
-  // Endpoint source switching is handled by the chart component using already loaded stats.
 })
 </script>

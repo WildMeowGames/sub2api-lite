@@ -50,6 +50,19 @@ describe('ModelTokenTrend', () => {
     expect(view.get('strong').text()).toBe('100')
   })
 
+  it('keeps the personal actual-cost breakdown without exposing the admin cost', async () => {
+    const points = [point('a', '2026-04-01', 80), point('b', '2026-04-01', 20)]
+    const view = mount(ModelTokenTrend, { props: { ...range, points, showAccountCost: false } })
+    const legend = () => view.findAll('[role="group"] button')
+    expect(legend()[0].text()).toContain('80.0%')
+    expect(view.html()).not.toContain('admin.dashboard.accountCost')
+    expect(view.text()).toContain('$0.40')
+    await view.findAll('button').find(button => button.text() === 'admin.dashboard.metricActualCost')!.trigger('click')
+    expect(legend()[0].text()).toContain('$0.20')
+    expect(legend()[0].text()).toContain('50.0%')
+    expect(view.getComponent({ name: 'Bar' }).props('data').datasets[0].data).toEqual([80, 0, 0])
+  })
+
   it('shows both partial hours of a rolling day, without the rest of yesterday', () => {
     const labels = trendLabels({ ...range, granularity: 'hour', rolling: true, points: [] })
     expect(labels).toHaveLength(25)
