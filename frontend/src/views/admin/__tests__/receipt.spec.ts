@@ -37,6 +37,40 @@ const text = [
   '卡密：secret-content'
 ].join('\n')
 describe('付款后回执', () => {
+  it('首次回执已退款时先存回执，原付款与实际退款同时核对且不入库', async () => {
+    const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(3)
+    const w = mount(ReceiptForm, { props: { order, history: [] } })
+    await w.get('[aria-label="粘贴订单摘要"]').trigger('paste', { clipboardData: { getData: () =>
+      '订单号 O-003\n订单状态 已退款\n实付 25.00\n交易号 P-003\n已发货 5 份' } })
+    await w.get('form').trigger('submit', { submitter: w.get('button[value="review"]').element })
+    await flushPromises()
+    expect(w.emitted('review')).toEqual([[3]])
+    expect(save).toHaveBeenCalledWith('receipt', expect.objectContaining({
+      payment_state: 'refunded', confirm_delivery: false
+    }), expect.any(String))
+    const o = { ...order, merchant_order: 'O-003' }
+    const pay = mount(BookAction, { props: { edit: { action: 'pay', order: o },
+      books: { orders: [o], receipts: [{ id: 10, payment_state: 'refunded', order_id: 3, amount: 2500,
+        paid_at: '2026-12-01T10:00:00Z', delivered: 5, transaction_no: 'P-003' }] } as any } })
+    expect(pay.text()).not.toContain('同时入库')
+    const field = (name: string) => pay.findAll('label').find(l => l.text().startsWith(name))!.get('input')
+    await field('退款交易号').setValue('R-003')
+    await field('退款金额').setValue('26.00')
+    await field('退款到账时间').setValue('2026-12-02T20:01:00')
+    await pay.get('input[type=checkbox]').setValue(true)
+    await pay.get('form').trigger('submit')
+    expect(pay.text()).toContain('不能超过原付款')
+    expect(save).toHaveBeenCalledTimes(1)
+    await field('退款金额').setValue('25.00')
+    expect((pay.get('input[type=checkbox]').element as HTMLInputElement).checked).toBe(false)
+    await pay.get('input[type=checkbox]').setValue(true)
+    await pay.get('form').trigger('submit')
+    await flushPromises()
+    expect(save).toHaveBeenLastCalledWith('pay', expect.objectContaining({ amount: 2500, transaction_no: 'P-003',
+      confirm_delivery: false, refund: expect.objectContaining({ amount: 2500, transaction_no: 'R-003', confirmed: true }) }),
+      expect.any(String))
+    save.mockRestore()
+  })
   it('保存后继续核对付款只写回执，未付款订单不显示该操作', async () => {
     const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(3)
     const w = mount(ReceiptForm, { props: { order, history: [] } })

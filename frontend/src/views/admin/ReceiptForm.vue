@@ -86,7 +86,7 @@
         <button type="button" class="btn btn-secondary" :disabled="saving" @click="close">返回</button>
         <button type="submit" :class="canReview ? 'btn btn-secondary' : 'btn btn-primary'" :disabled="saving">保存回执</button>
         <button v-if="canReview" type="submit" value="review" class="btn btn-primary" :disabled="saving">
-          保存并核对付款
+          {{ form.payment_state === 'refunded' ? '保存并核对付款与退款' : '保存并核对付款' }}
         </button>
       </div>
     </form>
@@ -121,7 +121,7 @@ const form = reactive<ReceiptFields>({
   paid_at: latest?.paid_at || order.paid_at ? localTime(latest?.paid_at || order.paid_at) : ''
 })
 const check = latest ? props.checks?.[latest.id] : undefined
-const canReview = computed(() => !order.paid_at && order.status === 'pending' && form.payment_state === 'paid')
+const canReview = computed(() => !order.paid_at && order.status === 'pending' && ['paid', 'refunded'].includes(form.payment_state))
 const confirmed = ref(check?.state === 'waiting')
 const submitted = ref(false)
 const delta = computed(() => Math.max(0, Number(form.delivered) - order.delivered))

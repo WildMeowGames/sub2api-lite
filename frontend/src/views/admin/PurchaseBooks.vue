@@ -88,6 +88,9 @@
           <p v-if="books.checkouts?.[o.id]?.state === 'unconfirmed'" class="text-xs text-amber-700 dark:text-amber-400">
             {{ dateTime(books.checkouts[o.id].started_at) }} 发起结算，尚未确认是否生成商家订单。请核对商家订单和支付账单，拿到单号后保存回执。
           </p>
+          <p v-if="needsRefund(o)" class="text-xs text-amber-700 dark:text-amber-400">
+            回执显示已退款。{{ o.paid_at ? '原付款已入账，请核对退款到账记录。' : '请先核对原付款和实际退款，两笔流水会一起保存。' }}
+          </p>
           <p v-if="reviews[o.id]" class="text-xs text-gray-500">
             结算前核对 · {{ reviews[o.id].quantity }} 份 · {{ names[reviews[o.id].method] }} ·
             {{ reviews[o.id].total == null ? '在商家页核对金额' : '整单报价 ' + money(reviews[o.id].total, o.currency) }}
@@ -141,7 +144,7 @@
               </button>
               <template v-if="o.status === 'pending'">
                 <button
-                  v-if="receipts(o.id)[0]?.payment_state !== 'paid' && books.checkouts?.[o.id]?.state !== 'unconfirmed'"
+                  v-if="!['paid','refunded'].includes(receipts(o.id)[0]?.payment_state) && books.checkouts?.[o.id]?.state !== 'unconfirmed'"
                   @click="edit = { action: 'cancel', order: o }"
                 >
                   取消
@@ -156,16 +159,16 @@
                   >{{ opening.has(o.id) ? '保存进度中…' : '核对并前往商家' }}</button
                 >
                 <button
-                  v-if="!['closed', 'refunded'].includes(receipts(o.id)[0]?.payment_state)"
+                  v-if="receipts(o.id)[0]?.payment_state !== 'closed'"
                   class="btn btn-primary btn-sm"
                   @click="edit = { action: 'pay', order: o }"
                 >
-                  核对付款
+                  {{ needsRefund(o) ? '核对付款与退款' : '核对付款' }}
                 </button>
               </template>
               <template v-else-if="o.paid_at">
                 <button @click="go('cash', o.id)">查流水</button>
-                <button v-if="o.net" @click="edit = { action: 'refund', order: o }">退款记录</button>
+                <button v-if="o.net" @click="edit = { action: 'refund', order: o }">{{ needsRefund(o) ? '核对退款' : '登记退款' }}</button>
                 <button v-if="o.product === 'fee' && o.net" @click="edit = { action: 'allocate', order: o }">
                   分摊费用
                 </button>
@@ -640,7 +643,8 @@ const linked = (id: number) =>
   (!setId.value || (books.value?.purchase_sets?.[id] ?? id) === setId.value) &&
   (!filterOrder.value || filterOrder.value === id) &&
   (!merchant.value || books.value?.orders.some((o) => o.id === id && o.merchant_id === merchant.value))
-const phase = (o: Order) => orderPhase(o, books.value?.checkouts?.[o.id])
+const needsRefund = (o: Order) => o.status !== 'cancelled' && !o.refunded && receipts(o.id)[0]?.payment_state === 'refunded'
+const phase = (o: Order) => needsRefund(o) ? 'review' : orderPhase(o, books.value?.checkouts?.[o.id])
 const matchingOrders = computed(
   () =>
     books.value?.orders.filter(
@@ -793,7 +797,7 @@ async function reviewPayment(id: number) {
   await saved(id)
   if (error.value || edit.value) return
   const order = books.value?.orders.find(o => o.id === id)
-  if (order?.status === 'pending' && receipts(id)[0]?.payment_state === 'paid') {
+  if (order?.status === 'pending' && ['paid', 'refunded'].includes(receipts(id)[0]?.payment_state)) {
     edit.value = { action: 'pay', order }
   } else {
     app.showInfo('订单状态已有变化，请核对原单。')

@@ -1,5 +1,5 @@
 <template>
-  <BaseDialog :show="true" :title="names[action]" @close="close">
+  <BaseDialog :show="true" :title="pairedRefund ? '核对付款与退款' : names[action]" @close="close">
     <form class="book-form grid grid-cols-2 gap-4 text-sm" @submit.prevent="submit">
       <div v-if="order || quote || edit.stock" class="col-span-2 rounded-lg bg-gray-50 p-3 dark:bg-dark-800">
         <b>{{ shop }}</b> · {{ names[product] }} {{ order ? ' · 批次 #' + order.id : '' }}
@@ -161,6 +161,17 @@
       <label v-if="['pay', 'refund', 'voucher'].includes(action)"
         >凭证引用<input v-model.trim="voucher" class="input" placeholder="票据编号或归档位置"
       /></label>
+      <template v-if="pairedRefund">
+        <div class="col-span-2 space-y-1 rounded-lg bg-gray-50 p-3 text-xs dark:bg-dark-800">
+          <strong>核对退款到账</strong>
+          <p>上方填写原付款，下方填写一笔实际到账的退款。全额退款不会产生可用库存。部分退款后，剩余交付需单独核实。</p>
+          <p v-if="refundBalance != null">这两笔的净支出 {{ money(refundBalance, currency) }}</p>
+        </div>
+        <label>退款交易号<input v-model.trim="refundTransaction" class="input" required maxlength="128" /></label>
+        <label>退款金额（{{ currency }}）<input v-model.trim="refundAmount" class="input" required inputmode="decimal" /></label>
+        <label>退款到账时间<input v-model="refundAt" type="datetime-local" :min="at" step="1" class="input" required /></label>
+        <label>退款凭证引用<input v-model.trim="refundVoucher" class="input" /></label>
+      </template>
       <label v-if="action === 'allocate'"
         >目标账号批次<select v-model="target" class="input" required>
           <option
@@ -300,7 +311,7 @@
         {{ receipt.delivered }} 份，同时入库。需逐份标注或设置有效期时，稍后单独确认交付。
       </label>
       <label v-if="action === 'pay' || action === 'refund'" class="col-span-2 flex items-center gap-2"
-        ><input v-model="checkedBill" required type="checkbox" />已核对{{ names[actualMethod] }}账单、交易号和实际金额</label
+        ><input v-model="checkedBill" required type="checkbox" />已核对{{ names[actualMethod] }}{{ pairedRefund ? '原付款和退款到账两笔记录' : '账单、交易号和实际金额' }}</label
       >
       <p v-if="problem" role="alert" class="col-span-2 text-rose-600">{{ problem }}
         <a :href="'/usage?view=activity&trace=' + request" class="ml-2 underline" target="_blank" rel="noopener">查看操作日志</a>
@@ -308,7 +319,7 @@
       <div class="col-span-2 mt-2 flex justify-end gap-2">
         <button type="button" :disabled="saving" class="btn btn-secondary" @click="close">返回</button>
         <button class="btn btn-primary order-last" :disabled="saving || draftBlocked || !!quoteIssue || unchangedReview || !sameClaimOwner">
-          {{ saving ? '保存中…' : action === 'order' ? '保存采购单' : action === 'settle' ? claimAction(claimItems) : names[action] }}
+          {{ saving ? '保存中…' : pairedRefund ? '登记付款与退款' : action === 'order' ? '保存采购单' : action === 'settle' ? claimAction(claimItems) : names[action] }}
         </button>
         <button v-if="action === 'order' && product !== 'fee' && !edit.withOrder" type="submit" value="add"
           class="btn btn-secondary" :disabled="saving || draftBlocked || !!quoteIssue">
@@ -339,6 +350,8 @@ const claimAmount = (cashNet(claimItems) < 0 ? '应冲减 ' : '应报销 ') +
 const memberCount = props.edit.withOrder && props.books ? purchaseSet(props.books, props.edit.withOrder.id).orders.length : undefined
 const order = props.edit.order ?? props.books?.orders.find((o) => o.id === stock?.order_id)
 const receipt = props.books?.receipts?.find((r) => r.order_id === order?.id)
+const pairedRefund = action === 'pay' && receipt?.payment_state === 'refunded'
+const refundTransaction = ref(''), refundAmount = ref(''), refundAt = ref(''), refundVoucher = ref('')
 const phone = ref<number | ''>('')
 const lastReview = props.books?.phone_reviews?.find(r => r.hold_id === props.edit.hold?.id)
 const serviceRef = ref(lastReview?.service_ref || '')
@@ -441,7 +454,11 @@ const target = ref<number>(),
   hours = ref(24),
   label = ref('')
 const accountId = ref<number | ''>('')
-const at = ref(localTime(action === 'pay' ? receipt?.paid_at : undefined))
+const at = ref(pairedRefund && !receipt?.paid_at ? '' : localTime(action === 'pay' ? receipt?.paid_at : undefined))
+const refundBalance = computed(() => {
+  if (!pairedRefund || !amount.value || !refundAmount.value) return null
+  try { return minor(amount.value) - minor(refundAmount.value) } catch { return null }
+})
 const changed = computed(
   () =>
     action === 'pay' &&
@@ -457,6 +474,7 @@ const problem = ref(''),
 const request = crypto.randomUUID()
 const billHint = ref('')
 const checkedBill = ref(false)
+watch([refundTransaction, refundAmount, refundAt, refundVoucher], () => { checkedBill.value = false }, { flush: 'sync' })
 watch([amount, merchantOrder, payee, transaction, at, actualMethod, quantity, paidFee, payer], () => {
   checkedBill.value = false
   acceptChanges.value = false
@@ -571,6 +589,15 @@ async function submit(event: SubmitEvent) {
     if (['pay', 'refund', 'voucher'].includes(action)) data.voucher = voucher.value
     if (['pay', 'refund', 'allocate', 'correct'].includes(action)) data.amount = minor(amount.value)
     if (action === 'pay') data.payment_fee = paymentFee(paidFee.value, data.amount as number)
+    if (pairedRefund) {
+      if (!checkedBill.value || !refundTransaction.value || refundTransaction.value === transaction.value ||
+        refundBalance.value == null || refundBalance.value < 0 || minor(refundAmount.value) <= 0 ||
+        !refundAt.value || Date.parse(refundAt.value) < Date.parse(at.value))
+        throw new Error('请核对两笔交易号、金额和到账时间，退款不能超过原付款。')
+      data.confirm_delivery = false
+      data.refund = { confirmed: true, transaction_no: refundTransaction.value, amount: minor(refundAmount.value),
+        at: new Date(refundAt.value).toISOString(), voucher: refundVoucher.value }
+    }
     if (action === 'correct') data.previous = cash?.amount
     if (action === 'rebind') data.previous = stock?.account_id
     if (action === 'allocate') data.target = target.value
