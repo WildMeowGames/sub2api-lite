@@ -10,7 +10,7 @@
         v-if="order.currency === 'CNY'"
         class="input col-span-2"
         aria-label="粘贴订单摘要"
-        placeholder="粘贴一笔订单详情或付款成功页的摘要，自动识别金额、状态与交付数量"
+        placeholder="粘贴一笔订单详情或付款成功页的摘要，自动填入可识别项"
         readonly
         @paste.prevent="paste"
       />
@@ -36,15 +36,15 @@
           inputmode="decimal"
           placeholder="未确认可留空"
       /></label>
+      <p v-if="form.page_amount" class="col-span-2 text-xs text-gray-500">
+        页面金额供核对。{{ form.amount ? '请按付款账单确认实付。' : '尚未识别到实付，请核对付款账单。' }}
+      </p>
       <label
         >实际支付方式<select v-model="form.method" class="input">
           <option value="">未确认</option>
           <option v-for="m in ['wechat', 'alipay', 'other']" :key="m" :value="m">{{ names[m] }}</option>
         </select></label
       >
-      <p v-if="form.page_amount" class="col-span-2 text-xs text-gray-500">
-        页面金额供核对。{{ form.amount ? '请按付款账单确认实付。' : '尚未识别到实付，请核对付款账单。' }}
-      </p>
       <label>其中手续费（已含）<input v-model.trim="form.payment_fee" class="input" inputmode="decimal" placeholder="商家未列明可留空" /></label>
       <label>付款交易号<input v-model.trim="form.transaction_no" class="input" maxlength="128" /></label>
       <label>付款时间<input v-model="form.paid_at" class="input" type="datetime-local" step="1" /></label>
