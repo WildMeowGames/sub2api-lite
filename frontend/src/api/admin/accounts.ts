@@ -5,6 +5,7 @@
 
 import { apiClient } from '../client'
 import { observeRequestFailure } from '../clientObservations'
+import { trackWrite } from '../writeRecovery'
 import type { OpenAIReferralRefreshResult, OpenAIReferralSendResult } from '@/types/openaiReferrals'
 import type {
   Account,
@@ -169,8 +170,11 @@ function authRequest<T>(endpoint: string, data: unknown, trace?: AuthorizationTr
  * @returns Created account
  */
 export async function create(accountData: CreateAccountRequest, trace?: AuthorizationTrace): Promise<Account> {
-  const { data } = await authRequest<Account>('/admin/accounts', accountData, trace)
-  return data
+  const submit = async () => (await authRequest<Account>('/admin/accounts', accountData, trace)).data
+  if (accountData.inventory_job_id && trace) {
+    return trackWrite(trace.id, 'create_account', undefined, accountData.inventory_job_id, submit)
+  }
+  return submit()
 }
 
 /**

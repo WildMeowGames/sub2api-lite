@@ -1,5 +1,6 @@
 import { apiClient } from './client'
 import { observeRequestFailure } from './clientObservations'
+import { trackWrite } from './writeRecovery'
 import type { ProcurementOffer, ProcurementProduct } from './workspace'
 
 export type Product = 'account' | 'phone' | 'fee'
@@ -274,7 +275,10 @@ export const bookAPI = {
   async save(action: string, data: Record<string, unknown>, request = crypto.randomUUID()) {
     const started = performance.now()
     try {
-      return (await apiClient.post<{ id: number }>('/procurement/actions/' + action, { data, request })).data.id
+      return await trackWrite(request, action, data.order_id, data.job_id, async () => {
+        const saved = await apiClient.post<{ id: number }>('/procurement/actions/' + action, { data, request })
+        return saved.data.id
+      })
     } catch (error) {
       const id = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined
       observeRequestFailure({

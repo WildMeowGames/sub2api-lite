@@ -2,11 +2,38 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/lib/pq"
 )
+
+func (r *personalRepository) LookupLiteWrite(ctx context.Context, request, action string, job int64) (service.LiteWriteResult, error) {
+	var result service.LiteWriteResult
+	var err error
+	if action == "create_account" {
+		// job_state is written by a database trigger in the account transaction.
+		// A lost response, later rebind or removal must not undo this evidence.
+		err = r.db.QueryRowContext(ctx, `SELECT account_id,order_id,job_id FROM lite_activity
+			WHERE trace_id=$1 AND job_id=$2 AND step='job_state' AND scope='authorization'
+			AND outcome='ok' AND info->>'after'='done' AND info->>'unit_id' IS NOT NULL
+			AND account_id IS NOT NULL AND order_id IS NOT NULL LIMIT 1`, request, job).
+			Scan(&result.AccountID, &result.OrderID, &result.JobID)
+		result.ID = result.AccountID
+	} else {
+		err = r.db.QueryRowContext(ctx, `SELECT w.result,coalesce(a.order_id,0),coalesce(a.job_id,0),coalesce(a.account_id,0)
+			FROM lite_operations w LEFT JOIN lite_activity a
+			ON a.trace_id=w.request_id::text AND a.step=w.action AND a.outcome='ok'
+			WHERE w.request_id=$1::uuid AND w.action=$2 AND w.result IS NOT NULL LIMIT 1`, request, action).
+			Scan(&result.ID, &result.OrderID, &result.JobID, &result.AccountID)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return service.LiteWriteResult{}, nil
+	}
+	result.Committed = err == nil
+	return result, err
+}
 
 func (r *personalRepository) Books(ctx context.Context) (json.RawMessage, error) {
 	var result json.RawMessage

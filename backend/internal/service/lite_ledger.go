@@ -17,3 +17,17 @@ type LiteLedger interface {
 	AddVoucher(context.Context, int64, string, []byte) error
 	Voucher(context.Context, int64) (string, []byte, error)
 }
+
+// Only a committed operation or an inventory job transition can prove a
+// local write. A diagnostic, receipt or HTTP status alone never suffices.
+type LiteWriteResult struct {
+	Committed bool  `json:"committed"`
+	ID        int64 `json:"id,omitempty"`
+	OrderID   int64 `json:"order_id,omitempty"`
+	JobID     int64 `json:"job_id,omitempty"`
+	AccountID int64 `json:"account_id,omitempty"`
+}
+
+type LiteWriteReader interface {
+	LookupLiteWrite(context.Context, string, string, int64) (LiteWriteResult, error)
+}

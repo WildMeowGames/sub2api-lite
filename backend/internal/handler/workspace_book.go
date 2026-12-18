@@ -105,6 +105,29 @@ func (h *WorkspaceHandler) OrderQuote(c *gin.Context, p map[string]any) error {
 	return errors.New("原报价已更新，请刷新后重新确认")
 }
 
+func (h *WorkspaceHandler) BookResult(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	action := c.Query("action")
+	request, err := uuid.Parse(c.Param("request"))
+	job, _ := strconv.ParseInt(c.Query("job"), 10, 64)
+	if err != nil || request == uuid.Nil || (action == "create_account" && job <= 0) ||
+		(action != "create_account" && service.LiteActionScope(action) == "") {
+		response.BadRequest(c, "请核对操作编号和类型")
+		return
+	}
+	reader, ok := h.repo.(service.LiteWriteReader)
+	if !ok {
+		response.InternalError(c, "采购记录不可用")
+		return
+	}
+	result, err := reader.LookupLiteWrite(c.Request.Context(), request.String(), action, job)
+	if err != nil {
+		response.InternalError(c, "暂时无法核对保存结果")
+		return
+	}
+	response.Success(c, result)
+}
+
 func (h *WorkspaceHandler) BookCommand(c *gin.Context) {
 	middleware.SkipAudit(c)
 	repo := h.ledger(c)

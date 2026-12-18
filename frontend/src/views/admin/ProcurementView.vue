@@ -5,6 +5,7 @@
         :class="section===item[0]?'border-primary-600 text-primary-600 dark:text-primary-400':'border-transparent text-gray-500'"
         @click="router.replace({query:{view:item[0]}})">{{ item[1] }}</button>
     </nav>
+    <WriteRecovery />
     <div v-if="section === 'market' && withId" class="card mb-4 flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
       <template v-if="withOrder">
         <b>同次采购 · #{{ withOrder.id }}</b>
@@ -47,6 +48,7 @@ import { bookAPI, names, type Books, type Quote } from '@/api/purchaseBook'
 import { purchaseSet } from './checkout'
 import BookAction from './BookAction.vue'
 import PurchaseBooks from './PurchaseBooks.vue'
+import WriteRecovery from './WriteRecovery.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ProcurementOffers from './ProcurementOffers.vue'
