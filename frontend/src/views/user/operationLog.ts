@@ -1,4 +1,4 @@
-import { names } from '@/api/purchaseBook'
+import { names, phoneDelivery, phoneReason } from '@/api/purchaseBook'
 
 export interface OperationEntry {
   id: number
@@ -11,6 +11,7 @@ export interface OperationEntry {
   account_id?: number
   order_id?: number
   job_id?: number
+  local?: Record<string, string>
   info: Record<string, number | string | string[]>
 }
 
@@ -28,6 +29,16 @@ export const labels: Record<string, string> = {
   load_write: '保存并发采样', week_capture: '七日质量采样', upload_voucher: '上传凭证',
   voucher_pack: '下载凭证包', save_profile: '保存采购资料', quota_write: '保存额度记录',
   job_state: '授权状态', claim_job: '领取授权任务', save_job: '保存授权结果', hold_state: '权益占用',
+  phone_review: '接码扣费与交付核对', owner: '本人核对', manual_review: '人工核对', no_delivery: '未收到交付', rejected: '服务方拒绝', unexpected: '其他异常',
+  delivery_check: '核对收货', applied: '已核对入库', superseded: '已被新回执替代', withdrawn: '已撤回确认',
+  authorization_url: '生成授权链接', exchange_identity: '核对授权回调', apply_identity: '更新账号身份',
+  create_account: '添加账号', verify_renewal: '验证续期信息', manual_renewal: '手动续期', import_identity: '导入身份',
+  verify_quota: '复查额度', verify_identity: '复核账号状态', load_identity: '读取账号身份', renew_identity: '后台续期',
+  lease_recovered: '重启或超时后接续', manual_authorization: '缺少可续期凭据，等待本人授权',
+  stale_attempt: '任务已更新，忽略迟到结果', client_left: '客户端已断开，请核对操作结果',
+  handler_panic: '服务处理异常中断', account_read: '账号读取失败', ineligible: '当前账号不适用',
+  already_changed: '已由其他请求完成更新', access_token: '访问令牌', refresh_token: '续期令牌',
+  account_id: '账号标识', email: '邮箱',
   receipt_state: '收到回执', payment_posted: '付款入账', refund_posted: '退款入账',
   amount_changed: '实付变更', claim_line: '流水列入报销单', account: '账号变动', check: '降智检测',
   check_skipped: '检测未写入', auth: '认证状态', schedule: '调度状态', quota_query: '额度查询',
@@ -46,18 +57,30 @@ export const labels: Record<string, string> = {
   'openai-phone-verification': '接码报价'
 }
 export const fieldLabels: Record<string, string> = {
+  shop: '商家', merchant_order: '商家订单号', transaction_no: '交易号', account_name: '账号名称',
+  email: '邮箱', service_ref: '服务流水号', unit_label: '库存标识',
+  observed_at: '结果发生时间', elapsed_ms: '预留至核对 (ms)', billing: '扣费状态', delivery_result: '实际交付', review_id: '核对编号',
+  origin: '任务来源', budget_ms: '单次处理时限 (ms)', error_type: '异常类型', error_code: '错误码',
+  failure_at: '报错位置', returned: '已返回字段', missing: '缺少字段', expected_delivered: '提交前已入库',
   offset: '报价起始位置', quoted_total: '整单应付（分）', quoted_fee: '报价手续费（元）', method: '支付方式', duration_ms: '耗时 (ms)', http_status: 'HTTP 状态', source: '来源', item: '商品编号', attempt: '尝试次数',
   retry_ms: '重试间隔 (ms)', unit_id: '库存编号', quantity: '数量', claim_id: '报销单', result_id: '结果编号',
   receipt_id: '回执编号', cash_id: '流水编号', hold_id: '预留编号', refund_of: '原付款', count: '记录数',
   minimum: '最低购买量', maximum: '可购库存', unit_price: '单价（分）', methods: '可用支付方式',
   amount: '金额（最小货币单位）', previous_amount: '原金额（最小货币单位）', before: '原状态', after: '新状态',
-  delivered: '交付份数', interval_minutes: '检测间隔（分钟）', until: '截止时间', model: '检测模型',
+  delivery_target: '累计收货', revision: '收货确认版本', delivered: '交付份数', interval_minutes: '检测间隔（分钟）', until: '截止时间', model: '检测模型',
   version: '检测版本', lookup_trace: '商家查询记录'
 }
 
-export function displayValue(key: string, value: string | number | string[]) {
-  if (Array.isArray(value)) return value.map(v => names[v] || v).join('、')
-  if (!['source', 'before', 'after', 'method'].includes(key)) return String(value)
+export function displayValue(key: string, value: string | number | string[], step?: string) {
+  if (key === 'before' || key === 'after') {
+    if (step === 'delivery_check' && value === 'waiting') return '待核对付款'
+    if (step === 'receipt_state' && value === 'paid') return '已支付'
+  }
+  if (key === 'observed_at') return new Date(String(value)).toLocaleString('sv-SE')
+  if (key === 'delivery_result') return phoneDelivery[String(value) as keyof typeof phoneDelivery] || String(value)
+  if (key === 'billing') return ({ used: '已扣费', released: '未扣费', uncertain: '扣费待核对' } as Record<string, string>)[String(value)] || String(value)
+  if (Array.isArray(value)) return value.map(v => labels[v] || v).join('、')
+  if (!['source', 'before', 'after', 'method', 'origin'].includes(key)) return String(value)
   return labels[value] || String(value)
 }
 
@@ -67,15 +90,26 @@ export function summary(event: OperationEntry) {
   if (v.source) parts.push(displayValue('source', v.source))
   if (v.item) parts.push(String(v.item))
   if (v.after) {
-    const to = event.step === 'receipt_state' && v.after === 'paid' ? '已支付' : displayValue('after', v.after)
-    parts.push(v.before ? displayValue('before', v.before) + ' → ' + to : to)
+    const to = displayValue('after', v.after, event.step)
+    parts.push(v.before ? displayValue('before', v.before, event.step) + ' → ' + to : to)
   }
-  if (event.reason) parts.push(labels[event.reason] || event.reason)
-  if (v.quantity != null) parts.push(v.quantity + ' 份')
+  if (v.billing) parts.push(displayValue('billing', v.billing))
+  if (v.delivery_result) parts.push(displayValue('delivery_result', v.delivery_result))
+  if (event.reason) parts.push((event.step === 'phone_review' && phoneReason[event.reason as keyof typeof phoneReason]) || labels[event.reason] || event.reason)
+  if (v.error_code) parts.push(String(v.error_code))
+  if (v.delivery_target != null) parts.push('累计收货 ' + v.delivery_target + ' 份')
+  if (v.quantity != null) parts.push((event.step === 'delivery_check' ? '新增 ' : '') + v.quantity + ' 份')
   if (v.method) parts.push(displayValue('method', v.method))
   if (v.quoted_total) parts.push('应付 ¥' + (Number(v.quoted_total) / 100).toFixed(2))
   if (v.attempt) parts.push('第 ' + v.attempt + ' 次')
   if (v.http_status) parts.push('HTTP ' + v.http_status)
   if (v.retry_ms) parts.push(Number(v.retry_ms) / 1000 + ' 秒后重试')
   return parts.join(' · ') || '—'
+}
+
+export function diagnosticRow(row: OperationEntry) {
+  // Current owner/ledger references are displayed separately from the event.
+  // The exported event remains an immutable record of what happened then.
+  const { local: _local, ...event } = row
+  return event
 }

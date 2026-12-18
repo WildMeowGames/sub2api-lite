@@ -137,13 +137,27 @@ export async function getById(id: number): Promise<Account> {
   return data
 }
 
+export interface AuthorizationTrace {
+  id: string
+  job?: number
+  account?: number
+}
+
+function traceConfig(trace?: AuthorizationTrace) {
+  if (!trace) return undefined
+  const headers: Record<string, string> = { 'X-Lite-Trace': trace.id }
+  if (trace.job) headers['X-Lite-Job'] = String(trace.job)
+  if (trace.account) headers['X-Lite-Account'] = String(trace.account)
+  return { headers }
+}
+
 /**
  * Create new account
  * @param accountData - Account data
  * @returns Created account
  */
-export async function create(accountData: CreateAccountRequest): Promise<Account> {
-  const { data } = await apiClient.post<Account>('/admin/accounts', accountData)
+export async function create(accountData: CreateAccountRequest, trace?: AuthorizationTrace): Promise<Account> {
+  const { data } = await apiClient.post<Account>('/admin/accounts', accountData, traceConfig(trace))
   return data
 }
 
@@ -297,11 +311,13 @@ export async function applyOAuthCredentials(
     type: 'oauth' | 'setup-token'
     credentials: Record<string, unknown>
     extra?: Record<string, unknown>
-  }
+  },
+  trace?: AuthorizationTrace
 ): Promise<Account> {
   const { data } = await apiClient.post<Account>(
     `/admin/accounts/${id}/apply-oauth-credentials`,
-    payload
+    payload,
+    traceConfig(trace)
   )
   return data
 }
@@ -423,9 +439,10 @@ export async function resetTempUnschedulable(id: number): Promise<{ message: str
  */
 export async function generateAuthUrl(
   endpoint: string,
-  config: { proxy_id?: number }
+  config: { proxy_id?: number },
+  trace?: AuthorizationTrace
 ): Promise<{ auth_url: string; session_id: string }> {
-  const { data } = await apiClient.post<{ auth_url: string; session_id: string }>(endpoint, config)
+  const { data } = await apiClient.post<{ auth_url: string; session_id: string }>(endpoint, config, traceConfig(trace))
   return data
 }
 
@@ -437,9 +454,10 @@ export async function generateAuthUrl(
  */
 export async function exchangeCode(
   endpoint: string,
-  exchangeData: { session_id: string; code: string; state?: string; proxy_id?: number }
+  exchangeData: { session_id: string; code: string; state?: string; proxy_id?: number },
+  trace?: AuthorizationTrace
 ): Promise<Record<string, unknown>> {
-  const { data } = await apiClient.post<Record<string, unknown>>(endpoint, exchangeData)
+  const { data } = await apiClient.post<Record<string, unknown>>(endpoint, exchangeData, traceConfig(trace))
   return data
 }
 
@@ -750,7 +768,8 @@ export async function refreshOpenAIToken(
   refreshToken: string,
   proxyId?: number | null,
   endpoint: string = '/admin/openai/refresh-token',
-  clientId?: string
+  clientId?: string,
+  trace?: AuthorizationTrace
 ): Promise<Record<string, unknown>> {
   const payload: { refresh_token: string; proxy_id?: number; client_id?: string } = {
     refresh_token: refreshToken
@@ -761,7 +780,7 @@ export async function refreshOpenAIToken(
   if (clientId) {
     payload.client_id = clientId
   }
-  const { data } = await apiClient.post<Record<string, unknown>>(endpoint, payload)
+  const { data } = await apiClient.post<Record<string, unknown>>(endpoint, payload, traceConfig(trace))
   return data
 }
 

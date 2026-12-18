@@ -56,14 +56,35 @@ BEGIN
    PERFORM lite_command(gen_random_uuid(),'hold_phone',jsonb_build_object('job_id',next_job,'unit_id',(SELECT unit_id FROM lite_entitlements WHERE id=h)));
    RAISE EXCEPTION USING ERRCODE='XX000',MESSAGE='same unit allocated twice';
  EXCEPTION WHEN raise_exception THEN NULL; END;
- PERFORM lite_command(gen_random_uuid(),'uncertain_phone',jsonb_build_object('job_id',j,'hold_id',h));
+ PERFORM lite_run_command(gen_random_uuid(),'uncertain_phone',jsonb_build_object('job_id',j,'hold_id',h,
+    'review_reason','network','delivery_result','unknown','service_ref','TEST-REF'),'inventory');
+ PERFORM lite_run_command(gen_random_uuid(),'uncertain_phone',jsonb_build_object('job_id',j,'hold_id',h,
+    'review_reason','timeout','delivery_result','missing'),'inventory');
+ BEGIN
+   PERFORM lite_run_command(gen_random_uuid(),'release_phone',jsonb_build_object('job_id',j,'hold_id',h,'previous_review',NULL),'inventory');
+   RAISE EXCEPTION USING ERRCODE='XX000',MESSAGE='stale phone review released pending stock';
+ EXCEPTION WHEN raise_exception THEN NULL; END;
+ IF (SELECT count(*) FROM lite_phone_reviews WHERE hold_id=h AND service_ref='TEST-REF')<>2 THEN
+   RAISE EXCEPTION 'lost phone observations'; END IF;
  PERFORM lite_command(gen_random_uuid(),'skip',jsonb_build_object('job_id',j));
  IF (SELECT state FROM lite_entitlements WHERE id=h)<>'uncertain' THEN RAISE EXCEPTION 'unknown charge released'; END IF;
  PERFORM lite_command(gen_random_uuid(),'release_phone',jsonb_build_object('job_id',j,'hold_id',h));
  h:=lite_command(gen_random_uuid(),'hold_phone',jsonb_build_object('job_id',next_job,
       'unit_id',(SELECT min(id) FROM lite_stock WHERE order_id=phone AND state='ready')));
- PERFORM lite_command(gen_random_uuid(),'spent_phone',jsonb_build_object('job_id',next_job,'hold_id',h));
- PERFORM lite_command(gen_random_uuid(),'hold_phone',jsonb_build_object('job_id',next_job));
+ req:=gen_random_uuid();
+ PERFORM lite_run_command(req,'spent_phone',jsonb_build_object('job_id',next_job,'hold_id',h,
+    'delivery_result','missing','review_reason','no_delivery','service_ref','TEST-REF'),'inventory');
+ PERFORM lite_run_command(req,'spent_phone',jsonb_build_object('job_id',next_job,'hold_id',h,
+    'delivery_result','missing','review_reason','no_delivery','service_ref','TEST-REF'),'inventory');
+ IF (SELECT count(*) FROM lite_phone_reviews WHERE hold_id=h AND billing='used' AND delivery='missing')<>1 OR
+    NOT EXISTS(SELECT FROM lite_activity WHERE trace_id=req::text AND step='phone_review' AND outcome='attention' AND info->>'billing'='used')
+    THEN RAISE EXCEPTION 'missing charge anomaly'; END IF;
+ h:=lite_command(gen_random_uuid(),'hold_phone',jsonb_build_object('job_id',next_job));
+ BEGIN
+   PERFORM lite_run_command(gen_random_uuid(),'spent_phone',jsonb_build_object('job_id',next_job,'hold_id',h,'service_ref','TEST-REF'),'inventory');
+   RAISE EXCEPTION USING ERRCODE='XX000',MESSAGE='duplicate service charge';
+ EXCEPTION WHEN raise_exception THEN NULL; END;
+ IF (SELECT state FROM lite_entitlements WHERE id=h)<>'reserved' THEN RAISE EXCEPTION 'duplicate charge changed hold'; END IF;
  INSERT INTO accounts(name,platform,type,credentials) VALUES('receipt-demo','openai','oauth','{"chatgpt_account_id":"demo"}') RETURNING id INTO aid;
  PERFORM lite_command(gen_random_uuid(),'bind',jsonb_build_object('job_id',next_job,'account_id',aid));
  IF (SELECT count(*) FROM lite_stock WHERE order_id=phone AND state='ready')<>2

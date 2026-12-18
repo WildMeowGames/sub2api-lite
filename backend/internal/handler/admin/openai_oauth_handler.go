@@ -114,7 +114,7 @@ type OpenAIGenerateAuthURLRequest struct {
 func (h *OpenAIOAuthHandler) personalProxy(c *gin.Context) (*service.Proxy, bool) {
 	proxies, err := h.adminService.GetAllProxies(c.Request.Context())
 	if err != nil {
-		response.ErrorFrom(c, err)
+		writeAuthFailure(c, err)
 		return nil, false
 	}
 	if len(proxies) == 0 {
@@ -151,7 +151,7 @@ func (h *OpenAIOAuthHandler) GenerateAuthURL(c *gin.Context) {
 		oauthPlatformFromPath(c),
 	)
 	if err != nil {
-		response.ErrorFrom(c, err)
+		writeAuthFailure(c, err)
 		return
 	}
 
@@ -172,6 +172,7 @@ type OpenAIExchangeCodeRequest struct {
 func (h *OpenAIOAuthHandler) ExchangeCode(c *gin.Context) {
 	var req OpenAIExchangeCodeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
+		authFailure(c, err, "invalid_input")
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
 	}
@@ -188,10 +189,11 @@ func (h *OpenAIOAuthHandler) ExchangeCode(c *gin.Context) {
 		ProxyID:     proxyID,
 	})
 	if err != nil {
-		response.ErrorFrom(c, err)
+		writeAuthFailure(c, err)
 		return
 	}
 
+	authFields(c, tokenInfo)
 	response.Success(c, tokenInfo)
 }
 
@@ -230,6 +232,7 @@ func (h *OpenAIOAuthHandler) RefreshToken(c *gin.Context) {
 	}
 	var req OpenAIRefreshTokenRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
+		authFailure(c, err, "invalid_input")
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
 	}
@@ -261,13 +264,15 @@ func (h *OpenAIOAuthHandler) RefreshToken(c *gin.Context) {
 	tokenInfo, err := h.openaiOAuthService.RefreshTokenWithClientID(c.Request.Context(), refreshToken, proxyURL, clientID)
 	if err != nil {
 		if scoped {
+			authFailure(c, err, "request_failed")
 			response.Error(c, 502, "调用方令牌刷新失败")
 			return
 		}
-		response.ErrorFrom(c, err)
+		writeAuthFailure(c, err)
 		return
 	}
 
+	authFields(c, tokenInfo)
 	response.Success(c, tokenInfo)
 }
 
@@ -283,7 +288,7 @@ func (h *OpenAIOAuthHandler) RefreshAccountToken(c *gin.Context) {
 	// Get account
 	account, err := h.adminService.GetAccount(c.Request.Context(), accountID)
 	if err != nil {
-		response.ErrorFrom(c, err)
+		writeAuthFailure(c, err)
 		return
 	}
 
@@ -309,7 +314,7 @@ func (h *OpenAIOAuthHandler) RefreshAccountToken(c *gin.Context) {
 	// Use OpenAI OAuth service to refresh token
 	tokenInfo, err := h.openaiOAuthService.RefreshAccountToken(c.Request.Context(), account)
 	if err != nil {
-		response.ErrorFrom(c, err)
+		writeAuthFailure(c, err)
 		return
 	}
 
@@ -328,7 +333,7 @@ func (h *OpenAIOAuthHandler) RefreshAccountToken(c *gin.Context) {
 		Credentials: newCredentials,
 	})
 	if err != nil {
-		response.ErrorFrom(c, err)
+		writeAuthFailure(c, err)
 		return
 	}
 
@@ -350,6 +355,7 @@ func (h *OpenAIOAuthHandler) CreateAccountFromOAuth(c *gin.Context) {
 		GroupIDs    []int64 `json:"-"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
+		authFailure(c, err, "invalid_input")
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
 	}
@@ -367,7 +373,7 @@ func (h *OpenAIOAuthHandler) CreateAccountFromOAuth(c *gin.Context) {
 		ProxyID:     proxyID,
 	})
 	if err != nil {
-		response.ErrorFrom(c, err)
+		writeAuthFailure(c, err)
 		return
 	}
 
@@ -398,7 +404,7 @@ func (h *OpenAIOAuthHandler) CreateAccountFromOAuth(c *gin.Context) {
 		GroupIDs:    req.GroupIDs,
 	})
 	if err != nil {
-		response.ErrorFrom(c, err)
+		writeAuthFailure(c, err)
 		return
 	}
 
@@ -410,11 +416,12 @@ func (h *OpenAIOAuthHandler) CreateAccountFromOAuth(c *gin.Context) {
 func (h *OpenAIOAuthHandler) CreateAccountFromCodexPAT(c *gin.Context) {
 	var req OpenAICodexPATCreateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
+		authFailure(c, err, "invalid_input")
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
 	}
 	if err := service.ValidateOpenAIIgnoreDefaultServiceTierDowngradeExtra(service.PlatformOpenAI, req.Extra); err != nil {
-		response.ErrorFrom(c, err)
+		writeAuthFailure(c, err)
 		return
 	}
 	if req.Concurrency != nil && *req.Concurrency < 0 {
@@ -441,7 +448,7 @@ func (h *OpenAIOAuthHandler) CreateAccountFromCodexPAT(c *gin.Context) {
 
 	tokenInfo, err := h.openaiOAuthService.ValidateCodexPersonalAccessToken(c.Request.Context(), req.AccessToken, proxyURL)
 	if err != nil {
-		response.ErrorFrom(c, err)
+		writeAuthFailure(c, err)
 		return
 	}
 
@@ -487,7 +494,7 @@ func (h *OpenAIOAuthHandler) CreateAccountFromCodexPAT(c *gin.Context) {
 		SkipMixedChannelCheck: req.ConfirmMixedChannelRisk != nil && *req.ConfirmMixedChannelRisk,
 	})
 	if err != nil {
-		response.ErrorFrom(c, err)
+		writeAuthFailure(c, err)
 		return
 	}
 

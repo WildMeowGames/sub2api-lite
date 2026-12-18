@@ -27,7 +27,12 @@ func (r *accountRepository) AddActivity(ctx context.Context, a service.LiteActiv
 func (r *personalRepository) ListActivity(ctx context.Context, q service.LiteActivityFilter) (json.RawMessage, error) {
 	var result json.RawMessage
 	err := r.db.QueryRowContext(ctx, `
- SELECT coalesce(jsonb_agg(t ORDER BY occurred_at DESC,id DESC),'[]') FROM (
+ SELECT coalesce(jsonb_agg(to_jsonb(t) || jsonb_build_object('local',jsonb_strip_nulls(jsonb_build_object(
+    'account_name',coalesce(nullif(ac.name,''),removed.name),
+    'email',coalesce(nullif(ac.credentials->>'email',''),nullif(ac.extra->>'email_address',''),nullif(ac.extra->>'email',''),removed.email),
+    'shop',o.shop,'merchant_order',o.merchant_order,'transaction_no',cash.transaction_no,
+    'service_ref',pr.service_ref,'unit_label',nullif(u.label,''))))
+    ORDER BY t.occurred_at DESC,t.id DESC),'[]') FROM (
  SELECT * FROM lite_activity_feed
  WHERE ($1='' OR scope=$1) AND ($2='' OR trace_id=$2)
   AND ($3='' OR outcome=$3 OR ($3='problems' AND outcome IN ('failed','attention','retry')))
@@ -35,6 +40,15 @@ func (r *personalRepository) ListActivity(ctx context.Context, q service.LiteAct
   AND ($7::timestamptz IS NULL OR occurred_at>=$7) AND ($8::timestamptz IS NULL OR occurred_at<$8)
   AND ($9::timestamptz IS NULL OR (occurred_at,id)<($9,$10::bigint))
  ORDER BY occurred_at DESC,id DESC LIMIT 51
- ) t`, q.Scope, q.Trace, q.Outcome, q.AccountID, q.OrderID, q.JobID, q.From, q.To, q.Before, q.BeforeID).Scan(&result)
+ ) t
+ LEFT JOIN lite_authorizations j ON j.id=t.job_id
+ LEFT JOIN accounts ac ON ac.id=coalesce(t.account_id,j.account_id)
+ LEFT JOIN lite_removed removed ON removed.account_id=coalesce(t.account_id,j.account_id)
+ LEFT JOIN lite_phone_reviews pr ON pr.id=(t.info->>'review_id')::bigint
+ LEFT JOIN lite_entitlements h ON h.id=(t.info->>'hold_id')::bigint
+ LEFT JOIN lite_units u ON u.id=coalesce((t.info->>'unit_id')::bigint,h.unit_id,j.unit_id)
+ LEFT JOIN lite_orders o ON o.id=coalesce(t.order_id,u.order_id)
+ LEFT JOIN lite_cash cash ON cash.order_id=o.id AND
+    (CASE WHEN t.info->>'cash_id' IS NOT NULL THEN cash.id=(t.info->>'cash_id')::bigint ELSE cash.refund_of IS NULL END)`, q.Scope, q.Trace, q.Outcome, q.AccountID, q.OrderID, q.JobID, q.From, q.To, q.Before, q.BeforeID).Scan(&result)
 	return result, err
 }

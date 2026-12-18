@@ -1662,6 +1662,7 @@ const apiKeyBaseUrlPlaceholder = 'https://api.openai.com'
 const apiKeyValuePlaceholder = 'sk-proj-...'
 
 interface Props {
+  jobId?: number
   initialName?: string
   show: boolean
 }
@@ -1674,7 +1675,7 @@ const emit = defineEmits<{
 
 const appStore = useAppStore()
 
-const openaiOAuth = useOpenAIOAuth()
+const openaiOAuth = useOpenAIOAuth(() => ({ job: props.jobId }))
 const {
   authUrl: currentAuthUrl,
   sessionId: currentSessionId,
@@ -2580,7 +2581,7 @@ const handleOpenAIExchange = async (authCode: string) => {
     }
 
     {
-      await adminAPI.accounts.create({
+      const account = await adminAPI.accounts.create({
         name: form.name,
         notes: form.notes,
         platform: 'openai',
@@ -2593,11 +2594,10 @@ const handleOpenAIExchange = async (authCode: string) => {
         priority: form.priority,
         expires_at: form.expires_at,
         auto_pause_on_expired: autoPauseOnExpired.value
-      })
+      }, oauthClient.traceContext())
       appStore.showSuccess(t('admin.accounts.accountCreated'))
+      emit('created', account.id)
     }
-
-    emit('created')
     handleClose()
   } catch (error: any) {
     oauthClient.error.value = error.response?.data?.detail || t('admin.accounts.oauth.authFailed')

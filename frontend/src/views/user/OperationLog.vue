@@ -58,10 +58,16 @@
                   <button v-if="row.info.lookup_trace" class="text-primary-600 hover:underline" @click="focus('trace', String(row.info.lookup_trace))">查看商家询价</button>
                   <button type="button" class="ml-auto hover:underline" @click="copy(row)">复制诊断记录</button>
                 </div>
+                <div v-if="row.local && Object.keys(row.local).length" class="mt-3 rounded-lg bg-white px-3 py-2 dark:bg-dark-900">
+                  <p class="text-gray-500">当前关联资料 · 仅本机查看，复制和导出时省略</p>
+                  <div class="mt-1 flex flex-wrap gap-x-5 gap-y-1">
+                    <span v-for="(value, key) in row.local" :key="key" class="select-all break-all">{{ fieldLabels[key] || key }}　{{ value }}</span>
+                  </div>
+                </div>
                 <dl class="mt-3 flex flex-wrap gap-x-6 gap-y-2">
                   <div v-for="(value, key) in row.info" :key="key">
                     <dt class="text-gray-500">{{ fieldLabels[key] || key }}</dt>
-                    <dd class="mt-1 font-medium">{{ displayValue(key, value) }}</dd>
+                    <dd class="mt-1 font-medium">{{ displayValue(key, value, row.step) }}</dd>
                   </div>
                 </dl>
               </td>
@@ -79,7 +85,7 @@
 import { onMounted, onScopeDispose, reactive, ref, shallowRef } from 'vue'
 import { apiClient } from '@/api/client'
 import { download } from '@/api/purchaseBook'
-import { labels, outcomes, scopes, fieldLabels, displayValue, summary, type OperationEntry } from './operationLog'
+import { diagnosticRow, labels, outcomes, scopes, fieldLabels, displayValue, summary, type OperationEntry } from './operationLog'
 
 const defaults = { trace: '', scope: '', outcome: '', account: '', order: '', job: '', from: '', to: '' }
 const filters = reactive({ ...defaults })
@@ -139,14 +145,14 @@ async function load(append: boolean) {
 }
 async function copy(row: OperationEntry) {
   try {
-    await navigator.clipboard.writeText(JSON.stringify(row, null, 2))
+    await navigator.clipboard.writeText(JSON.stringify(diagnosticRow(row), null, 2))
     notice.value = '已复制当前记录'
   } catch {
     notice.value = '复制失败，可导出已加载记录'
   }
 }
 function exportRows() {
-  download(new Blob([JSON.stringify(rows.value, null, 2)], { type: 'application/json' }), 'Lite-操作日志-' + Date.now() + '.json')
+  download(new Blob([JSON.stringify(rows.value.map(diagnosticRow), null, 2)], { type: 'application/json' }), 'Lite-操作日志-' + Date.now() + '.json')
 }
 onMounted(search)
 onScopeDispose(() => request?.abort())

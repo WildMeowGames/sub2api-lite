@@ -147,6 +147,16 @@ func (h *WorkspaceHandler) BookCommand(c *gin.Context) {
 	}
 	event.OrderID, event.AccountID, event.JobID = number("order_id"), number("account_id"), number("job_id")
 	event.Info = service.LiteActivityInfo{Quantity: number("quantity"), UnitID: number("unit_id"), CashID: number("cash_id"), ClaimID: number("claim_id"), HoldID: number("hold_id")}
+	event.Info.ReceiptID = number("receipt_id")
+	if event.Info.ReceiptID == 0 && op == "receipt" {
+		event.Info.ReceiptID = number("previous")
+	}
+	for key, target := range map[string]**int64{"expected_delivered": &event.Info.Expected, "delivered": &event.Info.Delivered} {
+		if value, ok := input.Data[key].(float64); ok && value >= 0 && value <= 10000 && value == math.Trunc(value) {
+			n := int64(value)
+			*target = &n
+		}
+	}
 	if event.Step == "unknown_action" {
 		response.BadRequest(c, "未知操作")
 		return
@@ -166,7 +176,7 @@ func (h *WorkspaceHandler) BookCommand(c *gin.Context) {
 	id, err := repo.BookCommand(c.Request.Context(), input.Request, op, raw)
 	if err != nil {
 		var userErr service.BookError
-		event.Reason = "storage"
+		event.Failure(err, "storage")
 		if errors.As(err, &userErr) {
 			event.Reason = userErr.Error()
 			response.BadRequest(c, userErr.Error())

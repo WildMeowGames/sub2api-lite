@@ -220,6 +220,18 @@
               : '结果未知期间保留占用，跳过或完成任务后仍需核对。'
         }}
       </p>
+      <template v-if="edit.hold">
+        <label>实际交付<select v-model="deliveryResult" class="input">
+          <option v-for="(value, key) in phoneDelivery" :key="key" :value="key">{{ value }}</option>
+        </select></label>
+        <label>核对原因<select v-model="reviewReason" class="input">
+          <option v-for="(value, key) in phoneReason" :key="key" :value="key">{{ value }}</option>
+        </select></label>
+        <label>单次服务流水号（选填）<input v-model.trim="serviceRef" class="input" maxlength="128" placeholder="服务方流水号，非验证码" /></label>
+        <label>结果发生时间<input v-model="observedAt" type="datetime-local" step="1" class="input" /></label>
+        <p v-if="action === 'spent_phone' && ['missing', 'expired'].includes(deliveryResult)"
+          class="col-span-2 text-xs text-amber-600">将登记已扣费，交付异常单独保留，便于向服务方核对。</p>
+      </template>
       <label v-if="action === 'replace'" class="col-span-2"
         >补发账号邮箱或编号<input v-model.trim="label" class="input" required
       /></label>
@@ -259,7 +271,8 @@
         v-if="action === 'pay' && product !== 'fee' && receipt?.payment_state === 'paid' && receipt.delivered"
         class="col-span-2 flex items-center gap-2"
       >
-        <input type="checkbox" v-model="confirmDelivery" />已收到
+        <input type="checkbox" v-model="confirmDelivery" />
+        <span v-if="check?.state === 'waiting'">回执已确认收货，</span>已收到
         {{ receipt.delivered }} 份，同时入库。需逐份标注或设置有效期时，稍后单独确认交付。
       </label>
       <label v-if="action === 'pay' || action === 'refund'" class="col-span-2 flex items-center gap-2"
@@ -284,15 +297,21 @@ import { useMerchantLookup, lookupLabel } from './useMerchantLookup'
 import { useStorage } from '@vueuse/core'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { localTime } from './receipt'
-import { bookAPI, minor, money, names, paymentFee, type Books, type Edit, type Product } from '@/api/purchaseBook'
+import { bookAPI, minor, money, names, paymentFee, phoneDelivery, phoneReason, type Books, type Edit, type Product } from '@/api/purchaseBook'
 const props = defineProps<{ edit: Edit; books?: Books }>()
 const emit = defineEmits<{ close: []; saved: [id: number] }>()
 const { action, quote, stock, job, cash, owner, ids } = props.edit
 const order = props.edit.order ?? props.books?.orders.find((o) => o.id === stock?.order_id)
 const receipt = props.books?.receipts?.find((r) => r.order_id === order?.id)
 const phone = ref<number | ''>('')
+const lastReview = props.books?.phone_reviews?.find(r => r.hold_id === props.edit.hold?.id)
+const serviceRef = ref(lastReview?.service_ref || '')
+const observedAt = ref('')
+const reviewReason = ref(lastReview?.reason ?? 'manual_review')
+const deliveryResult = ref(lastReview?.delivery ?? 'unknown')
 const acceptChanges = ref(false)
-const confirmDelivery = ref(false)
+const check = receipt ? props.books?.delivery_checks?.[receipt.id] : undefined
+const confirmDelivery = ref(check?.state === 'waiting')
 const actualMethod = ref((action === 'pay' && receipt?.method) || order?.method || 'other')
 const offer = quote?.offer
 const preferredMethod = useStorage('lite.pay.method', 'wechat')
@@ -433,6 +452,7 @@ async function submit() {
         method: actualMethod.value,
         accept_changes: acceptChanges.value,
         confirm_delivery: confirmDelivery.value,
+        expected_check: check?.revision ?? null,
         merchant_order: merchantOrder.value,
         payee: payee.value,
         operator_name: operator.value,
@@ -441,7 +461,14 @@ async function submit() {
         currency: currency.value
       })
     if (action === 'hold_phone') data.unit_id = phone.value || undefined
-    if (props.edit.hold) data.hold_id = props.edit.hold.id
+    if (props.edit.hold) Object.assign(data, {
+      hold_id: props.edit.hold.id,
+      previous_review: lastReview?.id ?? null,
+      delivery_result: deliveryResult.value,
+      review_reason: reviewReason.value,
+      service_ref: serviceRef.value || undefined,
+      observed_at: observedAt.value ? new Date(observedAt.value).toISOString() : undefined
+    })
     if (['pay', 'refund'].includes(action))
       Object.assign(data, { transaction_no: transaction.value, at: new Date(at.value).toISOString() })
     if (['pay', 'refund', 'voucher'].includes(action)) data.voucher = voucher.value
@@ -455,6 +482,8 @@ async function submit() {
     if (action === 'deliver')
       Object.assign(data, {
         quantity: quantity.value,
+        expected_delivered: order?.delivered,
+        expected_receipt: receipt?.id ?? null,
         labels: labels.value
           .split(/\r?\n/)
           .map((s) => s.trim())

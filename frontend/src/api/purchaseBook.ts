@@ -92,6 +92,33 @@ export interface Receipt {
   paid_at: string | null
   recorded_at: string
 }
+export interface DeliveryCheck {
+  receipt_id: number
+  order_id: number
+  target: number
+  state: 'waiting' | 'applied' | 'superseded' | 'withdrawn'
+  revision: number
+  added: number
+  confirmed_at: string
+  resolved_at: string | null
+}
+export const phoneDelivery = {
+  unknown: '尚未确认', received: '已收到', missing: '未收到', expired: '已失效'
+}
+export const phoneReason = {
+  manual_review: '人工核对', no_delivery: '未收到交付', timeout: '等待超时', network: '网络中断',
+  rejected: '服务方拒绝', expired: '超过有效期', unexpected: '其他异常'
+}
+export interface PhoneReview {
+  id: number
+  hold_id: number
+  billing: 'uncertain' | 'used' | 'released'
+  delivery: keyof typeof phoneDelivery
+  reason: keyof typeof phoneReason
+  service_ref: string | null
+  occurred_at: string
+  recorded_at: string
+}
 export interface Hold {
   id: number
   job_id: number
@@ -123,8 +150,10 @@ export interface StoredQuote {
 export interface Books {
   quotes?: Record<number, StoredQuote>
   receipts: Receipt[]
+  delivery_checks?: Record<number, DeliveryCheck>
   checkout_changes: Record<number, { quoted_quantity: number; preferred_method: string }>
   holds: Hold[]
+  phone_reviews?: PhoneReview[]
   week: Record<number, string>
   orders: Order[]
   stock: Stock[]
@@ -209,6 +238,10 @@ export const names: Record<string, string> = {
   skip: '跳过并释放',
   resume: '继续',
   retry: '重试',
+  no_data: '上游未返回额度', busy: '已有续期任务正在处理', tls: '证书校验失败',
+  proxy: '代理异常', dns: '域名解析失败', timeout: '连接超时', interrupted: '处理已中断',
+  throttled: '请求受限', transport: '网络连接中断', upstream: '上游异常', forbidden: '上游拒绝访问',
+  changed: '账号或凭据已变化',
   network: '网络或代理异常',
   authorization: '需要本人授权',
   identity: '身份不匹配',

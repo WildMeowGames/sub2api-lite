@@ -1,4 +1,4 @@
-import type { Order, Receipt } from '@/api/purchaseBook'
+import type { DeliveryCheck, Order, Receipt } from '@/api/purchaseBook'
 
 export const paymentLabels: Record<Receipt['payment_state'], string> = {
   unknown: '待核实',
@@ -6,6 +6,16 @@ export const paymentLabels: Record<Receipt['payment_state'], string> = {
   paid: '已支付',
   closed: '已关闭',
   refunded: '已退款'
+}
+
+export function deliveryLabel(check?: DeliveryCheck) {
+  if (!check) return ''
+  switch (check.state) {
+    case 'waiting': return '已确认收货，待核对付款'
+    case 'applied': return check.added ? '本次已入库 ' + check.added + ' 份' : '已核对，无需补入'
+    case 'withdrawn': return '已撤回收货确认'
+    case 'superseded': return '新回执已替代此确认'
+  }
 }
 
 export const orderPhase = (o: Order) => (o.status === 'pending' && o.merchant_order ? 'review' : o.status)

@@ -220,6 +220,7 @@ interface OAuthFlowExposed {
 }
 
 interface Props {
+  jobId?: number
   show: boolean
   account: Account | null
 }
@@ -235,7 +236,7 @@ const { t } = useI18n()
 
 // OAuth composables
 const claudeOAuth = useAccountOAuth()
-const openaiOAuth = useOpenAIOAuth()
+const openaiOAuth = useOpenAIOAuth(() => ({ job: props.jobId, account: props.account?.id }))
 const geminiOAuth = useGeminiOAuth()
 const antigravityOAuth = useAntigravityOAuth()
 const grokOAuth = useGrokOAuth()
@@ -420,7 +421,7 @@ const handleExchangeCode = async () => {
         type: 'oauth',
         credentials,
         extra
-      })
+      }, openaiOAuth.traceContext())
 
       appStore.showSuccess(t('admin.accounts.reAuthorizedSuccess'))
       emit('reauthorized', updatedAccount)
@@ -651,7 +652,7 @@ const handleValidateRefreshToken = async (refreshTokenInput: string) => {
         type: 'oauth',
         credentials: openaiOAuth.buildCredentials(tokenInfo),
         extra: openaiOAuth.buildExtraInfo(tokenInfo)
-      })
+      }, openaiOAuth.traceContext())
       appStore.showSuccess(t('admin.accounts.reAuthorizedSuccess'))
       emit('reauthorized', updatedAccount)
       handleClose()

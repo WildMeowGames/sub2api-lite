@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -75,5 +77,62 @@ func (h *WorkspaceHandler) TrackOperation(scope, step string) gin.HandlerFunc {
 			a.Info.CashID, _ = strconv.ParseInt(c.Param("cash"), 10, 64)
 		}
 		service.RecordLiteActivity(h.repo, a)
+	}
+}
+
+// A browser flow may cover several requests. The diagnostic IDs correlate
+// these requests only. They do not select inventory or authorize a mutation.
+func (h *WorkspaceHandler) TrackAuthorization(step string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if h == nil || h.repo == nil {
+			c.Next()
+			return
+		}
+		trace, err := uuid.Parse(c.GetHeader("X-Lite-Trace"))
+		if err != nil || trace == uuid.Nil {
+			trace = uuid.New()
+		}
+		positive := func(value string) int64 {
+			id, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || id < 1 {
+				return 0
+			}
+			return id
+		}
+		a := service.LiteActivity{Scope: "authorization", Step: step, Outcome: "started", Trace: trace.String(),
+			JobID: positive(c.GetHeader("X-Lite-Job")), AccountID: positive(c.Param("id"))}
+		if a.AccountID == 0 {
+			a.AccountID = positive(c.GetHeader("X-Lite-Account"))
+		}
+		c.Header("X-Lite-Trace", a.Trace)
+		c.Set("lite.authorization", &a)
+		service.RecordLiteActivity(h.repo, a)
+		start := time.Now()
+		finished := false
+		defer func() {
+			a.Info.DurationMS = time.Since(start).Milliseconds()
+			a.Info.Status = c.Writer.Status()
+			switch {
+			case !finished:
+				a.Outcome, a.Reason = "failed", "handler_panic"
+				a.Info.Status = http.StatusInternalServerError
+			case a.Outcome == "failed":
+			case a.Info.Status >= 400:
+				a.Outcome, a.Reason = "failed", "request_failed"
+				if a.Info.Status == 400 {
+					a.Reason = "invalid_input"
+				}
+			case c.Writer.Header().Get("X-Idempotency-Replayed") == "true":
+				a.Outcome = "replay"
+			default:
+				a.Outcome = "ok"
+			}
+			if finished && errors.Is(c.Request.Context().Err(), context.Canceled) && a.Outcome == "ok" {
+				a.Outcome, a.Reason = "attention", "client_left"
+			}
+			service.RecordLiteActivity(h.repo, a)
+		}()
+		c.Next()
+		finished = true
 	}
 }

@@ -1007,18 +1007,19 @@ func (h *AccountHandler) CheckMixedChannel(c *gin.Context) {
 func (h *AccountHandler) Create(c *gin.Context) {
 	var req CreateAccountRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
+		authFailure(c, err, "invalid_input")
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
 	}
 	req.Platform = service.PlatformOpenAI
 	if err := service.ValidateOpenAIIgnoreDefaultServiceTierDowngradeExtra(req.Platform, req.Extra); err != nil {
-		response.ErrorFrom(c, err)
+		writeAuthFailure(c, err)
 		return
 	}
 	// base_rpm 输入校验：负值归零，超过 10000 截断
 	sanitizeExtraBaseRPM(req.Extra)
 	if err := service.ValidateUpstreamRequestIDHeaderExtra(req.Extra); err != nil {
-		response.ErrorFrom(c, err)
+		writeAuthFailure(c, err)
 		return
 	}
 
@@ -1069,7 +1070,7 @@ func (h *AccountHandler) Create(c *gin.Context) {
 		if retryAfter := service.RetryAfterSecondsFromError(err); retryAfter > 0 {
 			c.Header("Retry-After", strconv.Itoa(retryAfter))
 		}
-		response.ErrorFrom(c, err)
+		writeAuthFailure(c, err)
 		return
 	}
 
@@ -1078,6 +1079,9 @@ func (h *AccountHandler) Create(c *gin.Context) {
 	}
 	// OpenAI APIKey 账号创建后异步探测上游 /v1/responses 能力。
 	// 探测失败不影响账号创建响应。
+	if a := authEvent(c); a != nil && createdAccount != nil {
+		a.AccountID = createdAccount.ID
+	}
 	h.scheduleOpenAIResponsesProbe(createdAccount)
 	h.scheduleGrokImportProbe(createdAccount)
 	response.Success(c, result.Data)
@@ -1590,6 +1594,7 @@ func (h *AccountHandler) ApplyOAuthCredentials(c *gin.Context) {
 
 	var req ApplyOAuthCredentialsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
+		authFailure(c, err, "invalid_input")
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
 	}
@@ -1607,15 +1612,16 @@ func (h *AccountHandler) ApplyOAuthCredentials(c *gin.Context) {
 		return
 	}
 	if err := service.ValidateOpenAIIgnoreDefaultServiceTierDowngradeAccountExtra(existing.Platform, existing.Type, req.Extra); err != nil {
-		response.ErrorFrom(c, err)
+		writeAuthFailure(c, err)
 		return
 	}
 	if err := service.ValidateUpstreamRequestIDHeaderExtra(req.Extra); err != nil {
-		response.ErrorFrom(c, err)
+		writeAuthFailure(c, err)
 		return
 	}
 
 	if !service.SameLiteIdentity(existing, req.Credentials) {
+		authFailure(c, nil, "identity")
 		response.BadRequest(c, "授权身份与原账号不符，请核对后重试")
 		return
 	}
@@ -1631,7 +1637,7 @@ func (h *AccountHandler) ApplyOAuthCredentials(c *gin.Context) {
 		Credentials: req.Credentials,
 	})
 	if err != nil {
-		response.ErrorFrom(c, err)
+		writeAuthFailure(c, err)
 		return
 	}
 

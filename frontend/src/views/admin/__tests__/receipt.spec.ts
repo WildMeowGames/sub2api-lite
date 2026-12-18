@@ -158,4 +158,76 @@ describe('付款后回执', () => {
     )
     save.mockRestore()
   })
+  it('收货确认单独勾选，数量变化和重新粘贴后必须重核', async () => {
+    const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(3)
+    const w = mount(ReceiptForm, { props: { order: { ...order, delivered: 1 }, history: [] } })
+    const paste = () => w.get('[aria-label="粘贴订单摘要"]').trigger('paste', { clipboardData: { getData: () => text } })
+    await paste()
+    expect(w.text()).toContain('可补入 1 份')
+    const box = w.get('input[type="checkbox"]')
+    expect((box.element as HTMLInputElement).checked).toBe(false)
+    await box.setValue(true)
+    await w.findAll('input[type=number]')[1].setValue('3')
+    expect((box.element as HTMLInputElement).checked).toBe(false)
+    await box.setValue(true)
+    await paste()
+    expect((box.element as HTMLInputElement).checked).toBe(false)
+    await box.setValue(true)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(save).toHaveBeenCalledWith('receipt', expect.objectContaining({
+      delivered: 2, expected_check: null, confirm_delivery: true
+    }), expect.any(String))
+    save.mockRestore()
+  })
+  it('核对付款会显示已保存的收货确认，可撤回并另行手动交付', async () => {
+    const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(3)
+    const books = {
+      receipts: [{ id: 7, order_id: 3, payment_state: 'paid', delivered: 2, amount: 2500 }],
+      delivery_checks: { 7: { state: 'waiting', revision: 3, target: 2 } },
+      orders: [order], stock: []
+    } as any
+    const w = mount(BookAction, { props: { edit: { action: 'pay', order }, books } })
+    const box = w.get('input[type=checkbox]')
+    expect((box.element as HTMLInputElement).checked).toBe(true)
+    expect(w.text()).toContain('回执已确认收货')
+    await box.setValue(false)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(save).toHaveBeenCalledWith('pay', expect.objectContaining({
+      receipt_id: 7, expected_check: 3, confirm_delivery: false
+    }), expect.any(String))
+    const manual = mount(BookAction, { props: { edit: { action: 'deliver', order: { ...order, delivered: 1 } }, books } })
+    await manual.get('form').trigger('submit')
+    await flushPromises()
+    expect(save).toHaveBeenCalledWith('deliver', expect.objectContaining({
+      expected_receipt: 7, expected_delivered: 1, quantity: 1
+    }), expect.any(String))
+    save.mockRestore()
+  })
+  it('未支付、已退和单纯费用不能勾选收货', async () => {
+    for (const variation of [{ status: 'refunded' }, { product: 'fee' }, { delivered: 2 }]) {
+      const w = mount(ReceiptForm, { props: { order: { ...order, ...variation } as Order, history: [] } })
+      await w.get('[aria-label="粘贴订单摘要"]').trigger('paste', { clipboardData: { getData: () => text } })
+      expect(w.find('input[type=checkbox]').exists()).toBe(false)
+    }
+  })
+  it('已扣费仍可单独标记未交付，带上前次核对版本和服务流水号', async () => {
+    const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(11)
+    const w = mount(BookAction, { props: {
+      edit: { action: 'spent_phone', job: { id: 3 }, hold: { id: 11, unit_id: 20 } } as any,
+      books: { orders: [], receipts: [], phone_reviews: [
+        { id: 12, hold_id: 11, service_ref: 'TEST-REF', reason: 'timeout', delivery: 'unknown' }
+      ] } as any
+    } })
+    await w.findAll('select')[0].setValue('missing')
+    expect(w.text()).toContain('交付异常单独保留')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(save).toHaveBeenCalledWith('spent_phone', expect.objectContaining({
+      job_id: 3, hold_id: 11, previous_review: 12, review_reason: 'timeout',
+      service_ref: 'TEST-REF', delivery_result: 'missing'
+    }), expect.any(String))
+    save.mockRestore()
+  })
 })

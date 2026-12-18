@@ -2,8 +2,15 @@ package service
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
+	"errors"
+	"fmt"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"log/slog"
+	"net"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -12,6 +19,17 @@ import (
 // Only explicit diagnostic fields may reach this journal. Never pass a request,
 // response, raw exception, profile, user-entered label or credential.
 type LiteActivityInfo struct {
+	FailureAt string   `json:"failure_at,omitempty"`
+	ErrorType string   `json:"error_type,omitempty"`
+	ErrorCode string   `json:"error_code,omitempty"`
+	Origin    string   `json:"origin,omitempty"`
+	Returned  []string `json:"returned,omitempty"`
+	Missing   []string `json:"missing,omitempty"`
+	BudgetMS  int64    `json:"budget_ms,omitempty"`
+	ReceiptID int64    `json:"receipt_id,omitempty"`
+	Expected  *int64   `json:"expected_delivered,omitempty"`
+	Delivered *int64   `json:"delivered,omitempty"`
+
 	Offset     int      `json:"offset,omitempty"`
 	Method     string   `json:"method,omitempty"`
 	Total      *int64   `json:"quoted_total,omitempty"`
@@ -82,4 +100,62 @@ func LiteActionScope(op string) string {
 		return "account"
 	}
 	return ""
+}
+
+// Record the failure class, including wrapped transport errors. Keep variable
+// provider payloads, session parameters and request URLs out of the journal.
+var liteReasonCode = regexp.MustCompile(`^[A-Z][A-Z0-9_]{1,95}$`)
+
+func (a *LiteActivity) Failure(err error, fallback string) {
+	a.Outcome, a.Reason = "failed", fallback
+	if err == nil {
+		return
+	}
+	var app *infraerrors.ApplicationError
+	if errors.As(err, &app) {
+		a.Info.Status = int(app.Code)
+		if liteReasonCode.MatchString(app.Reason) {
+			a.Info.ErrorCode = app.Reason
+		}
+	}
+	var dns *net.DNSError
+	var cert x509.CertificateInvalidError
+	var unknown x509.UnknownAuthorityError
+	var host x509.HostnameError
+	var network net.Error
+	var op *net.OpError
+	switch {
+	case errors.Is(err, context.Canceled):
+		a.Reason = "interrupted"
+	case errors.Is(err, context.DeadlineExceeded):
+		a.Reason = "timeout"
+	case errors.As(err, &dns):
+		a.Reason = "dns"
+	case errors.As(err, &unknown) || errors.As(err, &host) || errors.As(err, &cert):
+		a.Reason = "tls"
+	case errors.As(err, &network) && network.Timeout():
+		a.Reason = "timeout"
+	case errors.As(err, &op):
+		a.Reason = "transport"
+	case errors.Is(err, errLiteIdentity):
+		a.Reason = "identity"
+	case a.Info.Status == 401:
+		a.Reason = "401"
+	case a.Info.Status == 403:
+		a.Reason = "forbidden"
+	case a.Info.Status == 429:
+		a.Reason = "throttled"
+	case strings.Contains(a.Info.ErrorCode, "PROXY"):
+		a.Reason = "proxy"
+	case strings.HasSuffix(a.Info.ErrorCode, "_REQUEST_FAILED") || strings.HasSuffix(a.Info.ErrorCode, "_CLIENT_ERROR"):
+		a.Reason = "network"
+	case a.Info.Status >= 500:
+		a.Reason = "upstream"
+	}
+	var types []string
+	for i := 0; err != nil && i < 5; i++ {
+		types = append(types, fmt.Sprintf("%T", err))
+		err = errors.Unwrap(err)
+	}
+	a.Info.ErrorType = strings.Join(types, " → ")
 }

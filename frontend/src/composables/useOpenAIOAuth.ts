@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import type { AuthorizationTrace } from '@/api/admin/accounts'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
@@ -26,7 +27,12 @@ export interface OpenAITokenInfo {
 
 export type OpenAIOAuthPlatform = 'openai'
 
-export function useOpenAIOAuth() {
+export function useOpenAIOAuth(context?: () => { job?: number; account?: number }) {
+  let trace: AuthorizationTrace | undefined
+  function traceContext(start = false) {
+    if (start || !trace) trace = { id: crypto.randomUUID(), ...context?.() }
+    return trace
+  }
   const appStore = useAppStore()
   const { t } = useI18n()
   const endpointPrefix = '/admin/openai'
@@ -40,6 +46,7 @@ export function useOpenAIOAuth() {
 
   // Reset state
   const resetState = () => {
+    trace = undefined
     authUrl.value = ''
     sessionId.value = ''
     oauthState.value = ''
@@ -69,7 +76,8 @@ export function useOpenAIOAuth() {
 
       const response = await adminAPI.accounts.generateAuthUrl(
         `${endpointPrefix}/generate-auth-url`,
-        payload
+        payload,
+        traceContext(true)
       )
       authUrl.value = response.auth_url
       sessionId.value = response.session_id
@@ -114,7 +122,7 @@ export function useOpenAIOAuth() {
         payload.proxy_id = proxyId
       }
 
-      const tokenInfo = await adminAPI.accounts.exchangeCode(`${endpointPrefix}/exchange-code`, payload)
+      const tokenInfo = await adminAPI.accounts.exchangeCode(`${endpointPrefix}/exchange-code`, payload, traceContext())
       return tokenInfo as OpenAITokenInfo
     } catch (err: any) {
       error.value = extractI18nErrorMessage(
@@ -151,7 +159,8 @@ export function useOpenAIOAuth() {
         refreshToken.trim(),
         proxyId,
         `${endpointPrefix}/refresh-token`,
-        clientId
+        clientId,
+        traceContext(true)
       )
       return tokenInfo as OpenAITokenInfo
     } catch (err: any) {
@@ -227,6 +236,7 @@ export function useOpenAIOAuth() {
     loading,
     error,
     // Methods
+    traceContext,
     resetState,
     generateAuthUrl,
     exchangeAuthCode,

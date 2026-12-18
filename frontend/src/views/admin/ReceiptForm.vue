@@ -57,13 +57,29 @@
           min="0"
           :max="form.quantity || order.quantity"
       /></label>
-      <p v-if="error" class="col-span-2 text-rose-600" role="alert">{{ error }}</p>
+      <div v-if="order.product !== 'fee' && form.delivered !== ''"
+        class="col-span-2 space-y-2 rounded-lg bg-gray-50 p-3 text-xs dark:bg-dark-800">
+        <p>回执累计 {{ form.delivered }} 份 · 已入库 {{ order.delivered }} 份 · 可补入 {{ delta }} 份</p>
+        <label v-if="canConfirm" class="flex items-center gap-2">
+          <input v-model="confirmed" type="checkbox" />
+          我已核对交付内容，累计收到 {{ form.delivered }} 份，{{ order.paid_at ? '保存后' : '核对付款后' }}补入 {{ delta }} 份
+        </label>
+        <p v-if="check?.state === 'waiting' && !confirmed" class="text-amber-600">
+          保存后将撤回原收货确认。请按最新回执重新核对。
+        </p>
+        <p v-else-if="canConfirm" class="text-gray-500">需要填写库存标识或有效期时，请先不勾选，稍后用「确认交付」登记。</p>
+        <p v-else-if="delta && form.payment_state !== 'paid'" class="text-gray-500">回执显示已支付后才能确认收货。</p>
+      </div>
+      <p v-if="error" class="col-span-2 text-rose-600" role="alert">{{ error }}
+        <a v-if="submitted" :href="'/usage?view=activity&trace=' + request" target="_blank" rel="noopener" class="ml-2 underline">查看操作日志</a>
+      </p>
       <details v-if="history.length" class="col-span-2 text-xs text-gray-500">
         <summary class="cursor-pointer">已存回执 · {{ history.length }} 条</summary>
         <p v-for="r in history" :key="r.id" class="mt-2">
           {{ dateTime(r.recorded_at) }} · {{ paymentLabels[r.payment_state] }} ·
           <span v-if="r.page_amount != null">页面 {{ money(r.page_amount, r.currency) }} · </span>实付 {{ money(r.amount, r.currency) }}<span v-if="r.payment_fee != null">（含手续费 {{ r.payment_fee }}）</span> · 交付 {{ r.delivered ?? '—' }}/{{ r.quantity ?? '—' }} ·
           {{ r.transaction_no || '暂无交易号' }}
+          <span v-if="checks?.[r.id]"> · {{ deliveryLabel(checks[r.id]) }}（{{ dateTime(checks[r.id].confirmed_at) }}）</span>
         </p>
       </details>
       <div class="col-span-2 mt-2 flex justify-end gap-2">
@@ -75,11 +91,11 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
-import { bookAPI, dateTime, minor, money, names, paymentFee, type Order, type Receipt } from '@/api/purchaseBook'
-import { localTime, paymentLabels, readReceipt, type ReceiptFields } from './receipt'
-const props = defineProps<{ order: Order; history: Receipt[] }>()
+import { bookAPI, dateTime, minor, money, names, paymentFee, type DeliveryCheck, type Order, type Receipt } from '@/api/purchaseBook'
+import { deliveryLabel, localTime, paymentLabels, readReceipt, type ReceiptFields } from './receipt'
+const props = defineProps<{ order: Order; history: Receipt[]; checks?: Record<number, DeliveryCheck> }>()
 const emit = defineEmits<{ close: []; saved: [id: number] }>()
 const latest = props.history[0]
 const order = props.order
@@ -100,6 +116,14 @@ const form = reactive<ReceiptFields>({
   delivered: String(latest?.delivered ?? ''),
   paid_at: latest?.paid_at || order.paid_at ? localTime(latest?.paid_at || order.paid_at) : ''
 })
+const check = latest ? props.checks?.[latest.id] : undefined
+const confirmed = ref(check?.state === 'waiting')
+const submitted = ref(false)
+const delta = computed(() => Math.max(0, Number(form.delivered) - order.delivered))
+const canConfirm = computed(() => order.product !== 'fee' && order.status !== 'refunded' &&
+  form.payment_state === 'paid' && delta.value > 0 && Number(form.delivered) <= Number(form.quantity || order.quantity))
+// A previous confirmation never carries over to edited or pasted details.
+watch(form, () => { confirmed.value = false }, { flush: 'sync' })
 const error = ref(''),
   parsed = ref(''),
   saving = ref(false)
@@ -115,6 +139,7 @@ function paste(event: ClipboardEvent) {
       throw new Error('商家单号不一致，请核对当前批次')
     if (form.transaction_no && fields.transaction_no && form.transaction_no !== fields.transaction_no)
       throw new Error('付款交易号不一致，请核对原单')
+    confirmed.value = false
     Object.assign(form, fields)
     parsed.value = '已识别 ' + Object.keys(fields).length + ' 项，请核对。粘贴的原文不会上传。'
   } catch (e) {
@@ -126,6 +151,7 @@ async function save() {
   saving.value = true
   error.value = ''
   try {
+    submitted.value = true
     const id = await bookAPI.save(
       'receipt',
       {
@@ -133,6 +159,8 @@ async function save() {
         platform: order.platform,
         currency: order.currency,
         previous: latest?.id,
+        expected_check: check?.revision ?? null,
+        confirm_delivery: canConfirm.value && confirmed.value,
         merchant_order: form.merchant_order,
         payment_state: form.payment_state,
         method: form.method || undefined,
@@ -156,7 +184,7 @@ async function save() {
 </script>
 
 <style scoped>
-.receipt label {
+.receipt label:not(.flex) {
   display: grid;
   gap: 6px;
   font-size: 13px;

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import OperationLog from '../OperationLog.vue'
-import { summary, type OperationEntry } from '../operationLog'
+import { diagnosticRow, displayValue, summary, type OperationEntry } from '../operationLog'
 const get = vi.hoisted(() => vi.fn())
 vi.mock('@/api/client', () => ({ apiClient: { get } }))
 const row: OperationEntry = {
@@ -39,5 +39,28 @@ describe('操作日志', () => {
   })
   it('按整单金额和真实次数显示查询日志', () => {
     expect(summary({ ...row, reason: '', info: { attempt: 2, quoted_total: 2009 } })).toContain('应付 ¥20.09 · 第 2 次')
+  })
+  it('同名的收货等待状态不会显示为待本人授权', () => {
+    const event = { ...row, reason: '', step: 'delivery_check', info: { before: 'waiting', after: 'applied', delivery_target: 6, quantity: 2 } }
+    expect(summary(event)).toBe('待核对付款 → 已核对入库 · 累计收货 6 份 · 新增 2 份')
+  })
+  it('授权错误显示定位码，字段仅显示类型名称', () => {
+    expect(displayValue('missing', ['account_id', 'refresh_token'])).toBe('账号标识、续期令牌')
+    expect(summary({ ...row, reason: 'request_failed', info: { error_code: 'OPENAI_OAUTH_SESSION_NOT_FOUND' } })).toContain('OPENAI_OAUTH_SESSION_NOT_FOUND')
+  })
+  it('扣费和是否实际收到分别显示', () => {
+    expect(summary({ ...row, step: 'phone_review', reason: 'timeout',
+      info: { billing: 'used', delivery_result: 'missing' } })).toBe('已扣费 · 未收到 · 等待超时')
+  })
+  it('仅在展开时显示本机关联资料，导出的历史事件不混入当前资料', async () => {
+    const local = { merchant_order: 'DEMO-ORDER', email: 'demo@example.invalid' }
+    get.mockResolvedValue({ data: [{ ...row, local }] })
+    const w = mount(OperationLog)
+    await flushPromises()
+    expect(w.text()).not.toContain('DEMO-ORDER')
+    await w.get('button[aria-expanded]').trigger('click')
+    expect(w.text()).toContain('DEMO-ORDER')
+    expect(diagnosticRow({ ...row, local })).toEqual(row)
+    w.unmount()
   })
 })

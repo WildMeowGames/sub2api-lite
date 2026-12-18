@@ -92,3 +92,21 @@ describe('useOpenAIOAuth.exchangeAuthCode', () => {
     )
   })
 })
+
+describe('授权过程留痕', () => {
+  it('同一次授权沿用追踪编号，重新生成链接时更换编号', async () => {
+    vi.mocked(adminAPI.accounts.generateAuthUrl).mockResolvedValue({
+      auth_url: 'https://example.invalid/?state=test', session_id: 'demo'
+    })
+    vi.mocked(adminAPI.accounts.exchangeCode).mockResolvedValue({ email: 'demo@example.invalid' })
+    const oauth = useOpenAIOAuth(() => ({ job: 19, account: 4 }))
+    await oauth.generateAuthUrl()
+    const trace = oauth.traceContext()
+    expect(trace).toMatchObject({ job: 19, account: 4 })
+    expect(vi.mocked(adminAPI.accounts.generateAuthUrl).mock.calls.at(-1)?.[2]).toEqual(trace)
+    await oauth.exchangeAuthCode('code', 'demo', 'test')
+    expect(vi.mocked(adminAPI.accounts.exchangeCode).mock.calls.at(-1)?.[2]).toEqual(trace)
+    await oauth.generateAuthUrl()
+    expect(oauth.traceContext().id).not.toBe(trace.id)
+  })
+})

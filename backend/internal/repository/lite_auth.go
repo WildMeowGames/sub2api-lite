@@ -20,23 +20,32 @@ func (r *accountRepository) ClaimRenewal(ctx context.Context) (j service.LiteRen
 		return j, err
 	}
 	err = db.QueryRowContext(ctx, `WITH next AS (
- SELECT id,status FROM lite_authorizations WHERE unit_id IS NULL AND
+ SELECT id,status,gen_random_uuid()::text AS trace FROM lite_authorizations WHERE unit_id IS NULL AND
  (status IN ('renew','verify') OR (status='checking' AND lease_until<now()))
  ORDER BY updated_at LIMIT 1 FOR UPDATE SKIP LOCKED
  )
  UPDATE lite_authorizations a SET status='checking',attempts=attempts+1,updated_at=now(),lease_until=now()+interval '3 minutes'
- FROM next n WHERE n.id=a.id RETURNING a.id,a.account_id,a.attempts,n.status='renew'`).Scan(&j.ID, &j.AccountID, &j.Attempt, &j.Renew)
+ FROM next n WHERE n.id=a.id AND set_config('lite.trace_id',n.trace,true) IS NOT NULL
+ RETURNING a.id,a.account_id,a.attempts,n.status='renew',n.status='checking',n.trace`).Scan(&j.ID, &j.AccountID, &j.Attempt, &j.Renew, &j.Recovered, &j.Trace)
 	if errors.Is(err, sql.ErrNoRows) {
 		return j, nil
 	}
 	return j, err
 }
 func (r *accountRepository) FinishRenewal(ctx context.Context, j service.LiteRenewal, status, reason string) error {
-	_, err := r.sql.ExecContext(ctx, `WITH change AS (
+	result, err := r.sql.ExecContext(ctx, `WITH change AS (
    UPDATE lite_authorizations SET status=$3,reason=$4,updated_at=now(),lease_until=NULL
-   WHERE id=$1 AND attempts=$2 AND status='checking' RETURNING account_id)
+   WHERE id=$1 AND attempts=$2 AND status='checking' AND set_config('lite.trace_id',$5,true) IS NOT NULL RETURNING account_id)
    INSERT INTO lite_account_events(account_id,kind,source,after_value,detail)
-   SELECT account_id,'reauth','system',$3,jsonb_build_object('reason',$4::text) FROM change`, j.ID, j.Attempt, status, reason)
+   SELECT account_id,'reauth','system',$3,jsonb_build_object('reason',$4::text,'job_id',$1::bigint) FROM change`, j.ID, j.Attempt, status, reason, j.Trace)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n == 0 {
+		service.RecordLiteActivity(r, service.LiteActivity{Trace: j.Trace, Scope: "authorization", Step: "save_job",
+			AccountID: j.AccountID, JobID: j.ID, Outcome: "attention", Reason: "stale_attempt", Info: service.LiteActivityInfo{Attempt: j.Attempt}})
+	}
 	return err
 }
 func (r *accountRepository) CaptureWeek(ctx context.Context) error {

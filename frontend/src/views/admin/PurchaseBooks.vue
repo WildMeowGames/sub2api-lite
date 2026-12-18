@@ -72,6 +72,7 @@
               <span v-if="r.payment_fee != null">含手续费 {{ r.payment_fee }} {{ r.currency }}</span>
               <span v-if="r.transaction_no">交易号 {{ r.transaction_no }}</span>
               <span v-if="r.delivered != null">交付 {{ r.delivered }}/{{ r.quantity ?? o.quantity }}</span>
+              <b v-if="books.delivery_checks?.[r.id]" class="text-primary-600">{{ deliveryLabel(books.delivery_checks[r.id]) }}</b>
               <span class="ml-auto text-gray-500">{{ dateTime(r.recorded_at) }} 保存</span>
             </template>
           </div>
@@ -346,7 +347,8 @@
             </thead>
             <tbody>
               <tr v-for="j in jobs" :key="j.id">
-                <td>#{{ j.id }} · {{ j.unit_id ? '库存授权' : '失效恢复' }}</td>
+                <td><a :href="'/usage?view=activity&job=' + j.id" target="_blank" rel="noopener"
+                  class="text-primary-600 hover:underline">#{{ j.id }} · 操作日志</a><small>{{ j.unit_id ? '库存授权' : '失效恢复' }}</small></td>
                 <td>
                   {{ owner(j.account_id)?.name || j.proposed_name
                   }}<small>{{ owner(j.account_id)?.email || unit(j.unit_id)?.label }}</small>
@@ -361,12 +363,18 @@
                       <button @click="edit = { action: 'spent_phone', job: j, hold: h }">已消耗</button>
                       <button @click="edit = { action: 'release_phone', job: j, hold: h }">未扣费</button>
                       <button
-                        v-if="h.state === 'reserved'"
                         @click="edit = { action: 'uncertain_phone', job: j, hold: h }"
                       >
-                        待核对
+                        {{ h.state === 'reserved' ? '待核对' : '补充核对' }}
                       </button>
                     </template>
+                    <details v-if="reviewsByHold.get(h.id)?.length" class="mt-1 text-xs text-gray-500">
+                      <summary class="cursor-pointer">{{ phoneDelivery[reviewsByHold.get(h.id)![0].delivery] }} · {{ reviewsByHold.get(h.id)?.length }} 次核对</summary>
+                      <p v-for="r in reviewsByHold.get(h.id)" :key="r.id" class="mt-1">
+                        {{ dateTime(r.occurred_at) }} · {{ names[r.billing] }} · {{ phoneDelivery[r.delivery] }} · {{ phoneReason[r.reason] }}
+                        <span v-if="r.service_ref" class="break-all"> · {{ r.service_ref }}</span>
+                      </p>
+                    </details>
                   </div>
                   <button
                     v-if="j.unit_id && j.status === 'waiting' && !hasHold(j.id)"
@@ -446,6 +454,7 @@
       v-if="edit?.action === 'receipt' && edit.order"
       :order="edit.order"
       :history="receipts(edit.order.id)"
+      :checks="books?.delivery_checks"
       @close="edit = undefined"
       @saved="saved"
     />
@@ -455,6 +464,7 @@
       v-if="creating"
       :show="true"
       :initial-name="creating.proposed_name"
+      :job-id="creating.id"
       @close="creating = undefined"
       @created="added"
     />
@@ -462,6 +472,7 @@
       v-if="reAuthAccount"
       :show="true"
       :account="reAuthAccount"
+      :job-id="reAuthJob"
       @close="reAuthAccount = null"
       @reauthorized="load()"
     />
@@ -474,6 +485,7 @@ import { useIntervalFn } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
 import {
   bookAPI,
+  phoneDelivery, phoneReason,
   cashCSV,
   dateTime,
   download,
@@ -492,7 +504,7 @@ import { nameMatcher } from '@/utils/nameSearch'
 import { useAppStore } from '@/stores/app'
 import BookAction from './BookAction.vue'
 import ReceiptForm from './ReceiptForm.vue'
-import { orderPhase, paymentLabels } from './receipt'
+import { deliveryLabel, orderPhase, paymentLabels } from './receipt'
 import MerchantQuality from './MerchantQuality.vue'
 import AccountReview from '@/components/account/AccountReview.vue'
 const CreateAccountModal = defineAsyncComponent(() => import('@/components/account/CreateAccountModal.vue'))
@@ -507,6 +519,7 @@ const books = ref<Books>(),
   edit = ref<Edit>(),
   review = ref<Owner>(),
   creating = ref<Job>(),
+  reAuthJob = ref<number>(),
   reAuthAccount = ref<Account | null>(null)
 const selected = ref<number[]>([])
 const search = ref(''),
@@ -541,6 +554,7 @@ function byId<T>(rows: T[], key: (row: T) => number) {
   }
   return groups
 }
+const reviewsByHold = computed(() => byId(books.value?.phone_reviews ?? [], r => r.hold_id))
 const receiptsByOrder = computed(() => byId(books.value?.receipts ?? [], (r) => r.order_id))
 const holdsByJob = computed(() => byId(books.value?.holds ?? [], (h) => h.job_id))
 const receipts = (id: number) => receiptsByOrder.value.get(id) || []
@@ -679,9 +693,12 @@ async function saved(id: number) {
     search.value = ''
     go('orders', id)
   }
-  if (action === 'receipt' && status.value === 'pending') status.value = 'review'
   if (action === 'pay' || action === 'deliver') status.value = ''
   await load()
+  if (action === 'receipt' && status.value) {
+    const updated = books.value?.orders.find(o => o.id === id)
+    if (updated) status.value = orderPhase(updated)
+  }
 }
 async function changeJob(action: string, j: Job) {
   try {
@@ -709,7 +726,9 @@ async function added(id?: number) {
 }
 async function reauth(j: Job) {
   try {
-    reAuthAccount.value = await adminAPI.accounts.getById(j.account_id)
+    const account = await adminAPI.accounts.getById(j.account_id)
+    reAuthJob.value = j.id
+    reAuthAccount.value = account
   } catch {
     app.showError('账号读取失败')
   }
