@@ -672,16 +672,12 @@ func (s *OpenAIGatewayService) hasIdentifiedOpenAIResponsePricing(ctx context.Co
 	return s.billingService.HasIdentifiedTokenPricing(model), false
 }
 
-// openAILongContextBillingGate returns the per-account long-context opt-in.
-// The flag is an OpenAI-only account setting, so other platforms (Grok) return
-// nil — "no per-account gate" — and are governed by the group toggle alone.
-// Returning a hardcoded false for them would veto the official model ladders
-// (e.g. the Grok >=200k 2x card) that no account setting can ever re-enable.
 func openAILongContextBillingGate(account *Account) *bool {
 	if account == nil || !account.IsOpenAI() {
 		return nil
 	}
-	enabled := account.IsOpenAILongContextBillingEnabled()
+	// Lite estimates OpenAI account costs at base rates.
+	enabled := false
 	return &enabled
 }
 

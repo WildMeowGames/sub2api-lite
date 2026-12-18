@@ -67,7 +67,6 @@ type DataAccount struct {
 	ProxyKey           *string        `json:"proxy_key,omitempty"`
 	Concurrency        int            `json:"concurrency"`
 	Priority           int            `json:"priority"`
-	RateMultiplier     *float64       `json:"rate_multiplier,omitempty"`
 	ExpiresAt          *int64         `json:"expires_at,omitempty"`
 	AutoPauseOnExpired *bool          `json:"auto_pause_on_expired,omitempty"`
 }
@@ -148,7 +147,6 @@ func (h *AccountHandler) ExportData(c *gin.Context) {
 
 			Concurrency:        acc.Concurrency,
 			Priority:           acc.Priority,
-			RateMultiplier:     acc.RateMultiplier,
 			ExpiresAt:          expiresAt,
 			AutoPauseOnExpired: &acc.AutoPauseOnExpired,
 		})
@@ -210,9 +208,8 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 			Credentials: item.Credentials,
 			Extra:       item.Extra,
 
-			Concurrency:    item.Concurrency,
-			Priority:       item.Priority,
-			RateMultiplier: item.RateMultiplier,
+			Concurrency: item.Concurrency,
+			Priority:    item.Priority,
 
 			ExpiresAt:          item.ExpiresAt,
 			AutoPauseOnExpired: item.AutoPauseOnExpired,
@@ -378,9 +375,6 @@ func validateDataAccount(item DataAccount) error {
 	case service.AccountTypeOAuth, service.AccountTypeAPIKey:
 	default:
 		return fmt.Errorf("account type is invalid: %s", item.Type)
-	}
-	if item.RateMultiplier != nil && *item.RateMultiplier < 0 {
-		return errors.New("rate_multiplier must be >= 0")
 	}
 	if item.Concurrency < 0 {
 		return errors.New("concurrency must be >= 0")

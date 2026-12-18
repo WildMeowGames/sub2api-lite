@@ -224,16 +224,16 @@ func TestLockAndMergeAccountProbeExtraCoalescesNullableOllamaGroupIdentity(t *te
 	account := mustCreateAccount(t, tx.Client(), &service.Account{
 		Name: "ordinary-openai-without-base-url", Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
 		Credentials: map[string]any{"api_key": "sk-no-base-url"},
-		Extra:       map[string]any{service.UpstreamBillingProbeEnabledExtraKey: true},
+		Extra:       map[string]any{"upstream_billing_probe_enabled": true},
 	})
 	loaded, err := newAccountRepositoryWithSQL(tx.Client(), tx, nil).GetByID(ctx, account.ID)
 	require.NoError(t, err)
 
-	merged, err := lockAndMergeAccountProbeExtra(ctx, tx.Client(), loaded, service.AccountBillingSettingsUpdate{})
+	merged, err := lockAndMergeAccountExtra(ctx, tx.Client(), loaded)
 
 	require.NoError(t, err, "a NULL Ollama eligibility expression must scan as false")
 	require.NotContains(t, merged, service.OllamaCloudUsageSessionExtraKey)
-	require.Equal(t, true, merged[service.UpstreamBillingProbeEnabledExtraKey])
+	require.Equal(t, true, merged["upstream_billing_probe_enabled"])
 }
 
 func TestOllamaCloudUsageGroupWritesAreAtomicAcrossPlatformsAndURLVariants(t *testing.T) {
@@ -479,7 +479,7 @@ func TestOllamaCloudUsageEligibilityExtendsToCNOpenAICompatPlatforms(t *testing.
 	// lockAndMerge 组身份守卫：CN 行凭证未变时必须保留 ollama 托管键。
 	kimiLoaded, err := repo.GetByID(ctx, kimi.ID)
 	require.NoError(t, err)
-	merged, err := lockAndMergeAccountProbeExtra(ctx, tx.Client(), kimiLoaded, service.AccountBillingSettingsUpdate{})
+	merged, err := lockAndMergeAccountExtra(ctx, tx.Client(), kimiLoaded)
 	require.NoError(t, err)
 	require.Equal(t, "cipher:cn-shared", merged[service.OllamaCloudUsageSessionExtraKey])
 	require.Equal(t, true, merged[service.OllamaCloudUsageAutoRefreshExtraKey])
@@ -514,9 +514,9 @@ func TestUpdateCredentialsPlainCNAPIKeyAccountCleanupIsSemanticallyEquivalent(t 
 		Name: "plain-kimi-apikey", Platform: service.PlatformKimi, Type: service.AccountTypeAPIKey,
 		Credentials: map[string]any{"api_key": "sk-moonshot", "base_url": "https://api.moonshot.cn"},
 		Extra: map[string]any{
-			service.UpstreamBillingProbeExtraKey:        map[string]any{"status": "ok"},
-			service.UpstreamBillingProbeEnabledExtraKey: true,
-			"custom_note": "keep-me",
+			"upstream_billing_probe":         map[string]any{"status": "ok"},
+			"upstream_billing_probe_enabled": true,
+			"custom_note":                    "keep-me",
 		},
 	})
 
@@ -526,9 +526,9 @@ func TestUpdateCredentialsPlainCNAPIKeyAccountCleanupIsSemanticallyEquivalent(t 
 
 	loaded, err := repo.GetByID(ctx, account.ID)
 	require.NoError(t, err)
-	require.NotContains(t, loaded.Extra, service.UpstreamBillingProbeExtraKey,
+	require.NotContains(t, loaded.Extra, "upstream_billing_probe",
 		"probe 快照仍必须被清理")
-	require.Equal(t, true, loaded.Extra[service.UpstreamBillingProbeEnabledExtraKey],
+	require.Equal(t, true, loaded.Extra["upstream_billing_probe_enabled"],
 		"探测开关键不受清理影响")
 	require.Equal(t, "keep-me", loaded.Extra["custom_note"], "其它 extra 键不得误伤")
 	require.NotContains(t, loaded.Extra, service.OllamaCloudUsageSessionExtraKey)
@@ -640,8 +640,8 @@ func TestUpdateCredentialsUnchangedCredentialsPreserveManagedExtra(t *testing.T)
 		Name: "openai-probe-unchanged", Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
 		Credentials: map[string]any{"api_key": "sk-probe", "base_url": "https://relay.example.com/v1"},
 		Extra: map[string]any{
-			service.UpstreamBillingProbeEnabledExtraKey: true,
-			service.UpstreamBillingProbeExtraKey:        map[string]any{"status": "ok"},
+			"upstream_billing_probe_enabled": true,
+			"upstream_billing_probe":         map[string]any{"status": "ok"},
 		},
 	})
 	require.NoError(t, repo.UpdateCredentials(ctx, probeAccount.ID, map[string]any{
@@ -649,7 +649,7 @@ func TestUpdateCredentialsUnchangedCredentialsPreserveManagedExtra(t *testing.T)
 	}))
 	probeLoaded, err := repo.GetByID(ctx, probeAccount.ID)
 	require.NoError(t, err)
-	require.Contains(t, probeLoaded.Extra, service.UpstreamBillingProbeExtraKey,
+	require.Contains(t, probeLoaded.Extra, "upstream_billing_probe",
 		"unchanged credentials must not clear the probe snapshot")
 
 	now := time.Now().UTC()
@@ -678,7 +678,7 @@ func TestUpdateCredentialsUnchangedCredentialsPreserveManagedExtra(t *testing.T)
 	}))
 	probeLoaded, err = repo.GetByID(ctx, probeAccount.ID)
 	require.NoError(t, err)
-	require.NotContains(t, probeLoaded.Extra, service.UpstreamBillingProbeExtraKey,
+	require.NotContains(t, probeLoaded.Extra, "upstream_billing_probe",
 		"changed credentials must keep clearing the probe snapshot")
 }
 

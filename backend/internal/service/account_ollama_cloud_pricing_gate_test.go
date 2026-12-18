@@ -39,7 +39,7 @@ func TestAccountServiceCreateOllamaCloudPricingGate(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("mapping目标含未定价名_400并列出该名", func(t *testing.T) {
-		repo := &upstreamBillingProbeAccountRepo{accounts: make(map[int64]*Account)}
+		repo := &managedAccountRepoStub{accounts: make(map[int64]*Account)}
 		svc := newOllamaGateAccountService(repo)
 		_, err := svc.Create(ctx, CreateAccountRequest{
 			Name:        "ollama-bad-mapping",
@@ -52,7 +52,7 @@ func TestAccountServiceCreateOllamaCloudPricingGate(t *testing.T) {
 	})
 
 	t.Run("空mapping且无清单_400", func(t *testing.T) {
-		repo := &upstreamBillingProbeAccountRepo{accounts: make(map[int64]*Account)}
+		repo := &managedAccountRepoStub{accounts: make(map[int64]*Account)}
 		svc := newOllamaGateAccountService(repo)
 		_, err := svc.Create(ctx, CreateAccountRequest{
 			Name:        "ollama-no-list",
@@ -66,7 +66,7 @@ func TestAccountServiceCreateOllamaCloudPricingGate(t *testing.T) {
 	})
 
 	t.Run("空mapping加已定价清单_通过", func(t *testing.T) {
-		repo := &upstreamBillingProbeAccountRepo{accounts: make(map[int64]*Account)}
+		repo := &managedAccountRepoStub{accounts: make(map[int64]*Account)}
 		svc := newOllamaGateAccountService(repo)
 		created, err := svc.Create(ctx, CreateAccountRequest{
 			Name:        "ollama-with-list",
@@ -83,7 +83,7 @@ func TestAccountServiceCreateOllamaCloudPricingGate(t *testing.T) {
 	})
 
 	t.Run("mapping目标全部已定价_通过", func(t *testing.T) {
-		repo := &upstreamBillingProbeAccountRepo{accounts: make(map[int64]*Account)}
+		repo := &managedAccountRepoStub{accounts: make(map[int64]*Account)}
 		svc := newOllamaGateAccountService(repo)
 		_, err := svc.Create(ctx, CreateAccountRequest{
 			Name:     "ollama-priced-mapping",
@@ -99,7 +99,7 @@ func TestAccountServiceCreateOllamaCloudPricingGate(t *testing.T) {
 
 	t.Run("非ollama平台不受影响_回归", func(t *testing.T) {
 		for _, platform := range []string{PlatformOpenAI, PlatformKimi, PlatformAnthropic} {
-			repo := &upstreamBillingProbeAccountRepo{accounts: make(map[int64]*Account)}
+			repo := &managedAccountRepoStub{accounts: make(map[int64]*Account)}
 			svc := newOllamaGateAccountService(repo)
 			created, err := svc.Create(ctx, CreateAccountRequest{
 				Name:        "legacy-" + platform,
@@ -116,9 +116,9 @@ func TestAccountServiceCreateOllamaCloudPricingGate(t *testing.T) {
 func TestAccountServiceUpdateOllamaCloudPricingGate(t *testing.T) {
 	ctx := context.Background()
 
-	newOllamaAccount := func(t *testing.T) (*upstreamBillingProbeAccountRepo, *AccountService, *Account) {
+	newOllamaAccount := func(t *testing.T) (*managedAccountRepoStub, *AccountService, *Account) {
 		t.Helper()
-		repo := &upstreamBillingProbeAccountRepo{accounts: make(map[int64]*Account)}
+		repo := &managedAccountRepoStub{accounts: make(map[int64]*Account)}
 		svc := newOllamaGateAccountService(repo)
 		created, err := svc.Create(ctx, CreateAccountRequest{
 			Name:     "ollama-update",
@@ -163,7 +163,7 @@ func TestAccountServiceUpdateOllamaCloudPricingGate(t *testing.T) {
 	})
 
 	t.Run("非ollama平台更新不受影响_回归", func(t *testing.T) {
-		repo := &upstreamBillingProbeAccountRepo{accounts: make(map[int64]*Account)}
+		repo := &managedAccountRepoStub{accounts: make(map[int64]*Account)}
 		svc := newOllamaGateAccountService(repo)
 		created, err := svc.Create(ctx, CreateAccountRequest{
 			Name:        "kimi-update",
@@ -183,7 +183,7 @@ func TestAccountServiceUpdateOllamaCloudPricingGate(t *testing.T) {
 // 生产 admin handler 实际走的保存路径（adminServiceImpl.CreateAccount/UpdateAccount）
 // 同样必须挂门禁——只测 AccountService 而 admin 路径漏挂，等于门禁空转。
 func TestAdminCreateAccountOllamaCloudPricingGate(t *testing.T) {
-	svc := &adminServiceImpl{accountRepo: &upstreamBillingProbeAccountRepo{accounts: make(map[int64]*Account)}, billingService: NewBillingService(&config.Config{}, nil)}
+	svc := &adminServiceImpl{accountRepo: &managedAccountRepoStub{accounts: make(map[int64]*Account)}, billingService: NewBillingService(&config.Config{}, nil)}
 	_, err := svc.CreateAccount(context.Background(), &CreateAccountInput{
 		Name:                 "ollama-admin-unpriced",
 		Platform:             PlatformOllamaCloud,
@@ -206,7 +206,7 @@ func TestAdminCreateAccountOllamaCloudPricingGate(t *testing.T) {
 }
 
 func TestAdminUpdateAccountOllamaCloudPricingGate(t *testing.T) {
-	repo := &upstreamBillingProbeAccountRepo{accounts: make(map[int64]*Account)}
+	repo := &managedAccountRepoStub{accounts: make(map[int64]*Account)}
 	svc := &adminServiceImpl{accountRepo: repo, billingService: NewBillingService(&config.Config{}, nil)}
 
 	created, err := svc.CreateAccount(context.Background(), &CreateAccountInput{
@@ -258,9 +258,9 @@ func TestOllamaCloudOutboundModelNames(t *testing.T) {
 func TestAccountServiceUpdateOllamaCloudPricingGateOnlyOnModelSetOrSchedulingChange(t *testing.T) {
 	ctx := context.Background()
 
-	seedLegacyAccount := func(t *testing.T) (*upstreamBillingProbeAccountRepo, *AccountService, *Account) {
+	seedLegacyAccount := func(t *testing.T) (*managedAccountRepoStub, *AccountService, *Account) {
 		t.Helper()
-		repo := &upstreamBillingProbeAccountRepo{accounts: make(map[int64]*Account)}
+		repo := &managedAccountRepoStub{accounts: make(map[int64]*Account)}
 		svc := newOllamaGateAccountService(repo)
 		// legacy 形态：无 model_mapping、无 allowed_models 清单。Create 路径有门禁，
 		// 直接经 repo 落库模拟迁移过来的存量账号。
@@ -328,7 +328,7 @@ func TestAccountServiceUpdateOllamaCloudPricingGateOnlyOnModelSetOrSchedulingCha
 	})
 
 	t.Run("非ollama平台行为不变_回归", func(t *testing.T) {
-		repo := &upstreamBillingProbeAccountRepo{accounts: make(map[int64]*Account)}
+		repo := &managedAccountRepoStub{accounts: make(map[int64]*Account)}
 		svc := newOllamaGateAccountService(repo)
 		created, err := svc.Create(ctx, CreateAccountRequest{
 			Name:        "kimi-legacy-update",
@@ -350,7 +350,7 @@ func TestAccountServiceUpdateOllamaCloudPricingGateOnlyOnModelSetOrSchedulingCha
 // 全对象 PUT 编辑会原样带回 credentials/extra，集合未变时不得重验锁死 legacy 账号。
 func TestAdminUpdateAccountOllamaCloudPricingGateOnlyOnModelSetOrSchedulingChange(t *testing.T) {
 	ctx := context.Background()
-	repo := &upstreamBillingProbeAccountRepo{accounts: make(map[int64]*Account)}
+	repo := &managedAccountRepoStub{accounts: make(map[int64]*Account)}
 	svc := &adminServiceImpl{accountRepo: repo, billingService: NewBillingService(&config.Config{}, nil)}
 
 	account := &Account{
@@ -406,16 +406,16 @@ type ollamaGateSchedulableCall struct {
 	schedulable bool
 }
 
-// ollamaGateAdminRepoStub 在 upstreamBillingProbeAccountRepo 之上补齐本组回归所需的
+// ollamaGateAdminRepoStub 在 managedAccountRepoStub 之上补齐本组回归所需的
 // 两个写入口：SetSchedulable（记录调用）与 CreateWithAccountGroups（复制路径的原子创建）。
 type ollamaGateAdminRepoStub struct {
-	*upstreamBillingProbeAccountRepo
+	*managedAccountRepoStub
 	schedulableCalls []ollamaGateSchedulableCall
 }
 
 func newOllamaGateAdminRepoStub() *ollamaGateAdminRepoStub {
 	return &ollamaGateAdminRepoStub{
-		upstreamBillingProbeAccountRepo: &upstreamBillingProbeAccountRepo{accounts: make(map[int64]*Account)},
+		managedAccountRepoStub: &managedAccountRepoStub{accounts: make(map[int64]*Account)},
 	}
 }
 

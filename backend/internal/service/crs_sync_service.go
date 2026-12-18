@@ -368,7 +368,7 @@ func (s *CRSSyncService) SyncFromCRS(ctx context.Context, input SyncFromCRSInput
 			extra = mergeMap(existing.Extra, extra)
 			credentials = mergeMap(existing.Credentials, credentials)
 		}
-		reconcileCRSUpstreamBillingProbeExtra(existing, PlatformAnthropic, targetType, credentials, extra)
+		reconcileCRSUsageExtra(existing, PlatformAnthropic, targetType, credentials, extra)
 
 		if existing == nil {
 			if !shouldCreateAccount(src.ID, selectedSet) {
@@ -504,7 +504,7 @@ func (s *CRSSyncService) SyncFromCRS(ctx context.Context, input SyncFromCRSInput
 			extra = mergeMap(existing.Extra, extra)
 			credentials = mergeMap(existing.Credentials, credentials)
 		}
-		reconcileCRSUpstreamBillingProbeExtra(existing, PlatformAnthropic, AccountTypeAPIKey, credentials, extra)
+		reconcileCRSUsageExtra(existing, PlatformAnthropic, AccountTypeAPIKey, credentials, extra)
 
 		if existing == nil {
 			if !shouldCreateAccount(src.ID, selectedSet) {
@@ -659,7 +659,7 @@ func (s *CRSSyncService) SyncFromCRS(ctx context.Context, input SyncFromCRSInput
 		if existing != nil {
 			credentials = mergeMap(existing.Credentials, credentials)
 		}
-		reconcileCRSUpstreamBillingProbeExtra(existing, PlatformOpenAI, AccountTypeOAuth, credentials, extra)
+		reconcileCRSUsageExtra(existing, PlatformOpenAI, AccountTypeOAuth, credentials, extra)
 
 		if existing == nil {
 			if !shouldCreateAccount(src.ID, selectedSet) {
@@ -815,7 +815,7 @@ func (s *CRSSyncService) SyncFromCRS(ctx context.Context, input SyncFromCRSInput
 		if !isCustomOpenAITierEndpoint(baseURL) || (!explicitTier && existing != nil && existing.GetCredential("base_url") != baseURL) {
 			delete(extra, OpenAIIgnoreDefaultServiceTierDowngradeExtraKey)
 		}
-		reconcileCRSUpstreamBillingProbeExtra(existing, PlatformOpenAI, AccountTypeAPIKey, credentials, extra)
+		reconcileCRSUsageExtra(existing, PlatformOpenAI, AccountTypeAPIKey, credentials, extra)
 
 		if existing == nil {
 			if !shouldCreateAccount(src.ID, selectedSet) {
@@ -945,7 +945,7 @@ func (s *CRSSyncService) SyncFromCRS(ctx context.Context, input SyncFromCRSInput
 			extra = mergeMap(existing.Extra, extra)
 			credentials = mergeMap(existing.Credentials, credentials)
 		}
-		reconcileCRSUpstreamBillingProbeExtra(existing, PlatformGemini, AccountTypeOAuth, credentials, extra)
+		reconcileCRSUsageExtra(existing, PlatformGemini, AccountTypeOAuth, credentials, extra)
 
 		if existing == nil {
 			if !shouldCreateAccount(src.ID, selectedSet) {
@@ -1075,7 +1075,7 @@ func (s *CRSSyncService) SyncFromCRS(ctx context.Context, input SyncFromCRSInput
 			extra = mergeMap(existing.Extra, extra)
 			credentials = mergeMap(existing.Credentials, credentials)
 		}
-		reconcileCRSUpstreamBillingProbeExtra(existing, PlatformGemini, AccountTypeAPIKey, credentials, extra)
+		reconcileCRSUsageExtra(existing, PlatformGemini, AccountTypeAPIKey, credentials, extra)
 
 		if existing == nil {
 			if !shouldCreateAccount(src.ID, selectedSet) {
@@ -1159,17 +1159,13 @@ func mergeMap(existing map[string]any, updates map[string]any) map[string]any {
 	return out
 }
 
-func reconcileCRSUpstreamBillingProbeExtra(
+func reconcileCRSUsageExtra(
 	existing *Account,
 	targetPlatform, targetType string,
 	targetCredentials map[string]any,
 	extra map[string]any,
 ) {
 	for _, key := range []string{
-		UpstreamBillingProbeEnabledExtraKey,
-		UpstreamBillingRateSyncEnabledExtraKey,
-		UpstreamBillingGroupSyncEnabledExtraKey,
-		UpstreamBillingProbeExtraKey,
 		OllamaCloudUsageSessionExtraKey,
 		OllamaCloudUsageAutoRefreshExtraKey,
 		OllamaCloudUsageSnapshotExtraKey,
@@ -1180,23 +1176,6 @@ func reconcileCRSUpstreamBillingProbeExtra(
 		return
 	}
 	target := &Account{Platform: targetPlatform, Type: targetType, Credentials: targetCredentials}
-	if IsUpstreamBillingProbeIdentity(targetPlatform, targetType) {
-		probeEnabled := false
-		if enabled, ok := existing.Extra[UpstreamBillingProbeEnabledExtraKey]; ok {
-			extra[UpstreamBillingProbeEnabledExtraKey] = enabled
-			probeEnabled, _ = enabled.(bool)
-		}
-		for _, key := range []string{UpstreamBillingRateSyncEnabledExtraKey, UpstreamBillingGroupSyncEnabledExtraKey} {
-			if enabled, ok := existing.Extra[key].(bool); ok {
-				extra[key] = enabled && probeEnabled
-			}
-		}
-		if reflect.DeepEqual(upstreamBillingProbeIdentity(existing), upstreamBillingProbeIdentity(target)) {
-			if snapshot, ok := existing.Extra[UpstreamBillingProbeExtraKey]; ok {
-				extra[UpstreamBillingProbeExtraKey] = snapshot
-			}
-		}
-	}
 	if IsOllamaCloudUsageAccount(existing) && IsOllamaCloudUsageAccount(target) &&
 		reflect.DeepEqual(ollamaCloudUsageIdentity(existing), ollamaCloudUsageIdentity(target)) {
 		if session, ok := existing.Extra[OllamaCloudUsageSessionExtraKey]; ok {
@@ -1212,11 +1191,7 @@ func reconcileCRSUpstreamBillingProbeExtra(
 }
 
 func mergeCRSOpenAIExtra(accountType string, existing, updates map[string]any) (map[string]any, error) {
-	merged, err := normalizeOpenAILongContextBillingExtra(PlatformOpenAI, mergeMap(existing, updates))
-	if err != nil {
-		return nil, err
-	}
-	return normalizeOpenAIIgnoreDefaultServiceTierDowngradeExtra(PlatformOpenAI, accountType, merged)
+	return normalizeOpenAIIgnoreDefaultServiceTierDowngradeExtra(PlatformOpenAI, accountType, accountSettingsExtra(mergeMap(existing, updates)))
 }
 
 func (s *CRSSyncService) mapOrCreateProxy(ctx context.Context, enabled bool, cached *[]Proxy, src *crsProxy, defaultName string) (*int64, error) {

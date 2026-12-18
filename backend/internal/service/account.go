@@ -35,17 +35,15 @@ type Account struct {
 	ProxyFallbackOriginName *string // 仅展示用
 	Concurrency             int
 	Priority                int
-	// RateMultiplier 账号计费倍率（>=0，允许 0 表示该账号计费为 0）。
-	// 使用指针用于兼容旧版本调度缓存（Redis）中缺字段的情况：nil 表示按 1.0 处理。
-	RateMultiplier     *float64
-	LoadFactor         *int // 调度负载因子；nil 表示使用 Concurrency
-	Status             string
-	ErrorMessage       string
-	LastUsedAt         *time.Time
-	ExpiresAt          *time.Time
-	AutoPauseOnExpired bool
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
+	RateMultiplier          *float64
+	LoadFactor              *int // 调度负载因子；nil 表示使用 Concurrency
+	Status                  string
+	ErrorMessage            string
+	LastUsedAt              *time.Time
+	ExpiresAt               *time.Time
+	AutoPauseOnExpired      bool
+	CreatedAt               time.Time
+	UpdatedAt               time.Time
 
 	Schedulable bool
 
@@ -194,18 +192,9 @@ func (a *Account) IsSyntheticUITest() bool {
 	return ok && enabled
 }
 
-// BillingRateMultiplier 返回账号计费倍率。
-// - nil 表示未配置/旧缓存缺字段，按 1.0 处理
-// - 允许 0，表示该账号计费为 0
-// - 负数属于非法数据，出于安全考虑按 1.0 处理
-func (a *Account) BillingRateMultiplier() float64 {
-	if a == nil || a.RateMultiplier == nil {
-		return 1.0
-	}
-	if *a.RateMultiplier < 0 {
-		return 1.0
-	}
-	return *a.RateMultiplier
+// Lite uses the base price for every account.
+func (*Account) BillingRateMultiplier() float64 {
+	return 1
 }
 
 // Only an explicit choice of fixed mode enables the saved numeric limit.
@@ -1595,14 +1584,6 @@ func (a *Account) SupportsAccountQuota() bool {
 
 func (a *Account) IsOpenAI() bool {
 	return a.Platform == PlatformOpenAI
-}
-
-func (a *Account) IsOpenAILongContextBillingEnabled() bool {
-	if a == nil || !a.IsOpenAI() || a.Extra == nil {
-		return false
-	}
-	enabled, ok := a.Extra[openAILongContextBillingEnabledKey].(bool)
-	return ok && enabled
 }
 
 // IsOpenAIIgnoreDefaultServiceTierDowngradeEnabled reports whether an OpenAI

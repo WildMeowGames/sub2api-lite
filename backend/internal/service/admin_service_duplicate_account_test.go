@@ -141,9 +141,9 @@ func TestDuplicateAccountCopiesConfigurationAndResetsRuntimeState(t *testing.T) 
 		SessionWindowEnd:        &sessionWindowEnd,
 		SessionWindowStatus:     "active",
 	}
-	source.Extra[UpstreamBillingProbeEnabledExtraKey] = true
-	source.Extra[UpstreamBillingRateSyncEnabledExtraKey] = true
-	source.Extra[UpstreamBillingProbeExtraKey] = map[string]any{"status": "ok"}
+	source.Extra["upstream_billing_probe_enabled"] = true
+	source.Extra["upstream_billing_rate_sync_enabled"] = true
+	source.Extra["upstream_billing_probe"] = map[string]any{"status": "ok"}
 	require.NoError(t, repo.Create(ctx, source))
 
 	duplicate, err := svc.DuplicateAccount(ctx, source.ID, "admin:1", "")
@@ -164,12 +164,12 @@ func TestDuplicateAccountCopiesConfigurationAndResetsRuntimeState(t *testing.T) 
 		"quota_limit":    float64(1000),
 		"codex_cli_only": true,
 	}, duplicate.Extra)
-	require.NotContains(t, duplicate.Extra, UpstreamBillingRateSyncEnabledExtraKey)
+	require.NotContains(t, duplicate.Extra, "upstream_billing_rate_sync_enabled")
 	require.NotNil(t, duplicate.ExpiresAt)
 	require.True(t, source.ExpiresAt.Equal(*duplicate.ExpiresAt))
 	require.Equal(t, source.Notes, duplicate.Notes)
 	require.Equal(t, source.ProxyFallbackOriginID, duplicate.ProxyID)
-	require.Equal(t, source.RateMultiplier, duplicate.RateMultiplier)
+	require.Equal(t, 1.0, duplicate.BillingRateMultiplier())
 	require.Equal(t, source.LoadFactor, duplicate.LoadFactor)
 	require.Equal(t, source.GroupIDs, repo.groupsOf[duplicate.ID])
 	require.Equal(t, []AccountGroup{

@@ -43,7 +43,7 @@ func profitSlotTestAccount(id int64, rate float64) *service.Account {
 		RateMultiplier: &rate,
 		Extra: map[string]any{
 			"upstream_billing_probe": map[string]any{
-				"status":      service.UpstreamBillingProbeStatusOK,
+				"status":      "ok",
 				"received_at": now.Add(-time.Minute),
 				"fresh_until": now.Add(30 * time.Minute),
 				"data": map[string]any{

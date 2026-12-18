@@ -108,9 +108,6 @@ func (s *adminServiceImpl) ScopedAdminCreateCodex(ctx context.Context, input *Cr
 			return nil, infraerrors.Forbidden("SCOPED_CODEX_GROUP", "目标分组未授权")
 		}
 	}
-	if input.RateMultiplier != nil && *input.RateMultiplier != 1 {
-		return nil, infraerrors.Forbidden("SCOPED_CODEX_RATE", "受限导入不能修改计费倍率")
-	}
 	safe := *input
 	safe.SkipDefaultGroupBind = true
 	return s.scopedAdminCreateTransaction(ctx, &safe)
@@ -146,11 +143,6 @@ func (s *adminServiceImpl) ScopedAdminUpdateCodex(ctx context.Context, id int64,
 			}
 			safe.GroupIDs = &groups
 		}
-		// 客户端常附带默认倍率；只接受与现值相同的值，绝不借导入改价。
-		if safe.RateMultiplier != nil && *safe.RateMultiplier != current.BillingRateMultiplier() {
-			return nil, infraerrors.Forbidden("SCOPED_CODEX_RATE", "受限导入不能修改计费倍率")
-		}
-		safe.RateMultiplier = nil
 		if err := prepare(current, &safe); err != nil {
 			return nil, err
 		}

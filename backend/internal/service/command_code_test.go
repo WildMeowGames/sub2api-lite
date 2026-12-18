@@ -170,7 +170,3 @@ func TestAccountTestService_ByInboundProviderSkipsMissingNativeEndpoints(t *test
 }
 
 // 官方主机不做上游计费探测：中转站的计费接口在官方 API 上不存在，只会把 Key 发往官方主机。
-func TestCommandCodeOfficialHostSkipsUpstreamBillingProbe(t *testing.T) {
-	require.True(t, upstreamBillingProbeTargetIsOfficialAPI(DefaultCommandCodeBaseURL))
-	require.True(t, upstreamBillingProbeTargetIsOfficialAPI(DefaultCommandCodeAnthropicBaseURL))
-}

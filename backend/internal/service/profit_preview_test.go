@@ -13,15 +13,15 @@ func TestPreviewProfitAdmissionUsesAccountRatesAndPreinitializesModels(t *testin
 	group.Name = "VIP-preview"
 
 	cheap := profitControlTestAccountWithRate(
-		upstreamCostTestAccount(1, UpstreamBillingProbeStatusOK, 1.0, now.Add(-3*time.Hour), 30*time.Minute),
+		upstreamCostTestAccount(1, "ok", 1.0, now.Add(-3*time.Hour), 30*time.Minute),
 		0.5,
 	)
 	cheap.Name = "cheap"
-	cheap.Extra[UpstreamBillingRateSyncEnabledExtraKey] = true
+	cheap.Extra["upstream_billing_rate_sync_enabled"] = true
 	cheap.Credentials = map[string]any{"model_mapping": map[string]any{"gpt-sol": "gpt-sol"}}
 
 	boundary := profitControlTestAccountWithRate(
-		upstreamCostTestAccount(2, UpstreamBillingProbeStatusOK, 0.8, now.Add(-time.Minute), 30*time.Minute),
+		upstreamCostTestAccount(2, "ok", 0.8, now.Add(-time.Minute), 30*time.Minute),
 		0.8,
 	)
 	boundary.Name = "boundary"
@@ -31,7 +31,7 @@ func TestPreviewProfitAdmissionUsesAccountRatesAndPreinitializesModels(t *testin
 	}}
 
 	expensive := profitControlTestAccountWithRate(
-		upstreamCostTestAccount(3, UpstreamBillingProbeStatusOK, 0.2, now.Add(-time.Minute), 30*time.Minute),
+		upstreamCostTestAccount(3, "ok", 0.2, now.Add(-time.Minute), 30*time.Minute),
 		1.0,
 	)
 	expensive.Name = "expensive"
@@ -58,19 +58,13 @@ func TestPreviewProfitAdmissionUsesAccountRatesAndPreinitializesModels(t *testin
 	for _, verdict := range report.Verdicts {
 		byID[verdict.AccountID] = verdict
 	}
-	require.Equal(t, ProfitPreviewClassAdmitted, byID[cheap.ID].Class)
-	require.Equal(t, ProfitPreviewRateSourceUpstreamProbe, byID[cheap.ID].RateSource)
-	require.Contains(t, byID[cheap.ID].Warnings, ProfitPreviewWarningProbeStale)
-	require.True(t, byID[cheap.ID].RejectedUnderMinD)
-
-	require.Equal(t, ProfitPreviewClassAdmitted, byID[boundary.ID].Class, "U == 阈值按 epsilon 语义准入")
-	require.Equal(t, ProfitPreviewClassRejectedThreshold, byID[expensive.ID].Class)
-	require.Contains(t, byID[expensive.ID].Warnings, ProfitPreviewWarningManualRateOne)
-	require.Equal(t, ProfitPreviewClassRejectedInvalidRate, byID[invalid.ID].Class)
-
-	require.Equal(t, 2, report.RemainingByModel["gpt-sol"])
-	require.Equal(t, 1, report.RemainingByModel["gpt-luna"])
-	require.Equal(t, 0, report.RemainingByModel["gpt-no-account"])
+	for _, item := range byID {
+		require.Equal(t, ProfitPreviewClassRejectedThreshold, item.Class)
+		require.Equal(t, ProfitPreviewRateSourceBase, item.RateSource)
+		require.Equal(t, 1.0, *item.AccountRate)
+	}
+	require.Zero(t, report.RemainingByModel["gpt-sol"])
+	require.Zero(t, report.RemainingByModel["gpt-luna"])
 	_, present := report.RemainingByModel["gpt-no-account"]
 	require.True(t, present, "全部账号均不支持时也必须显式保留 0，供 CLI 发出警告")
 }
@@ -83,11 +77,11 @@ func TestPreviewProfitAdmissionAssumeEnabled(t *testing.T) {
 	group.ProfitControlEnabled = false
 
 	cheapAccount := profitControlTestAccountWithRate(
-		upstreamCostTestAccount(1, UpstreamBillingProbeStatusOK, 0.9, now.Add(-time.Minute), 30*time.Minute),
+		upstreamCostTestAccount(1, "ok", 0.9, now.Add(-time.Minute), 30*time.Minute),
 		0.2,
 	)
 	expensiveAccount := profitControlTestAccountWithRate(
-		upstreamCostTestAccount(2, UpstreamBillingProbeStatusOK, 0.2, now.Add(-time.Minute), 30*time.Minute),
+		upstreamCostTestAccount(2, "ok", 0.2, now.Add(-time.Minute), 30*time.Minute),
 		0.9,
 	)
 
@@ -113,10 +107,8 @@ func TestPreviewProfitAdmissionAssumeEnabled(t *testing.T) {
 	for _, verdict := range withAssume.Verdicts {
 		byID[verdict.AccountID] = verdict
 	}
-	require.Equal(t, ProfitPreviewClassAdmitted, byID[cheapAccount.ID].Class,
-		"账号倍率 0.2 <= 阈值 0.5，探测快照的高倍率不参与准入判断")
-	require.Equal(t, ProfitPreviewClassRejectedThreshold, byID[expensiveAccount.ID].Class,
-		"账号倍率 0.9 > 阈值 0.5，探测快照的低倍率不能替代账号倍率")
+	require.Equal(t, ProfitPreviewClassRejectedThreshold, byID[cheapAccount.ID].Class)
+	require.Equal(t, ProfitPreviewClassRejectedThreshold, byID[expensiveAccount.ID].Class)
 }
 
 func TestPreviewProfitAdmissionSupportsFivePlatforms(t *testing.T) {

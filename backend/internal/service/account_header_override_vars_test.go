@@ -341,8 +341,8 @@ func TestAnthropicUpstreamBuildersReportIdentity(t *testing.T) {
 }
 
 func TestAdminUpdateAccountRejectsVariablesOnNonAPIKeyAccounts(t *testing.T) {
-	newRepo := func(accountType string) *upstreamBillingProbeAccountRepo {
-		return &upstreamBillingProbeAccountRepo{accounts: map[int64]*Account{
+	newRepo := func(accountType string) *managedAccountRepoStub {
+		return &managedAccountRepoStub{accounts: map[int64]*Account{
 			301: {
 				ID:       301,
 				Name:     "grok",

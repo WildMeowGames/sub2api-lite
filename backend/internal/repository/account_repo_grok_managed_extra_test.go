@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestLockAndMergeAccountProbeExtraKeepsLatestGrokManagedKeys(t *testing.T) {
+func TestLockAndMergeAccountExtraKeepsLatestGrokManagedKeys(t *testing.T) {
 	freshModels := []byte(`{"fetched_at":"2026-10-25T12:00:00Z","models":["fresh-model"]}`)
 	freshMetadata := []byte(`{"models":{"fresh-model":{"id":"fresh-model"}}}`)
 	failedModels := []byte(`{"fetched_at":"2026-10-25T12:00:00Z","last_attempt":{"error_code":"transport","finished_at":"2026-10-25T13:00:01Z","started_at":"2026-10-25T13:00:00Z","status":"failed"},"models":["fresh-model"]}`)
@@ -137,13 +137,7 @@ func TestLockAndMergeAccountProbeExtraKeepsLatestGrokManagedKeys(t *testing.T) {
 			require.NoError(t, err)
 			mock.ExpectQuery(`(?s)`+regexp.QuoteMeta("SELECT")+`.*`+regexp.QuoteMeta("FOR NO KEY UPDATE")).
 				WithArgs(int64(41), service.PlatformGrok, tt.accountType, string(credentials), nil).
-				WillReturnRows(sqlmock.NewRows([]string{
-					"identity_unchanged", "ollama_group_unchanged", "ollama_proxy_unchanged",
-					"enabled", "rate_sync_enabled", "snapshot",
-					"ollama_session", "ollama_auto", "ollama_snapshot",
-					"opencode_group_unchanged", "opencode_auto", "opencode_snapshot",
-					"grok_observed_models", "upstream_model_metadata", "group_sync_enabled", "privacy_mode", "training_allowed",
-				}).AddRow(false, false, true, nil, nil, nil, nil, nil, nil, false, nil, nil, tt.databaseModels, tt.databaseMetadata, nil, nil, nil))
+				WillReturnRows(sqlmock.NewRows(openCodeGoMergeMockColumns()).AddRow(false, true, nil, nil, nil, false, nil, nil, tt.databaseModels, tt.databaseMetadata, nil, nil))
 
 			account := &service.Account{
 				ID:          41,
@@ -152,7 +146,7 @@ func TestLockAndMergeAccountProbeExtraKeepsLatestGrokManagedKeys(t *testing.T) {
 				Credentials: tt.credentials,
 				Extra:       tt.inputExtra,
 			}
-			got, err := lockAndMergeAccountProbeExtra(context.Background(), client, account, service.AccountBillingSettingsUpdate{})
+			got, err := lockAndMergeAccountExtra(context.Background(), client, account)
 			require.NoError(t, err)
 			require.Equal(t, "from-form", got["note"])
 			if tt.wantModels == nil {

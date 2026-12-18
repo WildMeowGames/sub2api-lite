@@ -14,10 +14,10 @@ func TestAccount_BillingRateMultiplier_DefaultsToOneWhenNil(t *testing.T) {
 	require.Equal(t, 1.0, a.BillingRateMultiplier())
 }
 
-func TestAccount_BillingRateMultiplier_AllowsZero(t *testing.T) {
+func TestAccount_BillingRateMultiplier_IgnoresZero(t *testing.T) {
 	v := 0.0
 	a := Account{RateMultiplier: &v}
-	require.Equal(t, 0.0, a.BillingRateMultiplier())
+	require.Equal(t, 1.0, a.BillingRateMultiplier())
 }
 
 func TestAccount_BillingRateMultiplier_NegativeFallsBackToOne(t *testing.T) {

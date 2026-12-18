@@ -1122,7 +1122,7 @@ func swapInOpenAILadderCatalog(t *testing.T, svc *OpenAIGatewayService) {
 	svc.billingService = NewBillingService(cfg, newStubPricingServiceFromJSON(t, openAILadderCatalogJSON))
 }
 
-func TestOpenAIGatewayServiceRecordUsage_Gpt54LongContextBillingEnabledPerAccount(t *testing.T) {
+func TestOpenAIGatewayServiceRecordUsage_Gpt54LongContextIgnoresAccountBillingOptIn(t *testing.T) {
 	usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
 	userRepo := &openAIRecordUsageUserRepoStub{}
 	subRepo := &openAIRecordUsageSubRepoStub{}
@@ -1139,7 +1139,7 @@ func TestOpenAIGatewayServiceRecordUsage_Gpt54LongContextBillingEnabledPerAccoun
 			Model:    "gpt-5.4-2026-03-05",
 			Duration: time.Second,
 		},
-		APIKey: openAIRecordUsageAPIKeyWithGroup(svc, 1015, true),
+		APIKey: openAIRecordUsageAPIKeyWithGroup(svc, 1015, false),
 		User:   &User{ID: 2015},
 		Account: &Account{
 			ID:       3015,
@@ -1151,16 +1151,16 @@ func TestOpenAIGatewayServiceRecordUsage_Gpt54LongContextBillingEnabledPerAccoun
 	require.NoError(t, err)
 	require.NotNil(t, usageRepo.lastLog)
 
-	expectedInput := 300000 * 2.5e-6 * 2.0
-	expectedOutput := 2000 * 15e-6 * 1.5
+	expectedInput := 300000 * 2.5e-6
+	expectedOutput := 2000 * 15e-6
 	require.InDelta(t, expectedInput, usageRepo.lastLog.InputCost, 1e-10)
 	require.InDelta(t, expectedOutput, usageRepo.lastLog.OutputCost, 1e-10)
 	require.InDelta(t, expectedInput+expectedOutput, usageRepo.lastLog.TotalCost, 1e-10)
 	require.InDelta(t, (expectedInput+expectedOutput)*1.1, usageRepo.lastLog.ActualCost, 1e-10)
-	require.True(t, usageRepo.lastLog.LongContextBillingApplied)
+	require.False(t, usageRepo.lastLog.LongContextBillingApplied)
 }
 
-func TestOpenAIGatewayServiceRecordUsage_GroupOrAccountLongContextAllows(t *testing.T) {
+func TestOpenAIGatewayServiceRecordUsage_OnlyGroupEnablesLongContext(t *testing.T) {
 	tokens := OpenAIUsage{InputTokens: 300000, OutputTokens: 2000}
 	baseInput := 300000 * 2.5e-6
 	baseOutput := 2000 * 15e-6
@@ -1195,9 +1195,9 @@ func TestOpenAIGatewayServiceRecordUsage_GroupOrAccountLongContextAllows(t *test
 			},
 		})
 		require.NoError(t, err)
-		require.True(t, usageRepo.lastLog.LongContextBillingApplied)
-		require.InDelta(t, baseInput*2, usageRepo.lastLog.InputCost, 1e-10)
-		require.InDelta(t, baseOutput*1.5, usageRepo.lastLog.OutputCost, 1e-10)
+		require.False(t, usageRepo.lastLog.LongContextBillingApplied)
+		require.InDelta(t, baseInput, usageRepo.lastLog.InputCost, 1e-10)
+		require.InDelta(t, baseOutput, usageRepo.lastLog.OutputCost, 1e-10)
 	})
 
 	t.Run("group on account on", func(t *testing.T) {
@@ -1272,7 +1272,7 @@ func TestOpenAIGatewayServiceRecordUsage_GrokLongContextFollowsGroupToggleOnly(t
 	})
 }
 
-func TestOpenAIGatewayServiceRecordUsage_SparkShadowUsesCurrentParentBillingSetting(t *testing.T) {
+func TestOpenAIGatewayServiceRecordUsage_SparkShadowIgnoresRemovedBillingOptions(t *testing.T) {
 	tests := []struct {
 		name          string
 		parentEnabled bool
@@ -1323,7 +1323,7 @@ func TestOpenAIGatewayServiceRecordUsage_SparkShadowUsesCurrentParentBillingSett
 
 			require.NoError(t, err)
 			require.Equal(t, 1, accountRepo.calls)
-			require.Equal(t, tt.parentEnabled, usageRepo.lastLog.LongContextBillingApplied)
+			require.False(t, usageRepo.lastLog.LongContextBillingApplied)
 		})
 	}
 }

@@ -11,14 +11,7 @@ import (
 )
 
 const (
-	ProfitPreviewRateSourceManual        = "manual"
-	ProfitPreviewRateSourceUpstreamProbe = "upstream_probe_sync"
-
-	ProfitPreviewWarningProbeMissing     = "probe_snapshot_missing"
-	ProfitPreviewWarningProbeStale       = "probe_snapshot_stale"
-	ProfitPreviewWarningProbeFailed      = "probe_failed"
-	ProfitPreviewWarningProbeUnsupported = "probe_unsupported"
-	ProfitPreviewWarningManualRateOne    = "manual_rate_1_suspected_unmaintained"
+	ProfitPreviewRateSourceBase = "base"
 )
 
 // ProfitPreviewGroupInput 是一个分组的预演输入。
@@ -126,7 +119,7 @@ func PreviewProfitAdmission(inputs []ProfitPreviewGroupInput, evalAt time.Time) 
 			if account == nil {
 				continue
 			}
-			verdict := previewAccountProfitAdmission(account, effectiveGate, thresholdDefault, thresholdMinD, evalAt)
+			verdict := previewAccountProfitAdmission(account, effectiveGate, thresholdDefault, thresholdMinD)
 			admittedDefault := verdict.Class == ProfitPreviewClassAdmitted
 			admittedMinD := admittedDefault && !verdict.RejectedUnderMinD
 			for _, model := range in.Models {
@@ -155,57 +148,23 @@ func previewAccountProfitAdmission(
 	effectiveGate bool,
 	thresholdDefault float64,
 	thresholdMinD float64,
-	evalAt time.Time,
 ) ProfitPreviewAccountVerdict {
 	verdict := ProfitPreviewAccountVerdict{
 		AccountID:  account.ID,
 		Name:       account.Name,
 		Platform:   account.Platform,
-		RateSource: ProfitPreviewRateSourceManual,
+		RateSource: ProfitPreviewRateSourceBase,
 	}
-	if enabled, _ := account.Extra[UpstreamBillingRateSyncEnabledExtraKey].(bool); enabled {
-		verdict.RateSource = ProfitPreviewRateSourceUpstreamProbe
-		verdict.Warnings = append(verdict.Warnings, profitPreviewProbeWarnings(account, evalAt)...)
-	} else if account.RateMultiplier != nil && *account.RateMultiplier == 1 {
-		verdict.Warnings = append(verdict.Warnings, ProfitPreviewWarningManualRateOne)
-	}
-
-	validRate := account.RateMultiplier != nil &&
-		!math.IsNaN(*account.RateMultiplier) &&
-		!math.IsInf(*account.RateMultiplier, 0) &&
-		*account.RateMultiplier >= 0
-	if validRate {
-		rate := *account.RateMultiplier
-		verdict.AccountRate = &rate
-	}
+	rate := account.BillingRateMultiplier()
+	verdict.AccountRate = &rate
 	switch {
 	case !effectiveGate:
 		verdict.Class = ProfitPreviewClassAdmitted
-	case !validRate:
-		verdict.Class = ProfitPreviewClassRejectedInvalidRate
-	case profitControlOverThreshold(*account.RateMultiplier, thresholdDefault):
+	case profitControlOverThreshold(rate, thresholdDefault):
 		verdict.Class = ProfitPreviewClassRejectedThreshold
 	default:
 		verdict.Class = ProfitPreviewClassAdmitted
-		verdict.RejectedUnderMinD = profitControlOverThreshold(*account.RateMultiplier, thresholdMinD)
+		verdict.RejectedUnderMinD = profitControlOverThreshold(rate, thresholdMinD)
 	}
 	return verdict
-}
-
-func profitPreviewProbeWarnings(account *Account, evalAt time.Time) []string {
-	snapshot := decodeUpstreamBillingProbeSnapshot(account.Extra)
-	if snapshot == nil {
-		return []string{ProfitPreviewWarningProbeMissing}
-	}
-	switch snapshot.Status {
-	case UpstreamBillingProbeStatusFailed:
-		return []string{ProfitPreviewWarningProbeFailed}
-	case UpstreamBillingProbeStatusUnsupported:
-		return []string{ProfitPreviewWarningProbeUnsupported}
-	case UpstreamBillingProbeStatusOK:
-		if snapshot.FreshUntil == nil || !evalAt.Before(*snapshot.FreshUntil) {
-			return []string{ProfitPreviewWarningProbeStale}
-		}
-	}
-	return nil
 }

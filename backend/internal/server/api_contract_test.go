@@ -676,10 +676,10 @@ func (s *stubAccountRepo) Update(ctx context.Context, account *service.Account) 
 	return errors.New("not implemented")
 }
 
-func (s *stubAccountRepo) UpdateWithAccountBillingSettings(
+func (s *stubAccountRepo) UpdateSelectedFields(
 	ctx context.Context,
 	account *service.Account,
-	settings service.AccountBillingSettingsUpdate,
+	settings service.AccountEditFields,
 ) error {
 	return errors.New("not implemented")
 }

@@ -136,16 +136,12 @@ type AccountDuplicateRepository interface {
 	CreateWithAccountGroups(ctx context.Context, account *Account, groups []AccountGroup) error
 }
 
-// AccountBillingSettingsUpdate carries explicit edits to fields shared with the billing probe.
-// Omitted fields retain the values in the locked row.
-type AccountBillingSettingsUpdate struct {
-	ProbeEnabled, RateSyncEnabled, GroupSyncEnabled *bool
-	RateMultiplier                                  *float64
-	SetName, SetNotes                               bool
+type AccountEditFields struct {
+	SetName, SetNotes bool
 }
 
-type AccountBillingSettingsRepository interface {
-	UpdateWithAccountBillingSettings(context.Context, *Account, AccountBillingSettingsUpdate) error
+type AccountEditRepository interface {
+	UpdateSelectedFields(context.Context, *Account, AccountEditFields) error
 }
 
 // AdminAccountRepository makes the account-duplication write capability an explicit
@@ -153,23 +149,21 @@ type AccountBillingSettingsRepository interface {
 type AdminAccountRepository interface {
 	AccountRepository
 	AccountDuplicateRepository
-	AccountBillingSettingsRepository
+	AccountEditRepository
 }
 
 // AccountBulkUpdate describes the fields that can be updated in a bulk operation.
 // Nil pointers mean "do not change".
 type AccountBulkUpdate struct {
-	Name           *string
-	ProxyID        *int64
-	Concurrency    *int
-	Priority       *int
-	RateMultiplier *float64
-	LoadFactor     *int
-	Status         *string
-	Schedulable    *bool
-	Credentials    map[string]any
-	Extra          map[string]any
-	ProbeEnabled   *bool
+	Name        *string
+	ProxyID     *int64
+	Concurrency *int
+	Priority    *int
+	LoadFactor  *int
+	Status      *string
+	Schedulable *bool
+	Credentials map[string]any
+	Extra       map[string]any
 	// EnsureCodexFingerprintSeed asks the repository to atomically preserve an
 	// existing valid Codex fingerprint seed or create one for eligible rows.
 	EnsureCodexFingerprintSeed bool
