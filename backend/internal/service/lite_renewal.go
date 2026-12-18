@@ -71,11 +71,15 @@ func (s *AccountUsageService) runRenewals(ctx context.Context) {
 		if time.Now().After(nextCapture) {
 			if err := r.CaptureWeek(ctx); err != nil && ctx.Err() == nil {
 				slog.Warn("week observation deferred")
+				RecordLiteActivity(r, LiteActivity{Scope: "analysis", Step: "week_capture", Outcome: "failed", Reason: "storage"})
 			}
 			nextCapture = time.Now().Add(10 * time.Minute)
 		}
 		job, err := r.ClaimRenewal(ctx)
 		if err != nil || job.ID == 0 {
+			if err != nil && ctx.Err() == nil {
+				RecordLiteActivity(r, LiteActivity{Scope: "authorization", Step: "claim_job", Outcome: "failed", Reason: "storage"})
+			}
 			timer.Reset(15 * time.Second)
 			continue
 		}
@@ -85,6 +89,7 @@ func (s *AccountUsageService) runRenewals(ctx context.Context) {
 		}
 		if err := r.FinishRenewal(ctx, job, state, reason); err != nil {
 			slog.Warn("renewal outcome deferred", "job", job.ID)
+			RecordLiteActivity(r, LiteActivity{Scope: "authorization", Step: "save_job", AccountID: job.AccountID, JobID: job.ID, Outcome: "failed", Reason: "storage", Info: LiteActivityInfo{Attempt: job.Attempt}})
 		}
 		timer.Reset(time.Second)
 	}

@@ -202,11 +202,28 @@ func (s *AccountTestService) AudioRepository() (AccountAudioRepository, error) {
 }
 
 func (s *AccountTestService) CheckAudio(ctx context.Context, id int64, scan *AudioScan) (AudioResult, error) {
+	start := time.Now()
+	skipped := "storage"
+	defer func() {
+		if skipped == "" || s == nil {
+			return
+		}
+		src := "manual_check"
+		if scan != nil {
+			src = "automatic_check"
+		}
+		outcome := "attention"
+		if skipped == "storage" {
+			outcome = "failed"
+		}
+		RecordLiteActivity(s.accountRepo, LiteActivity{AccountID: id, Scope: "account", Step: "check_skipped", Outcome: outcome, Reason: skipped, Info: LiteActivityInfo{Source: src, DurationMS: time.Since(start).Milliseconds()}})
+	}()
 	repo, err := s.AudioRepository()
 	if err != nil {
 		return AudioResult{}, err
 	}
 	if _, busy := s.audioChecks.LoadOrStore(id, true); busy {
+		skipped = "busy"
 		return AudioResult{}, infraerrors.Conflict("AUDIO_BUSY", "该账号正在检测")
 	}
 	defer s.audioChecks.Delete(id)
@@ -219,11 +236,15 @@ func (s *AccountTestService) CheckAudio(ctx context.Context, id int64, scan *Aud
 	}
 	info := AccountOverviewAt(a, time.Now())
 	if !info.Testable || (scan != nil && !a.Schedulable) {
+		skipped = "unavailable"
 		return AudioResult{}, infraerrors.Conflict("AUDIO_UNAVAILABLE", "账号当前不可检测")
 	}
 	if scan != nil {
 		valid, err := repo.AudioScanCurrent(ctx, *scan)
 		if err != nil || !valid {
+			if err == nil {
+				skipped = "settings_changed"
+			}
 			return AudioResult{}, err
 		}
 	}
@@ -234,6 +255,7 @@ func (s *AccountTestService) CheckAudio(ctx context.Context, id int64, scan *Aud
 		result = audioUnknown("timeout", 0)
 	}
 	result.CheckedAt = time.Now().UTC()
+	result.DurationMS = time.Since(start).Milliseconds()
 	result.Automatic = scan != nil
 	result.Model, result.Version = AudioModel, 1
 	if scan != nil {
@@ -242,6 +264,10 @@ func (s *AccountTestService) CheckAudio(ctx context.Context, id int64, scan *Aud
 	saved, err := repo.SaveAudioResult(ctx, a, result, scan, token)
 	if err != nil {
 		return AudioResult{}, err
+	}
+	skipped = ""
+	if !saved {
+		skipped = "changed"
 	}
 	if !saved && scan == nil {
 		return AudioResult{}, infraerrors.Conflict("AUDIO_CHANGED", "账号信息已变化，请重新检测")

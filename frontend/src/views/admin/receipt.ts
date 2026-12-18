@@ -20,6 +20,7 @@ export interface ReceiptFields {
   transaction_no: string
   payment_state: Receipt['payment_state']
   amount: string
+  payment_fee: string
   quantity: string
   delivered: string
   method: string
@@ -41,7 +42,7 @@ export function readReceipt(text: string): Partial<ReceiptFields> {
     .filter(Boolean)
   for (let i = 0; i < lines.length; i++) {
     const pair =
-      /^(商家订单号|商户订单号|订单号|订单编号|交易号|交易单号|支付流水号|支付交易号|微信支付订单号|支付宝交易号|支付金额|实付金额|实付|实际支付|支付方式|付款方式|购买数量|商品数量|已发货数量|已交付数量|支付时间|付款时间|支付状态|付款状态|订单状态)(?:[\s:：]+(.*)|$)/.exec(
+      /^(商家订单号|商户订单号|订单号|订单编号|交易号|交易单号|支付流水号|支付交易号|微信支付订单号|支付宝交易号|支付手续费|交易手续费|手续费|支付金额|实付金额|实付|实际支付|支付方式|付款方式|购买数量|商品数量|已发货数量|已交付数量|支付时间|付款时间|支付状态|付款状态|订单状态)(?:[\s:：]+(.*)|$)/.exec(
         lines[i]
       )
     if (!pair) continue
@@ -49,8 +50,11 @@ export function readReceipt(text: string): Partial<ReceiptFields> {
       value = (pair[2] || lines[i + 1] || '').trim()
     if (/^(商家订单号|商户订单号|订单号|订单编号)$/.test(key)) {
       if (/^[A-Za-z0-9_-]{3,128}$/.test(value)) add('merchant_order', value)
-    } else if (/交易|流水号|微信支付订单号/.test(key)) {
+    } else if (/(?:交易号|交易单号|流水号|微信支付订单号)$/.test(key)) {
       if (/^[A-Za-z0-9_-]{3,128}$/.test(value)) add('transaction_no', value)
+    } else if (key.endsWith('手续费')) {
+      const charge = /^(?:¥|￥|CNY)?\s*(\d{1,10}(?:\.\d{1,6})?)\s*元?$/i.exec(value)
+      if (charge) add('payment_fee', charge[1])
     } else if (/金额|实付|实际支付/.test(key)) {
       const amount = /^(?:¥|￥|CNY)?\s*(\d{1,10}(?:\.\d{1,2})?)\s*元?$/i.exec(value)
       if (amount) add('amount', amount[1])

@@ -47,6 +47,7 @@ export interface Stock {
   replacement_for: number | null
 }
 export interface Cash {
+  payment_fee?: number | null
   id: number
   order_id: number
   merchant_order: string
@@ -76,6 +77,7 @@ export interface Job {
   updated_at: string
 }
 export interface Receipt {
+  payment_fee?: number | null
   id: number
   order_id: number
   merchant_order: string
@@ -107,7 +109,18 @@ export interface Owner {
   ever_degraded: boolean
   created_at: string
 }
+export interface StoredQuote {
+  trace_id: string
+  store_price?: number | null
+  quantity: number
+  method: string
+  total?: number | null
+  fee?: number | null
+  buyer_fee?: boolean | null
+  subtotal?: number | null
+}
 export interface Books {
+  quotes?: Record<number, StoredQuote>
   receipts: Receipt[]
   checkout_changes: Record<number, { quoted_quantity: number; preferred_method: string }>
   holds: Hold[]
@@ -223,6 +236,13 @@ export const bookAPI = {
     ).data
   }
 }
+export function paymentFee(value: string, amount?: number) {
+  const fee = value.trim()
+  if (!fee) return undefined
+  if (!/^\d{1,10}(?:\.\d{1,6})?$/.test(fee)) throw new Error('手续费最多支持六位小数')
+  if (amount != null && Number(fee) > amount / 100) throw new Error('手续费不能超过实付金额')
+  return fee
+}
 export function minor(v: string | number) {
   const text = String(v).trim()
   if (!/^\d{1,10}(?:\.\d{1,2})?$/.test(text)) throw new Error('请输入最多两位小数的金额')
@@ -256,6 +276,7 @@ export function cashCSV(rows: Cash[]) {
       '项目',
       '币种',
       '付款',
+      '其中手续费（已含）',
       '退款',
       '凭证引用',
       '附件编号',
@@ -276,6 +297,7 @@ export function cashCSV(rows: Cash[]) {
       c.project,
       c.currency,
       c.refund_of ? '' : (c.amount / 100).toFixed(2),
+      c.payment_fee ?? '',
       c.refund_of ? (c.amount / 100).toFixed(2) : '',
       c.voucher,
       c.files.join(' '),

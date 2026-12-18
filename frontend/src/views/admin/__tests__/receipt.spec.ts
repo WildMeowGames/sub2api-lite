@@ -49,6 +49,15 @@ describe('付款后回执', () => {
     expect(() => readReceipt(text + '\n订单号：test_0002')).toThrow('只粘贴一笔')
     expect(() => readReceipt('已付款\n￥10.00')).toThrow('未识别到')
   })
+  it('只读取明示的手续费并保留小数精度', () => {
+    expect(readReceipt('订单号 A-007\n实付金额 19.98\n手续费 ￥0.5443')).toEqual({
+      merchant_order: 'A-007', amount: '19.98', payment_fee: '0.5443'
+    })
+    expect(readReceipt('订单号 A-007\n交易手续费：0.5443\n交易号 TX-123')).toEqual({
+      merchant_order: 'A-007', transaction_no: 'TX-123', payment_fee: '0.5443'
+    })
+    expect(readReceipt('订单号 A-007\n应付 20.09\n手续费 3%')).toEqual({ merchant_order: 'A-007' })
+  })
   it('不把未付款、退款、商品单价或总数量当成交付', () => {
     expect(readReceipt('订单号 A-007\n付款状态：未支付\n商品单价：2.19\n购买数量 6')).toEqual({
       merchant_order: 'A-007',

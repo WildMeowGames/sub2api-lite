@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/httpclient"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	cache "github.com/patrickmn/go-cache"
 	"golang.org/x/sync/singleflight"
@@ -57,9 +59,15 @@ type procurementPage struct {
 }
 
 type procurementFeed struct {
-	client   *http.Client
-	pages    *cache.Cache
-	requests singleflight.Group
+	client     *http.Client
+	pages      *cache.Cache
+	requests   singleflight.Group
+	merchant   *http.Client
+	lookupMu   sync.Mutex
+	lookups    int
+	slots      chan struct{}
+	retryDelay [2]time.Duration
+	journal    service.LiteActivityWriter
 }
 
 func newProcurementFeed() *procurementFeed {
@@ -71,7 +79,15 @@ func newProcurementFeed() *procurementFeed {
 		// A bad optional proxy should only affect the procurement page.
 		return nil
 	}
+	goods, err := httpclient.GetClient(httpclient.Options{
+		ProxyURL: os.Getenv("LITE_PRICEAI_PROXY"), HandshakeTimeout: 20 * time.Second, Timeout: 45 * time.Second,
+	})
+	if err != nil {
+		return nil
+	}
 	return &procurementFeed{
+		merchant: &http.Client{Transport: goods.Transport, Timeout: goods.Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		slots:    make(chan struct{}, 6), retryDelay: [2]time.Duration{2 * time.Second, 8 * time.Second},
 		client: &http.Client{
 			Transport: client.Transport, Timeout: client.Timeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -131,7 +147,9 @@ func (f *procurementFeed) load(ctx context.Context, product string, offset int, 
 		if _, limited := f.pages.Get("limited"); !limited {
 			var fresh *procurementPage
 			endpoint := fmt.Sprintf(procurementEndpoints[product], procurementPageSize, offset)
+			start := time.Now()
 			fresh, fetchErr = f.fetch(ctx, endpoint)
+			f.recordMarketRead("market_offers", product, offset, start, fetchErr, fresh != nil && fresh.Degraded)
 			if fetchErr == nil {
 				fresh.ObservedAt = time.Now().UTC().Truncate(time.Microsecond)
 				if !fresh.Degraded {
@@ -187,7 +205,9 @@ func (h *WorkspaceHandler) ProcurementTrend(c *gin.Context) {
 		if cached, ok := f.pages.Get(key); ok {
 			return cached, nil
 		}
+		start := time.Now()
 		result, err := f.fetchTrend(c.Request.Context(), product)
+		f.recordMarketRead("market_trend", product, 0, start, err, false)
 		if err != nil {
 			return nil, err
 		}
@@ -277,4 +297,25 @@ func (f *procurementFeed) fetch(ctx context.Context, endpoint string) (*procurem
 		return nil, errors.New("invalid PriceAI page")
 	}
 	return &page, nil
+}
+
+func (f *procurementFeed) recordMarketRead(step, product string, offset int, start time.Time, err error, partial bool) {
+	a := service.LiteActivity{Scope: "market", Step: step, Outcome: "ok", Info: service.LiteActivityInfo{Source: product, DurationMS: time.Since(start).Milliseconds(), Offset: offset}}
+	if err != nil {
+		a.Outcome = "failed"
+		switch {
+		case errors.Is(err, errPriceLimited):
+			a.Reason = "throttled"
+		case errors.Is(err, context.DeadlineExceeded):
+			a.Reason = "timeout"
+		case errors.Is(err, context.Canceled):
+			a.Reason = "cancelled"
+		default:
+			a.Reason = "upstream"
+		}
+	} else if partial {
+		a.Outcome = "attention"
+		a.Reason = "partial_feed"
+	}
+	service.RecordLiteActivity(f.journal, a)
 }

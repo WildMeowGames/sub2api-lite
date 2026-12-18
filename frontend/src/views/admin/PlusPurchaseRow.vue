@@ -10,7 +10,7 @@
         @click="step(1)">+</button>
     </div>
     <button type="button" class="h-8 flex-1 rounded-lg bg-primary-600 px-3 font-medium text-white hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-45"
-      :disabled="range.disabled || buying" title="核对数量和报价，保存本地采购单"
+      :disabled="range.disabled" title="核对数量和报价，保存本地采购单"
       @click="buy">{{ t('procurement.buy') }}</button>
   </div>
 </template>
@@ -19,17 +19,14 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { workspaceAPI, type ProcurementOffer, type PurchaseLimits } from '@/api/workspace'
-import { useAppStore } from '@/stores/app'
 const emit=defineEmits<{order:[amount:number]}>()
 import { quantityRange, clampQuantity } from './procurement'
 
 const props = defineProps<{ offer: ProcurementOffer }>()
 const { t } = useI18n()
-const app = useAppStore()
 const limits = ref<PurchaseLimits>()
 const range = computed(() => quantityRange(props.offer, limits.value))
 const amount = ref(clampQuantity(1, range.value))
-const buying = ref(false)
 
 let checked = 0
 let pending: Promise<void> | undefined
@@ -39,9 +36,11 @@ function checkLimits() {
   if (!link || Date.now() - checked < 30000) return
   if (!/^https:\/\/(?:www\.16688\.(?:com\.cn|store)\/goods\/G[0-9]+|wzyp\.cn\/item\/[a-zA-Z0-9]+)$/.test(link)) return
   pending = workspaceAPI.purchaseLimits(link).then(result => {
-    if (props.offer.url === link) limits.value = result
+    if (props.offer.url === link) {
+      limits.value = result.stock?.state === 'ready' || result.stock?.state === 'hidden' ? result : undefined
+    }
   }).catch(() => {
-    limits.value = { unavailable: true }
+    limits.value = undefined
   }).finally(() => {
     pending = undefined
     checked = Date.now()
@@ -63,20 +62,10 @@ watch(() => [props.offer.stockCount, props.offer.minOrderQuantity, props.offer.e
 })
 watch(range, normalize)
 
-async function buy() {
-  if (buying.value || range.value.disabled) return
-  buying.value = true
-  try {
-    await checkLimits()
-    normalize()
-    if (range.value.disabled) {
-      app.showWarning(t('procurement.unavailable'))
-      return
-    }
-    emit('order', amount.value)
-  } finally {
-    buying.value = false
-  }
+function buy() {
+  if (range.value.disabled) return
+  normalize()
+  emit('order', amount.value)
 }
 </script>
 

@@ -1,6 +1,7 @@
 <template>
   <AppLayout>
     <div class="space-y-6">
+      <template v-if="activeTab !== 'activity'">
       <UsageStatsCards v-if="usageStats" :stats="usageStats" :show-account-cost="false" :strike-standard-cost="true" />
 
       <p v-else class="card p-4 text-sm text-gray-500" role="status">
@@ -112,6 +113,7 @@
         </div>
       </div>
 
+      </template>
       <div class="flex gap-2 border-b border-gray-200 dark:border-dark-700">
         <button class="tab" :class="{ 'tab-active': activeTab === 'usage' }" @click="activeTab = 'usage'">
           {{ t('usage.tabs.usage') }}
@@ -120,9 +122,11 @@
           {{ t('usage.tabs.errors') }}
         </button>
         <button class="tab" :class="{'tab-active':activeTab==='analysis'}" @click="activeTab='analysis'">降智分析</button>
+        <button class="tab" :class="{ 'tab-active': activeTab === 'activity' }" @click="activeTab = 'activity'">操作日志</button>
       </div>
 
-      <DegradationAnalysis v-if="activeTab==='analysis'" />
+      <OperationLog v-if="activeTab === 'activity'" />
+      <DegradationAnalysis v-else-if="activeTab==='analysis'" />
       <template v-else-if="activeTab === 'usage'">
         <UsageTable
           :data="usageLogs"
@@ -167,6 +171,7 @@
 
 <script setup lang="ts">
 import DegradationAnalysis from './DegradationAnalysis.vue'
+import OperationLog from './OperationLog.vue'
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -275,7 +280,9 @@ const dateParams = computed(() => ({
 
 const endpointDistributionMetric = ref<DistributionMetric>('tokens')
 const endpointDistributionSource = ref<EndpointSource>('inbound')
-const activeTab = ref<'usage' | 'errors' | 'analysis'>('usage')
+const activeTab = ref<'usage' | 'errors' | 'analysis' | 'activity'>(
+  new URLSearchParams(window.location.search).get('view') === 'activity' ? 'activity' : 'usage'
+)
 const errorViewEnabled = computed(() => appStore.cachedPublicSettings?.allow_user_view_error_requests ?? false)
 
 const filters = ref<UsageQueryParams>({

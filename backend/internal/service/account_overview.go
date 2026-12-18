@@ -20,6 +20,7 @@ type AudioSettings struct {
 }
 
 type AudioResult struct {
+	DurationMS      int64     `json:"-"`
 	CheckedAt       time.Time `json:"checked_at"`
 	Verdict         string    `json:"verdict"`
 	Reason          string    `json:"reason"`

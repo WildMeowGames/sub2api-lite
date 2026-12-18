@@ -43,6 +43,7 @@ const (
 type Options struct {
 	ProxyURL              string        // 代理 URL（支持 http/https/socks5/socks5h）
 	Timeout               time.Duration // 请求总超时时间
+	HandshakeTimeout      time.Duration // 可选的独立连接与 TLS 超时
 	ResponseHeaderTimeout time.Duration // 等待响应头超时时间
 	InsecureSkipVerify    bool          // 是否跳过 TLS 证书验证（已禁用，不允许设置为 true）
 	ValidateResolvedIP    bool          // 是否校验解析后的 IP（防止 DNS Rebinding）
@@ -111,11 +112,15 @@ func buildTransport(opts Options) (*http.Transport, error) {
 		maxIdleConnsPerHost = defaultMaxIdleConnsPerHost
 	}
 
+	dialTimeout, tlsTimeout := defaultDialTimeout, defaultTLSHandshakeTimeout
+	if opts.HandshakeTimeout > 0 {
+		dialTimeout, tlsTimeout = opts.HandshakeTimeout, opts.HandshakeTimeout
+	}
 	transport := &http.Transport{
 		DialContext: (&net.Dialer{
-			Timeout: defaultDialTimeout,
+			Timeout: dialTimeout,
 		}).DialContext,
-		TLSHandshakeTimeout:   defaultTLSHandshakeTimeout,
+		TLSHandshakeTimeout:   tlsTimeout,
 		MaxIdleConns:          maxIdleConns,
 		MaxIdleConnsPerHost:   maxIdleConnsPerHost,
 		MaxConnsPerHost:       opts.MaxConnsPerHost, // 0 表示无限制
@@ -144,9 +149,10 @@ func buildTransport(opts Options) (*http.Transport, error) {
 }
 
 func buildClientKey(opts Options) string {
-	return fmt.Sprintf("%s|%s|%s|%t|%t|%t|%d|%d|%d",
+	return fmt.Sprintf("%s|%s|%s|%s|%t|%t|%t|%d|%d|%d",
 		strings.TrimSpace(opts.ProxyURL),
 		opts.Timeout.String(),
+		opts.HandshakeTimeout.String(),
 		opts.ResponseHeaderTimeout.String(),
 		opts.InsecureSkipVerify,
 		opts.ValidateResolvedIP,

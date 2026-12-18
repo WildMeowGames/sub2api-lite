@@ -22,7 +22,11 @@ type WorkspaceHandler struct {
 }
 
 func NewWorkspaceHandler(keys *service.APIKeyService, repo service.PersonalRepository, settings service.SettingRepository, cipher service.SecretEncryptor) *WorkspaceHandler {
-	return &WorkspaceHandler{keys: keys, repo: repo, offers: newProcurementFeed(), settings: settings, cipher: cipher}
+	offers := newProcurementFeed()
+	if offers != nil {
+		offers.journal, _ = repo.(service.LiteActivityWriter)
+	}
+	return &WorkspaceHandler{keys: keys, repo: repo, offers: offers, settings: settings, cipher: cipher}
 }
 
 func (h *WorkspaceHandler) key(c *gin.Context) (int64, string, bool) {

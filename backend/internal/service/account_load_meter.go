@@ -105,6 +105,7 @@ func (m *accountLoadMeter) flush(w loadWriter) {
 		g.at = now
 		m.active[id] = g
 	}
+	dropped := 0
 	records := make([]AccountLoadMinute, 0, len(m.pending))
 	for key, b := range m.pending {
 		if b.saved == b.generation {
@@ -114,6 +115,7 @@ func (m *accountLoadMeter) flush(w loadWriter) {
 			continue
 		}
 		if key.minute.Before(now.Add(-time.Hour)) {
+			dropped++
 			delete(m.pending, key)
 			continue
 		}
@@ -122,13 +124,17 @@ func (m *accountLoadMeter) flush(w loadWriter) {
 		records = append(records, x)
 	}
 	m.mu.Unlock()
+	if dropped > 0 {
+		RecordLiteActivity(w, LiteActivity{Scope: "analysis", Step: "load_gap", Outcome: "failed", Reason: "expired", Info: LiteActivityInfo{Count: dropped}})
+	}
 	if len(records) == 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := w.SaveAccountLoad(ctx, m.started, records); err != nil {
-		slog.Warn("could not persist account concurrency history", "error", err)
+		slog.Warn("could not persist account concurrency history")
+		RecordLiteActivity(w, LiteActivity{Scope: "analysis", Step: "load_write", Outcome: "retry", Reason: "storage", Info: LiteActivityInfo{Count: len(records)}})
 		return
 	}
 	m.mu.Lock()

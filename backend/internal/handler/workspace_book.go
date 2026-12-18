@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func (h *WorkspaceHandler) ledger(c *gin.Context) service.LiteLedger {
@@ -42,8 +43,11 @@ func (h *WorkspaceHandler) Books(c *gin.Context) {
 // The UI can create a local draft and hand off to the shop. Only a separate
 // reconciliation with an order and transaction number creates a payment.
 func (h *WorkspaceHandler) OrderQuote(c *gin.Context, p map[string]any) error {
+	delete(p, "store_price")
+	delete(p, "store_estimate")
 	link, _ := p["url"].(string)
 	if link == "" {
+		delete(p, "lookup_trace")
 		p["platform"] = "manual"
 		return nil
 	}
@@ -81,6 +85,17 @@ func (h *WorkspaceHandler) OrderQuote(c *gin.Context, p map[string]any) error {
 			p["shop"] = v.SourceName
 		}
 		p["title"] = v.SourceTitle
+		h.offers.attachStoreQuote(p, link, int(qty))
+		if expected, requested := p["expected_total"]; requested {
+			q, ok := p["store_estimate"].(*merchantTotal)
+			if !ok || expected != float64(q.Total) {
+				return errors.New("商家整单询价已过期或变化，请刷新后重新核对")
+			}
+		} else {
+			// An explicit market-only draft must not silently acquire a late estimate.
+			delete(p, "store_estimate")
+		}
+		delete(p, "expected_total")
 		p["platform"] = "wzyp"
 		if goods16688.MatchString(link) {
 			p["platform"] = "16688"
@@ -97,6 +112,21 @@ func (h *WorkspaceHandler) BookCommand(c *gin.Context) {
 		return
 	}
 	op := c.Param("action")
+	start := time.Now()
+	event := service.LiteActivity{Trace: uuid.NewString(), Scope: service.LiteActionScope(op), Step: op, Outcome: "failed", Reason: "invalid_input"}
+	if event.Scope == "" {
+		event.Scope = "purchase"
+		event.Step = "unknown_action"
+	}
+	defer func() {
+		if event.Outcome == "ok" {
+			return
+		} // The transaction already recorded its own success.
+		event.Info.Status = c.Writer.Status()
+		event.Info.DurationMS = time.Since(start).Milliseconds()
+		service.RecordLiteActivity(h.repo, event)
+	}()
+	c.Header("X-Lite-Trace", event.Trace)
 	var input struct {
 		Request string         `json:"request"`
 		Data    map[string]any `json:"data"`
@@ -106,8 +136,24 @@ func (h *WorkspaceHandler) BookCommand(c *gin.Context) {
 		response.BadRequest(c, "请求编号或内容有误")
 		return
 	}
+	event.Trace = uuid.MustParse(input.Request).String()
+	c.Header("X-Lite-Trace", event.Trace)
+	number := func(k string) int64 {
+		v, _ := input.Data[k].(float64)
+		if v > 0 && v <= 9007199254740991 && v == math.Trunc(v) {
+			return int64(v)
+		}
+		return 0
+	}
+	event.OrderID, event.AccountID, event.JobID = number("order_id"), number("account_id"), number("job_id")
+	event.Info = service.LiteActivityInfo{Quantity: number("quantity"), UnitID: number("unit_id"), CashID: number("cash_id"), ClaimID: number("claim_id"), HoldID: number("hold_id")}
+	if event.Step == "unknown_action" {
+		response.BadRequest(c, "未知操作")
+		return
+	}
 	if op == "order" {
 		if err := h.OrderQuote(c, input.Data); err != nil {
+			event.Reason = err.Error() // Local fixed messages only.
 			response.BadRequest(c, err.Error())
 			return
 		}
@@ -120,13 +166,16 @@ func (h *WorkspaceHandler) BookCommand(c *gin.Context) {
 	id, err := repo.BookCommand(c.Request.Context(), input.Request, op, raw)
 	if err != nil {
 		var userErr service.BookError
+		event.Reason = "storage"
 		if errors.As(err, &userErr) {
+			event.Reason = userErr.Error()
 			response.BadRequest(c, userErr.Error())
 			return
 		}
 		response.InternalError(c, "登记失败，请刷新核对原记录")
 		return
 	}
+	event.Outcome = "ok"
 	response.Success(c, gin.H{"id": id})
 }
 

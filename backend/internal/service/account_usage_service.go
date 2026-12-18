@@ -860,9 +860,10 @@ func (s *AccountUsageService) refreshOpenAIWindows(ctx context.Context, account 
 	// A manual refresh and a due background check can share one observation.
 	key := fmt.Sprintf("%d:%x", account.ID, sha256.Sum256([]byte(account.GetOpenAIAccessToken())))
 	value, err, _ := s.quotaFlight.Do(key, func() (any, error) {
+		started := time.Now()
 		updates, err := s.readAndStoreOpenAIWindows(ctx, account)
 		if recorder, ok := s.accountRepo.(interface {
-			RecordQuotaResult(context.Context, int64, string, string) error
+			RecordQuotaResult(context.Context, int64, string, string, int64) error
 		}); ok && ctx.Err() != context.Canceled {
 			reason := "ok"
 			switch {
@@ -882,8 +883,9 @@ func (s *AccountUsageService) refreshOpenAIWindows(ctx context.Context, account 
 			}
 			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 			defer cancel()
-			if saveErr := recorder.RecordQuotaResult(saveCtx, account.ID, account.GetOpenAIAccessToken(), reason); saveErr != nil {
+			if saveErr := recorder.RecordQuotaResult(saveCtx, account.ID, account.GetOpenAIAccessToken(), reason, time.Since(started).Milliseconds()); saveErr != nil {
 				slog.Warn("quota history write failed", "account_id", account.ID)
+				RecordLiteActivity(recorder, LiteActivity{AccountID: account.ID, Scope: "account", Step: "quota_write", Outcome: "failed", Reason: "storage"})
 			}
 		}
 		return updates, err

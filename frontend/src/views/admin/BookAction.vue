@@ -34,7 +34,7 @@
           >
         </template>
         <label
-          >支付方式<select v-model="method" class="input">
+          >{{ quote ? '支付偏好' : '支付方式' }}<select v-model="method" class="input">
             <option v-for="m in methods" :key="m" :value="m">{{ names[m] }}</option>
           </select></label
         >
@@ -51,17 +51,40 @@
       <template v-if="action === 'order'">
         <div class="col-span-2 text-xs leading-5 text-gray-500">
           <strong v-if="quote" class="block text-base text-primary-600"
-            >预计合计 {{ money(estimate, currency) }}</strong
+            >{{ wholePrice == null ? '按市场报价估算 ' : '商家应付合计 ' }}{{ money(wholePrice ?? estimate, currency) }}</strong
           >
-          <p v-if="quote">
-            {{
-              checking
-                ? '正在核对商家信息…'
-                : limits?.methods?.length
-                  ? '商家当前支持 ' + methods.map((m) => names[m]).join('、')
-                  : '暂未确认支付方式，请在商家页核对。'
-            }}
-          </p>
+          <p v-if="quote && total?.buyer_fee && total.fee">已含手续费 {{ total.fee }} 元，最终以付款回执为准。</p>
+          <p v-else-if="quote && total?.buyer_fee === false">手续费由商家承担。</p>
+          <p v-else-if="quote && total && wholePrice == null">整单金额 · {{ lookupLabel(total.progress) }}</p>
+          <div v-if="quote" class="my-3 rounded-lg border border-gray-200 px-3 py-2 dark:border-dark-600">
+            <div class="flex items-center gap-3">
+              <b class="text-gray-800 dark:text-gray-100">商家核对</b>
+              <span v-if="checking" class="text-primary-600 dark:text-primary-400">后台查询中，可关闭窗口</span>
+              <time v-else-if="confirmed?.checked_at">{{ new Date(confirmed.checked_at).toLocaleTimeString() }}</time>
+              <div class="ml-auto flex items-center gap-3">
+                <a v-if="limits?.trace_id" :href="'/usage?view=activity&trace=' + limits.trace_id" target="_blank" rel="noopener" class="hover:underline">查看过程</a>
+                <button v-if="!checking" type="button" class="text-primary-600 hover:underline disabled:text-gray-500 dark:text-primary-400"
+                  :disabled="!!cooldown || saving" @click="retry">
+                  {{ cooldown || (lookupFailed ? '重新查询' : '刷新') }}
+                </button>
+              </div>
+            </div>
+            <dl class="mt-2 grid grid-cols-3 gap-3" aria-live="polite">
+              <div><dt>库存</dt><dd>{{ confirmed?.maximum != null ? confirmed.maximum + ' 份' : lookupLabel(limits?.stock) }}</dd></div>
+              <div><dt>商家单价</dt><dd>{{ limits?.price?.state === 'ready' ? money(limits.unit_price, currency) : lookupLabel(limits?.price) }}</dd></div>
+              <div><dt>支付方式</dt><dd>{{ limits?.payment?.state === 'ready' ? methods.map(m => names[m]).join('、') : lookupLabel(limits?.payment) }}</dd></div>
+            </dl>
+            <p v-if="!confirmed && limits?.checked_at" class="mt-2">
+              上次核对 {{ new Date(limits.checked_at).toLocaleTimeString() }} · {{ money(limits.unit_price, currency) }} · 库存 {{ limits.maximum ?? '未公开' }}，仅供参考
+            </p>
+            <p v-if="connection" role="status" class="mt-2 text-amber-600">{{ connection }}</p>
+            <p v-if="lookupFailed && !connection" class="mt-2 text-amber-600">未确认的项目请在商家页核对。</p>
+            <p v-if="wholePrice != null" class="mt-2">市场参考 {{ money(estimate, currency) }} · 按 {{ quantity }} 份和{{ names[method] }}向商家询价</p>
+            <p v-if="adjustment" class="mt-2 text-amber-600">{{ adjustment }}</p>
+            <label v-if="needsConfirmation && !quoteIssue" class="mt-2 flex items-center gap-2 text-gray-700 dark:text-gray-200">
+              <input v-model="allowDraft" type="checkbox" />仅按市场报价保存采购计划，结算时再核对
+            </label>
+          </div>
           <p v-if="quoteIssue" class="text-amber-600">{{ quoteIssue }}</p>
           保存后在「我的采购」前往商家结算。仅登记本地订单，不会扣款或自动登录。
         </div>
@@ -74,6 +97,11 @@
             class="input"
             :readonly="!!order?.merchant_order"
         /></label>
+        <label>其中手续费（已含）<input v-model.trim="paidFee" class="input" inputmode="decimal"
+          :readonly="receipt?.payment_fee != null" placeholder="未列明可留空" /></label>
+        <p v-if="storedQuote?.total != null" class="col-span-2 text-xs text-gray-500">
+          下单时商家应付 {{ money(storedQuote.total, currency) }}<span v-if="storedQuote.buyer_fee && storedQuote.fee != null">，含手续费 {{ storedQuote.fee }} 元</span>。请核对实际账单。
+        </p>
         <label>实际收款方<input v-model.trim="payee" required class="input" /></label>
         <label
           >成交数量<input v-model.number="quantity" type="number" min="1" max="10000" required class="input"
@@ -230,10 +258,12 @@
       <label v-if="action === 'pay' || action === 'refund'" class="col-span-2 flex items-center gap-2"
         ><input required type="checkbox" />已核对{{ names[actualMethod] }}账单、交易号和实际金额</label
       >
-      <p v-if="problem" role="alert" class="col-span-2 text-rose-600">{{ problem }}</p>
+      <p v-if="problem" role="alert" class="col-span-2 text-rose-600">{{ problem }}
+        <a :href="'/usage?view=activity&trace=' + request" class="ml-2 underline" target="_blank" rel="noopener">查看操作日志</a>
+      </p>
       <div class="col-span-2 mt-2 flex justify-end gap-2">
         <button type="button" :disabled="saving" class="btn btn-secondary" @click="close">返回</button>
-        <button class="btn btn-primary" :disabled="saving || checking || !!quoteIssue">
+        <button class="btn btn-primary" :disabled="saving || draftBlocked || !!quoteIssue">
           {{ saving ? '保存中…' : action === 'order' ? '保存采购单' : names[action] }}
         </button>
       </div>
@@ -242,12 +272,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, onMounted } from 'vue'
-import { workspaceAPI, type PurchaseLimits } from '@/api/workspace'
+import { computed, ref, watch } from 'vue'
+import { useMerchantLookup, lookupLabel } from './useMerchantLookup'
 import { useStorage } from '@vueuse/core'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { localTime } from './receipt'
-import { bookAPI, minor, money, names, type Books, type Edit, type Product } from '@/api/purchaseBook'
+import { bookAPI, minor, money, names, paymentFee, type Books, type Edit, type Product } from '@/api/purchaseBook'
 const props = defineProps<{ edit: Edit; books?: Books }>()
 const emit = defineEmits<{ close: []; saved: [id: number] }>()
 const { action, quote, stock, job, cash, owner, ids } = props.edit
@@ -260,22 +290,32 @@ const actualMethod = ref((action === 'pay' && receipt?.method) || order?.method 
 const offer = quote?.offer
 const preferredMethod = useStorage('lite.pay.method', 'wechat')
 const method = ref(preferredMethod.value)
-const limits = ref<PurchaseLimits>()
-const checking = ref(!!offer?.url)
-const methods = computed(() =>
-  limits.value?.methods?.length ? limits.value.methods : ['wechat', 'alipay', 'other']
+const quantity = ref(
+  quote?.quantity ??
+    (action === 'deliver' && order
+      ? Math.max(0, (receipt?.delivered ?? order.quantity) - order.delivered)
+      : action === 'pay'
+        ? (receipt?.quantity ?? order?.quantity ?? 1)
+        : 1)
 )
-onMounted(async () => {
-  if (!offer?.url) return
-  try {
-    limits.value = await workspaceAPI.purchaseLimits(offer.url, true)
-    if (!methods.value.includes(method.value)) method.value = methods.value[0]
-  } catch {
-    limits.value = { unavailable: true }
-  } finally {
-    checking.value = false
-  }
+const { limits, confirmed, checking, connection, cooldown, retry, total } = useMerchantLookup(offer?.url, method, quantity)
+const storedQuote = order ? props.books?.quotes?.[order.id] : undefined
+const paidFee = ref(receipt?.payment_fee != null ? String(receipt.payment_fee) : '')
+const wholePrice = computed(() => total.value?.progress.state === 'ready' ? total.value.total : undefined)
+const methods = computed(() =>
+  limits.value?.payment?.state === 'ready' && limits.value.methods?.length
+    ? limits.value.methods : ['wechat', 'alipay', 'other']
+)
+watch(methods, (items) => {
+  if (!items.includes(method.value)) method.value = items[0]
 })
+const allowDraft = ref(false)
+const lookupFailed = computed(() =>
+  !!connection.value || limits.value?.stock?.state === 'failed' || limits.value?.payment?.state === 'failed' || total.value?.progress.state === 'failed'
+)
+const needsConfirmation = computed(() => !!offer && (checking.value || lookupFailed.value || wholePrice.value == null))
+const draftBlocked = computed(() => needsConfirmation.value && !allowDraft.value)
+watch([method, quantity, lookupFailed], () => { allowDraft.value = false })
 const operator = useStorage('lite.pay.operator', '')
 const project = useStorage('lite.pay.project', '')
 const payer = useStorage('lite.pay.payer', 'personal')
@@ -285,40 +325,33 @@ const source = ref(offer?.sourceId || ''),
 const product = ref<Product>(
   order?.product ?? (quote?.product === 'openai-phone-verification' ? 'phone' : 'account')
 )
-const quantity = ref(
-  quote?.quantity ??
-    (action === 'deliver' && order
-      ? Math.max(0, (receipt?.delivered ?? order.quantity) - order.delivered)
-      : action === 'pay'
-        ? (receipt?.quantity ?? order?.quantity ?? 1)
-        : 1)
-)
-const minimum = computed(() => Math.max(1, offer?.minOrderQuantity ?? 1, limits.value?.minimum ?? 1))
+const minimum = computed(() => Math.max(1, offer?.minOrderQuantity ?? 1, confirmed.value?.minimum ?? 1))
 const maximum = computed(() =>
   action === 'deliver' && order
     ? order.quantity - order.delivered
     : action === 'reserve' && stock
       ? 1
-      : Math.min(offer?.stockCount ?? 10000, limits.value?.maximum ?? 10000)
+      : Math.min(offer?.stockCount ?? 10000, confirmed.value?.maximum ?? 10000)
 )
 const quoteIssue = computed(() => {
   if (!offer) return ''
   if (maximum.value < minimum.value) return '商家可购数量不足，请重新选择。'
-  if (
-    limits.value?.unit_price != null &&
-    offer.price != null &&
-    limits.value.unit_price !== Math.round(offer.price * 100)
-  )
-    return '商家现价 ' + money(limits.value.unit_price, offer.currency) + '，与报价不同，请刷新后重新确认。'
   return ''
+})
+const adjustment = ref('')
+watch([minimum, maximum], ([min, max]) => {
+  if (!offer || max < min) return
+  const next = Math.max(min, Math.min(max, quantity.value))
+  if (next === quantity.value) return
+  adjustment.value = '商家可购范围已更新，数量从 ' + quantity.value + ' 调整为 ' + next + ' 份。'
+  quantity.value = next
+  allowDraft.value = false
 })
 const currency = ref(order?.currency || offer?.currency || 'CNY')
 const unit = ref(offer?.price?.toFixed(2) ?? '')
 const estimate = computed(() =>
   order
-    ? order.unit_price == null
-      ? null
-      : order.unit_price * order.quantity
+    ? storedQuote?.total ?? (order.unit_price == null ? null : order.unit_price * order.quantity)
     : offer?.price == null
       ? null
       : Math.round(offer.price * 100) * quantity.value
@@ -352,7 +385,7 @@ function close() {
   if (!saving.value) emit('close')
 }
 async function submit() {
-  if (saving.value || checking.value || quoteIssue.value) return
+  if (saving.value || draftBlocked.value || quoteIssue.value) return
   problem.value = ''
   saving.value = true
   try {
@@ -369,6 +402,8 @@ async function submit() {
       Object.assign(data, {
         source_id: source.value,
         offer_id: offer?.id,
+        lookup_trace: limits.value?.trace_id,
+        expected_total: wholePrice.value,
         offset: quote?.offset,
         shop: shop.value,
         product: product.value,
@@ -399,6 +434,7 @@ async function submit() {
       Object.assign(data, { transaction_no: transaction.value, at: new Date(at.value).toISOString() })
     if (['pay', 'refund', 'voucher'].includes(action)) data.voucher = voucher.value
     if (['pay', 'refund', 'allocate', 'correct'].includes(action)) data.amount = minor(amount.value)
+    if (action === 'pay') data.payment_fee = paymentFee(paidFee.value, data.amount as number)
     if (action === 'correct') data.previous = cash?.amount
     if (action === 'rebind') data.previous = stock?.account_id
     if (action === 'allocate') data.target = target.value
@@ -426,6 +462,10 @@ async function submit() {
 </script>
 
 <style scoped>
+.book-form dd {
+  @apply mt-0.5 font-medium text-gray-800 dark:text-gray-100;
+}
+
 .book-form label:not(.flex) {
   display: grid;
   gap: 6px;

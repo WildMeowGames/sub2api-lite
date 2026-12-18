@@ -132,12 +132,13 @@ func (r *accountRepository) SaveAudioResult(ctx context.Context, a *service.Acco
 	res, err := tx.ExecContext(ctx, `UPDATE accounts SET audio_check=$2::jsonb,
  schedulable=CASE WHEN $3 THEN false ELSE schedulable END,
  updated_at=CASE WHEN $3 THEN now() ELSE updated_at END
+ FROM (SELECT set_config('lite.check_ms',$8::bigint::text,true)) AS timing
  WHERE id=$1 AND deleted_at IS NULL AND platform='openai'
  AND COALESCE(credentials->>'chatgpt_account_id','')=$4
  AND (NOT $5 OR (status='active' AND schedulable))
  AND sha256(convert_to(COALESCE(credentials->>'access_token',''),'UTF8'))=$7
  AND (audio_check IS NULL OR (audio_check->>'checked_at')::timestamptz < $6)`,
-		a.ID, string(raw), pause, a.GetCredential("chatgpt_account_id"), scan != nil, result.CheckedAt, fingerprint[:])
+		a.ID, string(raw), pause, a.GetCredential("chatgpt_account_id"), scan != nil, result.CheckedAt, fingerprint[:], result.DurationMS)
 	if err != nil {
 		return false, err
 	}

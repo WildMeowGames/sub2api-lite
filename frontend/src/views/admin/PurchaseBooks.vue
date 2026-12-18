@@ -50,7 +50,7 @@
         </p>
         <article v-for="o in orders" :key="o.id" class="card space-y-3 p-4">
           <header class="flex items-center gap-3">
-            <span class="text-gray-400">#{{ o.id }}</span
+            <a :href="'/usage?view=activity&order=' + o.id" target="_blank" rel="noopener" class="text-xs text-gray-500 hover:text-primary-600 hover:underline">#{{ o.id }} · 操作日志</a
             ><b>{{ o.shop }}</b
             ><span class="badge">{{ names[o.product] }} × {{ o.quantity }}</span
             ><span>{{ names[o.method] }}</span
@@ -68,6 +68,7 @@
               <b>商家回执 · {{ paymentLabels[r.payment_state] }}</b>
               <span v-if="r.method">{{ names[r.method] }}</span>
               <span v-if="r.amount != null">{{ money(r.amount, r.currency) }}</span>
+              <span v-if="r.payment_fee != null">含手续费 {{ r.payment_fee }} {{ r.currency }}</span>
               <span v-if="r.transaction_no">交易号 {{ r.transaction_no }}</span>
               <span v-if="r.delivered != null">交付 {{ r.delivered }}/{{ r.quantity ?? o.quantity }}</span>
               <span class="ml-auto text-gray-500">{{ dateTime(r.recorded_at) }} 保存</span>
@@ -79,6 +80,9 @@
           </p>
           <div class="flex flex-wrap items-center gap-4">
             <span>报价 {{ money(o.unit_price, o.currency) }} / 份</span>
+            <span v-if="books.quotes?.[o.id]?.total != null">商家应付 {{ money(books.quotes[o.id].total, o.currency) }}
+              <span v-if="books.quotes[o.id].buyer_fee && books.quotes[o.id].fee != null" class="text-xs text-gray-500">（含手续费 {{ books.quotes[o.id].fee }} 元）</span>
+            </span>
             <span>实付 {{ money(o.paid, o.currency) }}</span
             ><span v-if="o.refunded">已退 {{ money(o.refunded, o.currency) }}</span>
             <button v-if="o.product !== 'fee' && o.paid_at" @click="go('stock', o.id)">
@@ -226,7 +230,7 @@
                     更正
                   </button>
                   {{ c.refund_of ? '退回 ' : '' }}{{ money(c.amount, c.currency)
-                  }}<small v-if="c.refund_of">原付款 #{{ c.refund_of }}</small>
+                  }}<small v-if="c.payment_fee != null">含手续费 {{ c.payment_fee }} {{ c.currency }}</small><small v-if="c.refund_of">原付款 #{{ c.refund_of }}</small>
                 </td>
                 <td>
                   {{ names[c.payer] }}<small>{{ c.operator_name }}</small>

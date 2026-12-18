@@ -15,7 +15,7 @@ func (r *personalRepository) Books(ctx context.Context) (json.RawMessage, error)
 }
 func (r *personalRepository) BookCommand(ctx context.Context, request, op string, data json.RawMessage) (int64, error) {
 	var id int64
-	err := r.db.QueryRowContext(ctx, "SELECT lite_command($1,$2,$3)", request, op, string(data)).Scan(&id)
+	err := r.db.QueryRowContext(ctx, "SELECT lite_run_command($1,$2,$3,$4)", request, op, string(data), service.LiteActionScope(op)).Scan(&id)
 	var pg *pq.Error
 	if errors.As(err, &pg) {
 		switch pg.Code {

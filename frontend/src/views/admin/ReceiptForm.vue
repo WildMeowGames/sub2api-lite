@@ -41,6 +41,7 @@
           <option v-for="m in ['wechat', 'alipay', 'other']" :key="m" :value="m">{{ names[m] }}</option>
         </select></label
       >
+      <label>其中手续费（已含）<input v-model.trim="form.payment_fee" class="input" inputmode="decimal" placeholder="商家未列明可留空" /></label>
       <label>付款交易号<input v-model.trim="form.transaction_no" class="input" maxlength="128" /></label>
       <label>付款时间<input v-model="form.paid_at" class="input" type="datetime-local" step="1" /></label>
       <label>成交数量<input v-model="form.quantity" class="input" type="number" min="1" max="10000" /></label>
@@ -57,7 +58,7 @@
         <summary class="cursor-pointer">已存回执 · {{ history.length }} 条</summary>
         <p v-for="r in history" :key="r.id" class="mt-2">
           {{ dateTime(r.recorded_at) }} · {{ paymentLabels[r.payment_state] }} ·
-          {{ money(r.amount, r.currency) }} · 交付 {{ r.delivered ?? '—' }}/{{ r.quantity ?? '—' }} ·
+          {{ money(r.amount, r.currency) }}<span v-if="r.payment_fee != null">（含手续费 {{ r.payment_fee }}）</span> · 交付 {{ r.delivered ?? '—' }}/{{ r.quantity ?? '—' }} ·
           {{ r.transaction_no || '暂无交易号' }}
         </p>
       </details>
@@ -72,7 +73,7 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
-import { bookAPI, dateTime, minor, money, names, type Order, type Receipt } from '@/api/purchaseBook'
+import { bookAPI, dateTime, minor, money, names, paymentFee, type Order, type Receipt } from '@/api/purchaseBook'
 import { localTime, paymentLabels, readReceipt, type ReceiptFields } from './receipt'
 const props = defineProps<{ order: Order; history: Receipt[] }>()
 const emit = defineEmits<{ close: []; saved: [id: number] }>()
@@ -89,6 +90,7 @@ const form = reactive<ReceiptFields>({
       : order.paid != null
         ? (order.paid / 100).toFixed(2)
         : '',
+  payment_fee: latest?.payment_fee != null ? String(latest.payment_fee) : '',
   quantity: String(latest?.quantity ?? (order.paid_at ? order.quantity : '')),
   delivered: String(latest?.delivered ?? ''),
   paid_at: latest?.paid_at || order.paid_at ? localTime(latest?.paid_at || order.paid_at) : ''
@@ -131,6 +133,7 @@ async function save() {
         method: form.method || undefined,
         transaction_no: form.transaction_no || undefined,
         amount: form.amount ? minor(form.amount) : undefined,
+        payment_fee: paymentFee(form.payment_fee, form.amount ? minor(form.amount) : undefined),
         quantity: form.quantity === '' ? undefined : Number(form.quantity),
         delivered: form.delivered === '' ? undefined : Number(form.delivered),
         paid_at: form.paid_at ? new Date(form.paid_at).toISOString() : undefined
