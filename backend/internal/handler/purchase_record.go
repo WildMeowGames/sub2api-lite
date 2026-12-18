@@ -9,55 +9,63 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
-	"github.com/shopspring/decimal"
 )
 
 var (
 	manualWZYP  = regexp.MustCompile(`^https://wzyp\.cn/item/[a-zA-Z0-9]{1,32}$`)
 	manual16688 = regexp.MustCompile(`^https://www\.16688\.(?:com\.cn|store)/goods/G[0-9]{1,24}$`)
-	manualFee   = regexp.MustCompile(`^[0-9]{1,10}(\.[0-9]{1,6})?$`)
 )
+
+func validPurchaseLine(kind, line string) bool {
+	if kind == "phone" {
+		return line != "" && !strings.ContainsAny(line, "\r\n\x00")
+	}
+	if strings.IndexFunc(line, unicode.IsControl) >= 0 || strings.IndexFunc(line, unicode.IsSpace) >= 0 {
+		return false
+	}
+	if kind != "account" || strings.Contains(line, "-----") {
+		return false
+	}
+	for _, prefix := range []string{"使用说明", "发货格式", "交付格式", "卡密格式", "格式说明", "教程", "说明", "邮箱----密码----", "账号----密码----", "账户----密码----", "帐号----密码----"} {
+		if strings.HasPrefix(line, prefix) {
+			return false
+		}
+	}
+	parts := strings.SplitN(line, "----", 4)
+	return len(parts) == 3 && parts[0] != "" && parts[1] != "" && parts[2] != ""
+}
 
 // A purchase describes a completed sale. Prices and listings may have changed
 // since then, so recording it never depends on a network request.
 func (h *WorkspaceHandler) preparePurchase(data map[string]any) (map[string]any, error) {
 	var p struct {
-		Shop        string     `json:"shop"`
-		Source      string     `json:"source_id"`
-		Title       string     `json:"title"`
-		Product     string     `json:"product"`
-		URL         string     `json:"url"`
-		Currency    string     `json:"currency"`
-		Unit        *int64     `json:"unit_price"`
-		Quantity    int        `json:"quantity"`
-		Amount      int64      `json:"amount"`
-		Fee         string     `json:"payment_fee"`
-		Trade       string     `json:"merchant_order"`
-		Transaction string     `json:"transaction_no"`
-		Method      string     `json:"method"`
-		At          *time.Time `json:"at"`
-		Operator    string     `json:"operator_name"`
-		Payer       string     `json:"payer"`
-		Project     string     `json:"project"`
-		With        int64      `json:"with_order"`
-		Members     int        `json:"expected_members"`
-		Items       []string   `json:"items"`
+		Shop     string   `json:"shop"`
+		Source   string   `json:"source_id"`
+		Title    string   `json:"title"`
+		Product  string   `json:"product"`
+		URL      string   `json:"url"`
+		Currency string   `json:"currency"`
+		Unit     *int64   `json:"unit_price"`
+		Quantity int      `json:"quantity"`
+		Amount   int64    `json:"amount"`
+		With     int64    `json:"with_order"`
+		Members  int      `json:"expected_members"`
+		Items    []string `json:"items"`
 	}
 	raw, err := json.Marshal(data)
 	if err != nil || json.Unmarshal(raw, &p) != nil {
-		return nil, errors.New("请核对数量、实付总额和购买时间")
+		return nil, errors.New("请核对交付内容和实付总额")
 	}
-	for _, v := range []*string{&p.Shop, &p.Source, &p.Title, &p.Trade, &p.Transaction, &p.Operator, &p.Project} {
+	for _, v := range []*string{&p.Shop, &p.Source, &p.Title} {
 		*v = strings.TrimSpace(*v)
 		if len(*v) > 2048 || strings.IndexFunc(*v, unicode.IsControl) >= 0 {
-			return nil, errors.New("请核对商家、商品和单号，交付内容请单独粘贴")
+			return nil, errors.New("请核对商家和商品，交付内容请单独粘贴")
 		}
 	}
 	if p.Shop == "" || (p.Product != "account" && p.Product != "phone" && p.Product != "fee") {
@@ -83,47 +91,26 @@ func (h *WorkspaceHandler) preparePurchase(data map[string]any) (map[string]any,
 	if p.Currency == "" {
 		p.Currency = "CNY"
 	}
-	if p.Method == "" {
-		p.Method = "other"
-	}
-	if p.Operator == "" {
-		p.Operator = "本人"
-	}
-	if p.Payer == "" {
-		p.Payer = "personal"
-	}
 	if p.Amount <= 0 || p.Amount > 999999999999 || p.Unit != nil && (*p.Unit < 0 || *p.Unit > 999999999999) {
 		return nil, errors.New("请填写实际支付的整单总额")
 	}
-	if p.At != nil && (p.At.IsZero() || p.At.After(time.Now().Add(time.Minute))) {
-		return nil, errors.New("购买时间不能晚于当前时间")
+	if p.Product != "fee" && len(p.Items) == 0 {
+		return nil, errors.New("请粘贴商家交付的内容")
 	}
-	if p.Quantity < 1 || p.Quantity > 10000 || len(p.Items) > 0 && p.Quantity != len(p.Items) || p.Product == "fee" && (p.Quantity != 1 || len(p.Items) > 0) {
-		return nil, errors.New("请按每份一行填写，交付行数应与购买数量一致")
+	if p.Quantity < 1 || p.Quantity > 10000 || p.Product != "fee" && p.Quantity != len(p.Items) || p.Product == "fee" && (p.Quantity != 1 || len(p.Items) > 0) {
+		return nil, errors.New("请核对交付内容和份数")
 	}
 	out := map[string]any{"shop": p.Shop, "source_id": p.Source, "product": p.Product, "title": p.Title, "url": p.URL,
-		"platform": platform, "unit_price": p.Unit, "quantity": p.Quantity, "amount": p.Amount, "currency": p.Currency,
-		"method": p.Method, "payer": p.Payer, "operator_name": p.Operator, "project": p.Project, "at": p.At,
-		"merchant_order": p.Trade, "transaction_no": p.Transaction}
+		"platform": platform, "unit_price": p.Unit, "quantity": p.Quantity, "amount": p.Amount, "currency": p.Currency}
 	if p.With > 0 {
 		out["with_order"], out["expected_members"] = p.With, p.Members
-	}
-	if p.Fee != "" {
-		if !manualFee.MatchString(p.Fee) {
-			return nil, errors.New("请核对已含手续费，最多六位小数")
-		}
-		fee, _ := decimal.NewFromString(p.Fee)
-		if fee.GreaterThan(decimal.New(p.Amount, -2)) {
-			return nil, errors.New("手续费不能超过实付总额")
-		}
-		out["payment_fee"] = fee.String()
 	}
 	seen := make(map[[32]byte]int)
 	sealed := make([]string, len(p.Items))
 	fingerprints := make([]string, len(p.Items))
 	for i, line := range p.Items {
 		line = strings.TrimSpace(line)
-		if line == "" || strings.ContainsAny(line, "\r\n\x00") {
+		if !validPurchaseLine(p.Product, line) {
 			return nil, fmt.Errorf("请核对第 %d 份交付内容", i+1)
 		}
 		sum := sha256.Sum256([]byte(line))

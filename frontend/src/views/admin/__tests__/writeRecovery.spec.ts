@@ -60,6 +60,22 @@ describe('关页与丢失响应后的本地结果核对', () => {
     expect(apiClient.post).not.toHaveBeenCalled()
     wrapper.unmount()
   })
+  it.each([
+    ['delete_purchase', '已移至已删除', '/admin/procurement?view=orders&deleted=1'],
+    ['restore_purchase', '本地已保存', '/admin/procurement?view=orders&order=8'],
+    ['purge_purchase', '已彻底删除', '']
+  ])('断线后只查询 %s 的结果，不重新执行删除或恢复', async (action, text, href) => {
+    const trace = crypto.randomUUID()
+    localStorage.setItem(writePrefix + trace, JSON.stringify({ trace, at: new Date().toISOString(), order: 8, action }))
+    apiClient.get.mockResolvedValue({ data: { committed: true, id: 8, order_id: 8 } })
+    const wrapper = mount(WriteRecovery)
+    await flushPromises()
+    expect(wrapper.text()).toContain(text)
+    const links = wrapper.findAll('a').map(link => link.attributes('href')).filter(url => url?.startsWith('/admin/procurement'))
+    expect(links).toEqual(href ? [href] : [])
+    expect(apiClient.post).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
   it('成功及明确的校验错误不留待查记录，服务异常保留原编号', async () => {
     const run = (status: number) => trackWrite(crypto.randomUUID(), 'deliver', 1, undefined, async () => {
       if (status !== 200) throw { status }

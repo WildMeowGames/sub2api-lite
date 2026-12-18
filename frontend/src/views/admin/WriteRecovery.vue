@@ -12,10 +12,12 @@
       <time class="text-gray-500">{{ dateTime(item.at) }}</time>
       <b>{{ item.action === 'create_account' ? '库存本人授权' : names[item.action] }}</b>
       <span v-if="results[item.trace]?.committed" class="text-emerald-700 dark:text-emerald-400">
-        本地已保存<span v-if="results[item.trace]?.account_id"> · 账号 #{{ results[item.trace]?.account_id }}</span>
+        {{ item.action === 'delete_purchase' ? '已移至已删除' : item.action === 'purge_purchase' ? '已彻底删除' : '本地已保存' }}<span v-if="results[item.trace]?.account_id"> · 账号 #{{ results[item.trace]?.account_id }}</span>
       </span>
       <span v-else class="text-amber-700 dark:text-amber-400">{{ message(item) }}</span>
-      <a v-if="orderID(item)" :href="'/admin/procurement?view=orders&order=' + orderID(item)"
+      <a v-if="item.action === 'delete_purchase' && results[item.trace]?.committed"
+        href="/admin/procurement?view=orders&deleted=1" class="text-primary-600 hover:underline">查看已删除</a>
+      <a v-else-if="orderID(item) && !(item.action === 'purge_purchase' && results[item.trace]?.committed)" :href="'/admin/procurement?view=orders&order=' + orderID(item)"
         class="text-primary-600 hover:underline">采购单 #{{ orderID(item) }}</a>
       <a v-if="item.job" :href="'/usage?view=activity&job=' + item.job" class="text-primary-600 hover:underline">任务 #{{ item.job }}</a>
       <a :href="'/usage?view=activity&trace=' + item.trace" target="_blank" rel="noopener"

@@ -1,8 +1,11 @@
 <template>
   <section class="books space-y-4 text-sm text-gray-700 dark:text-gray-200">
     <div class="flex flex-wrap items-center gap-3">
+      <button v-if="section === 'orders'" class="btn btn-secondary" :disabled="deleting" @click="toggleTrash">
+        {{ inTrash ? '返回我的采购' : '已删除（' + (books?.deleted_orders?.length ?? 0) + '）' }}
+      </button>
       <input v-model.trim="search" class="input !w-64" placeholder="商家、订单号或账号" type="search" />
-      <select v-if="filters.length" v-model="status" class="input !w-auto">
+      <select v-if="filters.length && !inTrash" v-model="status" class="input !w-auto">
         <option value="">全部状态</option>
         <option v-for="f in filters" :key="f" :value="f">
           {{ f === 'pending' && section === 'stock' ? '待交付' : names[f] }}
@@ -30,7 +33,7 @@
         清除{{ setId ? '同次采购 #' + setId : filterOrder ? '批次 #' + filterOrder : '商家' }}筛选 ×
       </button>
       <button class="btn btn-secondary ml-auto" :disabled="busy" @click="load()">刷新</button>
-      <button v-if="section === 'orders'" class="btn btn-primary" @click="registering = true">
+      <button v-if="section === 'orders' && !inTrash" class="btn btn-primary" @click="registering = true">
         登记采购
       </button>
     </div>
@@ -49,7 +52,27 @@
           <button v-if="section !== 'cash'" @click="showSet('cash', setId)">查同次流水</button>
         </nav>
       </div>
-      <template v-if="section === 'orders'">
+      <template v-if="inTrash">
+        <p class="text-xs text-gray-500">已删除的采购暂不计入库存、支出和商家统计。恢复后保留原来的交付内容和登记时间。</p>
+        <article v-for="o in deletedOrders" :key="o.id" class="card flex flex-wrap items-center gap-4 p-4">
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-3">
+              <b>#{{ o.id }} · {{ o.shop }}</b>
+              <span class="badge">{{ names[o.product] }} × {{ o.quantity }}</span>
+              <span>实付 {{ money(o.paid, o.currency) }}</span>
+            </div>
+            <p class="mt-2 break-words text-xs text-gray-500">{{ o.title }} · 登记于 {{ dateTime(o.created_at) }} · 删除于 {{ dateTime(o.deleted_at) }}</p>
+          </div>
+          <button :disabled="deleting || busy" @click="changePurchase('restore_purchase', o)">恢复</button>
+          <button class="delete-purchase" :disabled="deleting || busy" @click="removeTarget = o">彻底删除</button>
+        </article>
+        <div v-if="!deletedOrders.length" class="card p-12 text-center text-gray-500">{{ search ? '暂无匹配记录' : '暂无已删除的采购' }}</div>
+      </template>
+      <template v-else-if="section === 'orders'">
+        <div v-if="lastDeleted" role="status" class="flex items-center gap-3 text-xs text-gray-500">
+          #{{ lastDeleted.id }} 已移至「已删除」
+          <button :disabled="deleting || busy" @click="changePurchase('restore_purchase', lastDeleted)">撤回</button>
+        </div>
         <div v-if="orders.length" class="flex flex-wrap items-center gap-5 text-xs text-gray-500">
           <span>共 {{ orders.length }} 笔采购</span>
           <span v-for="row in orderTotals" :key="row.currency">{{ row.currency }} 实付
@@ -62,7 +85,7 @@
             <a :href="'/usage?view=activity&order=' + o.id" target="_blank" rel="noopener" class="text-xs text-gray-500 hover:text-primary-600 hover:underline">#{{ o.id }} · 操作日志</a
             ><b>{{ o.shop }}</b
             ><span class="badge">{{ names[o.product] }} × {{ o.quantity }}</span
-            ><span>{{ names[o.method] }}</span
+            ><span v-if="o.method !== 'other'">{{ names[o.method] }}</span
             ><button v-if="!setId && books.purchase_sets?.[o.id]" class="text-xs"
               @click="showSet('orders', books.purchase_sets[o.id])">同次采购 #{{ books.purchase_sets[o.id] }}</button
             ><button v-if="o.product !== 'fee' && !['cancelled','refunded'].includes(o.status)" class="text-xs"
@@ -106,6 +129,7 @@
                   确认交付
                 </button>
               </template>
+              <button class="delete-purchase" :disabled="busy || deleting" @click="changePurchase('delete_purchase', o)">删除</button>
             </div>
           </div>
           <p v-if="o.cancelled_delivery && o.net && orderResidual(o)" class="text-xs text-gray-500">
@@ -298,11 +322,12 @@
                     @click="edit = { action: 'rebind', stock: s }">
                     {{ s.account_id ? '更正归属' : '补记归属' }}
                   </button>
+                  <button v-if="s.product === 'account' && (s.state === 'ready' || (s.state === 'reserved' && waitingByUnit.has(s.id)))"
+                    :disabled="busy || startingLogin !== undefined" @click="loginFromStock(s)">
+                    {{ startingLogin === s.id ? '打开中…' : s.state === 'reserved' ? '继续登录' : '登录' }}
+                  </button>
                   <template v-if="s.state === 'ready'">
-                    <template v-if="s.product === 'account'"
-                      ><button @click="edit = { action: 'reserve', stock: s }">发起授权</button
-                      ><button @click="edit = { action: 'bind', stock: s }">关联已有</button></template
-                    >
+                    <button v-if="s.product === 'account'" @click="edit = { action: 'bind', stock: s }">关联已有</button>
                     <button v-else @click="edit = { action: 'consume', stock: s }">登记消耗</button>
                   </template>
                   <button
@@ -336,7 +361,7 @@
             <tbody>
               <tr v-for="j in jobs" :key="j.id">
                 <td><a :href="'/usage?view=activity&job=' + j.id" target="_blank" rel="noopener"
-                  class="text-primary-600 hover:underline">#{{ j.id }} · 操作日志</a><small>{{ j.unit_id ? '库存授权' : '失效恢复' }}</small></td>
+                  class="text-primary-600 hover:underline">#{{ j.id }} · 操作日志</a><small>{{ j.unit_id ? '库存授权' : j.reason === 'purchase_deleted' ? '接码核对' : '失效恢复' }}</small></td>
                 <td>
                   {{ owner(j.account_id)?.name || j.proposed_name
                   }}<small>{{ owner(j.account_id)?.email || unit(j.unit_id)?.label }}</small>
@@ -448,9 +473,23 @@
         @filter="go('stock', undefined, $event)"
         @review="review = $event"
       />
-      <div v-if="empty" class="card p-12 text-center text-gray-500">暂无匹配记录</div>
+      <div v-if="empty && !inTrash" class="card p-12 text-center text-gray-500">暂无匹配记录</div>
     </template>
     <PurchaseRecord v-if="registering" @close="registering = false" @saved="recorded" />
+    <BaseDialog v-if="removeTarget" show title="彻底删除采购记录？" width="narrow" @close="cancelRemove">
+      <p class="break-words font-medium">
+        #{{ removeTarget.id }} · {{ removeTarget.shop }} · {{ names[removeTarget.product] }} × {{ removeTarget.quantity }}
+        · {{ money(removeTarget.paid, removeTarget.currency) }}
+      </p>
+      <p class="mt-3 text-sm leading-6 text-gray-500 dark:text-gray-400">
+        将永久删除本笔{{ removeTarget.product === 'fee' ? '分摊记录' : '库存、交付内容' }}、流水和凭证，无法撤销。
+        已添加的账号和其他采购会保留。此操作不会发起退款。
+      </p>
+      <template #footer>
+        <button class="btn btn-secondary" :disabled="deleting" @click="cancelRemove">取消</button>
+        <button class="btn btn-danger" :disabled="deleting" @click="changePurchase('purge_purchase', removeTarget)">{{ deleting ? '删除中…' : '确认彻底删除' }}</button>
+      </template>
+    </BaseDialog>
     <BaseDialog v-if="delivery" show :title="'库存 #' + delivery.id + ' · 交付内容'" @close="delivery = undefined">
       <pre class="whitespace-pre-wrap break-all rounded-xl bg-gray-50 p-4 text-sm dark:bg-dark-800">{{ delivery.content }}</pre>
       <template #footer>
@@ -494,10 +533,13 @@ import {
   names,
   type Books,
   type Cash,
+  type DeletedOrder,
   type Edit,
   type Hold,
   type Job,
   type Order,
+  type Product,
+  type Stock,
   type Owner
 } from '@/api/purchaseBook'
 import { adminAPI } from '@/api/admin'
@@ -506,6 +548,7 @@ import { nameMatcher } from '@/utils/nameSearch'
 import { useAppStore } from '@/stores/app'
 import BookAction from './BookAction.vue'
 import PurchaseRecord from './PurchaseRecord.vue'
+import { purchaseDestination } from './purchaseDelivery'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { useClipboard } from '@/composables/useClipboard'
 import { deliveryTarget, purchaseProgress, purchaseSet } from './checkout'
@@ -699,12 +742,86 @@ async function viewItem(id: number) {
     app.showError((e as Error).message || '无法读取交付内容')
   }
 }
-async function recorded(id: number) {
+async function recorded(id: number, product: Product) {
   registering.value = false
   search.value = status.value = ''
-  go('orders', id)
-  await load()
-  app.showSuccess('采购已登记')
+  await router.replace({ query: purchaseDestination(id, product) })
+  if (product === 'fee') await load()
+  app.showSuccess(product === 'fee' ? '费用已登记' : '采购已入库')
+}
+
+const inTrash = computed(() => props.section === 'orders' && route.query.deleted === '1')
+const deletedOrders = computed(() => books.value?.deleted_orders?.filter(o =>
+  match.value(o.shop, String(o.id), o.title, o.merchant_order || '')) ?? [])
+const lastDeletedId = ref<number>()
+const lastDeleted = computed(() => books.value?.deleted_orders?.find(o => o.id === lastDeletedId.value))
+const removeTarget = ref<DeletedOrder>()
+const deleting = ref(false)
+
+function toggleTrash() {
+  search.value = status.value = ''
+  void router.replace({ query: { view: 'orders', deleted: inTrash.value ? undefined : '1' } })
+}
+
+function cancelRemove() {
+  if (!deleting.value) removeTarget.value = undefined
+}
+
+async function changePurchase(action: 'delete_purchase' | 'restore_purchase' | 'purge_purchase', order: Order | DeletedOrder) {
+  if (deleting.value) return
+  deleting.value = true
+  const sibling = setOrders.value.find(row => row.id !== order.id)
+  try {
+    const data = { order_id: order.id, ...('deletion_id' in order ? { deletion_id: order.deletion_id } : {}) }
+    await bookAPI.save(action, data)
+    removeTarget.value = undefined
+    lastDeletedId.value = action === 'delete_purchase' ? order.id : undefined
+    await load()
+    if (action === 'restore_purchase') {
+      app.showSuccess('采购记录已恢复')
+      if (inTrash.value) {
+        search.value = status.value = ''
+        go('orders')
+      }
+    } else if (action === 'purge_purchase') {
+      app.showSuccess('采购记录已彻底删除')
+    } else if (setId.value) {
+      const remaining = sibling && books.value?.purchase_sets?.[sibling.id]
+      if (remaining) showSet('orders', remaining)
+      else go('orders', sibling?.id)
+    } else if (filterOrder.value || (merchant.value && !books.value?.orders.some(row => row.merchant_id === merchant.value))) {
+      go('orders')
+    }
+  } catch (e) {
+    removeTarget.value = undefined
+    app.showError((e as Error).message || '操作失败，请刷新后核对')
+    await load()
+  } finally {
+    deleting.value = false
+  }
+}
+
+const waitingByUnit = computed(() => new Map(books.value?.jobs
+  .filter(job => job.unit_id && job.status === 'waiting').map(job => [job.unit_id, job])))
+const startingLogin = ref<number>()
+async function loginFromStock(item: Stock) {
+  if (startingLogin.value !== undefined) return
+  startingLogin.value = item.id
+  try {
+    // Reuse the existing interactive authorization flow. Never forward delivery text.
+    if (item.state === 'ready') {
+      await bookAPI.save('reserve', { order_id: item.order_id, unit_id: item.id, quantity: 1 })
+      await load()
+    }
+    const job = waitingByUnit.value.get(item.id)
+    if (!job) throw new Error('无法打开登录，请刷新库存或查看授权任务')
+    creating.value = job
+  } catch (e) {
+    app.showError((e as Error).message || '无法打开登录')
+    await load()
+  } finally {
+    startingLogin.value = undefined
+  }
 }
 function go(view: string, order?: number, merchantId?: number) {
   void router.replace({ query: { view, order, merchant: merchantId } })
@@ -831,7 +948,10 @@ useIntervalFn(() => {
   display: block;
   margin-top: 4px;
 }
-.books button:not(.btn, .card) {
+.books .delete-purchase {
+  @apply text-rose-600 hover:underline dark:text-rose-400;
+}
+.books button:not(.btn, .card, .delete-purchase) {
   @apply text-primary-600 hover:underline dark:text-primary-400;
 }
 .books .badge {

@@ -114,6 +114,10 @@ func (h *WorkspaceHandler) BookCommand(c *gin.Context) {
 		response.BadRequest(c, "未知操作")
 		return
 	}
+	if (op == "delete_purchase" || op == "restore_purchase" || op == "purge_purchase") && event.OrderID == 0 {
+		response.BadRequest(c, "请选择采购记录")
+		return
+	}
 	if op == "record_purchase" {
 		data, err := h.preparePurchase(input.Data)
 		if err != nil {

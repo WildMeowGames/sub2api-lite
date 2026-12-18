@@ -42,16 +42,19 @@ func (r *personalRepository) Books(ctx context.Context) (json.RawMessage, error)
 }
 func (r *personalRepository) DeliveryByUnit(ctx context.Context, id int64) (string, error) {
 	var sealed string
-	err := r.db.QueryRowContext(ctx, "SELECT sealed FROM lite_delivery_items WHERE unit_id=$1", id).Scan(&sealed)
+	err := r.db.QueryRowContext(ctx, "SELECT d.sealed FROM lite_delivery_items d JOIN lite_stock s ON s.id=d.unit_id WHERE d.unit_id=$1", id).Scan(&sealed)
 	return sealed, err
 }
 
 func (r *personalRepository) BookCommand(ctx context.Context, request, op string, data json.RawMessage) (int64, error) {
 	var id int64
 	var err error
-	if op == "record_purchase" {
+	switch op {
+	case "record_purchase":
 		err = r.db.QueryRowContext(ctx, "SELECT lite_record_purchase($1,$2)", request, string(data)).Scan(&id)
-	} else {
+	case "delete_purchase", "restore_purchase", "purge_purchase":
+		err = r.db.QueryRowContext(ctx, "SELECT lite_change_purchase($1,$2,$3)", request, op, string(data)).Scan(&id)
+	default:
 		err = r.db.QueryRowContext(ctx, "SELECT lite_run_command($1,$2,$3,$4)", request, op, string(data), service.LiteActionScope(op)).Scan(&id)
 	}
 	var pg *pq.Error
@@ -61,7 +64,7 @@ func (r *personalRepository) BookCommand(ctx context.Context, request, op string
 			return 0, service.BookError(pg.Message)
 		case "23505":
 			if pg.Constraint == "lite_delivery_items_fingerprint_key" {
-				return 0, service.BookError("交付内容已在库存中，整批未重复登记")
+				return 0, service.BookError("交付内容已登记，请检查库存和「已删除」。已删除的采购可恢复，也可彻底删除后重新登记")
 			}
 			return 0, service.BookError("商家订单、交易号或库存已登记，未重复处理")
 		case "23502", "23514", "23503", "P0002", "22007", "22P02", "22003":
@@ -71,12 +74,12 @@ func (r *personalRepository) BookCommand(ctx context.Context, request, op string
 	return id, err
 }
 func (r *personalRepository) AddVoucher(ctx context.Context, id int64, mime string, raw []byte) error {
-	_, err := r.db.ExecContext(ctx, "INSERT INTO lite_vouchers(cash_id,mime,content) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", id, mime, raw)
+	_, err := r.db.ExecContext(ctx, "INSERT INTO lite_vouchers(cash_id,mime,content) VALUES((SELECT c.id FROM lite_cash c JOIN lite_orders o ON o.id=c.order_id WHERE c.id=$1 FOR UPDATE OF o),$2,$3) ON CONFLICT DO NOTHING", id, mime, raw)
 	return err
 }
 func (r *personalRepository) Voucher(ctx context.Context, id int64) (string, []byte, error) {
 	var mime string
 	var raw []byte
-	err := r.db.QueryRowContext(ctx, "SELECT mime,content FROM lite_vouchers WHERE id=$1", id).Scan(&mime, &raw)
+	err := r.db.QueryRowContext(ctx, "SELECT v.mime,v.content FROM lite_vouchers v JOIN lite_cash c ON c.id=v.cash_id JOIN lite_orders o ON o.id=c.order_id WHERE v.id=$1", id).Scan(&mime, &raw)
 	return mime, raw, err
 }

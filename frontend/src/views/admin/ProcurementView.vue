@@ -43,7 +43,8 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import type { ProcurementProduct, ProcurementOffer } from '@/api/workspace'
-import { bookAPI, names, type Books } from '@/api/purchaseBook'
+import { bookAPI, names, type Books, type Product } from '@/api/purchaseBook'
+import { purchaseDestination } from './purchaseDelivery'
 import { purchaseSet } from './checkout'
 import PurchaseBooks from './PurchaseBooks.vue'
 import WriteRecovery from './WriteRecovery.vue'
@@ -83,13 +84,9 @@ const linked = computed(() => withOrder.value && linkedBooks.value ? {
   with_order: withOrder.value.id,
   expected_members: purchaseSet(linkedBooks.value, withOrder.value.id).orders.length
 } : undefined)
-function showOrder(id: number) {
+function showOrder(id: number, product: Product) {
   selected.value = undefined
-  if (withOrder.value && linkedBooks.value) {
-    void router.replace({ query: { view: 'orders', set: purchaseSet(linkedBooks.value, withOrder.value.id).first } })
-  } else {
-    void router.replace({ query: { view: 'orders', order: id } })
-  }
+  void router.replace({ query: purchaseDestination(id, product) })
 }
 watch(() => route.fullPath, () => { selected.value = undefined })
 const products = [

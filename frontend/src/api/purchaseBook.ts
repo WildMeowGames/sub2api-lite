@@ -29,6 +29,10 @@ export interface Order {
   refunded: number
   net: number | null
 }
+export interface DeletedOrder extends Order {
+  deleted_at: string
+  deletion_id: string
+}
 export interface Stock {
   id: number
   order_id: number
@@ -132,6 +136,7 @@ export interface Books {
   week: Record<number, string>
   week_details?: Record<number, { as_of: string; event_id?: number; observed_at?: string; kind?: string; result?: string }>
   orders: Order[]
+  deleted_orders?: DeletedOrder[]
   stock: Stock[]
   cash: Cash[]
   jobs: Job[]
@@ -191,6 +196,10 @@ export const names: Record<string, string> = {
   verified: '已核实',
   removed: '本地移除',
   record_purchase: '登记采购',
+  delete_purchase: '删除采购',
+  restore_purchase: '恢复采购',
+  purge_purchase: '彻底删除采购',
+  purchase_deleted: '原采购已删除',
   refund: '登记退款',
   deliver: '确认交付',
   reserve: '发起授权',
@@ -262,13 +271,6 @@ export const bookAPI = {
       )
     ).data
   }
-}
-export function paymentFee(value: string, amount?: number) {
-  const fee = value.trim()
-  if (!fee) return undefined
-  if (!/^\d{1,10}(?:\.\d{1,6})?$/.test(fee)) throw new Error('手续费最多支持六位小数')
-  if (amount != null && Number(fee) > amount / 100) throw new Error('手续费不能超过实付金额')
-  return fee
 }
 export function minor(v: string | number) {
   const text = String(v).trim()

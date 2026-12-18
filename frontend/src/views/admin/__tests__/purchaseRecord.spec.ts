@@ -20,20 +20,23 @@ describe('购后登记', () => {
       linked: { with_order: 9, expected_members: 1 } } })
     await w.get('textarea').setValue(' first \r\n\r\nsecond\n')
     await w.get('input[placeholder*="按账单"]').setValue('12.93')
-    await w.get('input[placeholder*="仅记录"]').setValue('0.03')
+    expect(w.find('details').exists()).toBe(false)
     await w.get('form').trigger('submit')
     await flushPromises()
     expect(save).toHaveBeenCalledWith('record_purchase', expect.objectContaining({
-      shop: '测试店', source_id: 'ldxp-demo', product: 'phone', quantity: 2, amount: 1293, payment_fee: '0.03',
+      shop: '测试店', source_id: 'ldxp-demo', product: 'phone', quantity: 2, amount: 1293,
       unit_price: 670, items: ['first', 'second'], with_order: 9, expected_members: 1
     }), expect.any(String))
     expect(open).not.toHaveBeenCalled()
-    expect(w.emitted('saved')).toEqual([[12]])
+    expect(w.emitted('saved')).toEqual([[12, 'phone']])
+    for (const field of ['merchant_order', 'transaction_no', 'method', 'at', 'operator_name', 'payment_fee', 'project', 'payer']) {
+      expect(save.mock.calls[0][1]).not.toHaveProperty(field)
+    }
   })
   it('拒绝重复行和缺少实付的批次，保留输入便于修改', async () => {
     const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(11)
     const w = mount(PurchaseRecord, { props: { offer } })
-    await w.get('textarea').setValue('a\na')
+    await w.get('textarea').setValue('a----b----c\na----b----c')
     await w.get('form').trigger('submit')
     expect(save).not.toHaveBeenCalled()
     await w.get('input[placeholder*="按账单"]').setValue('1')
@@ -41,10 +44,14 @@ describe('购后登记', () => {
     expect(w.text()).toContain('内容重复')
     expect(save).not.toHaveBeenCalled()
     await w.get('textarea').setValue('')
-    await w.get('input[type=number]').setValue('5')
+    expect(w.find('input[type=number]').exists()).toBe(false)
+    await w.get('form').trigger('submit')
+    expect(save).not.toHaveBeenCalled()
+    expect(w.text()).toContain('未识别到有效交付内容')
+    await w.get('textarea').setValue('a----b----c')
     await w.get('form').trigger('submit')
     expect(save).toHaveBeenCalledWith('record_purchase', expect.objectContaining({
-      product: 'account', quantity: 5, amount: 100, items: []
+      product: 'account', quantity: 1, amount: 100, items: ['a----b----c']
     }), expect.any(String))
   })
   it('已扣费仍可单独标记未交付，带上前次核对版本和服务流水号', async () => {
