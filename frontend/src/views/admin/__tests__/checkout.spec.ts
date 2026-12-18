@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bookAPI, type Books, type CheckoutAttempt, type Order } from '@/api/purchaseBook'
-import { openCheckout, pendingTotals, purchaseProgress, purchaseSet, shopURL } from '../checkout'
+import { checkSelection, latestReview, openCheckout, pendingTotals, purchaseProgress, purchaseSet, shopURL } from '../checkout'
+import type { PurchaseLimits } from '@/api/workspace'
 import { orderPhase } from '../receipt'
 
 vi.mock('@/api/client', () => ({ apiClient: {} }))
@@ -12,6 +13,31 @@ const waiting = { id: 10, state: 'unconfirmed' } as CheckoutAttempt
 afterEach(() => vi.restoreAllMocks())
 
 describe('前往商家结算', () => {
+  const now = Date.parse('2026-12-18T09:00:00Z')
+  const limits: PurchaseLimits = {
+    trace_id: 'demo', checked_at: new Date(now).toISOString(), minimum: 2, maximum: 4,
+    stock: { state: 'ready' }, payment: { state: 'ready' }, methods: ['wechat'],
+    estimate: { quantity: 3, method: 'wechat', progress: { state: 'ready' }, total: 1998 }
+  }
+  it('按所选数量和方式比较最新整单价，过期、未公开或变更的报价不会串用', () => {
+    const check = (data: PurchaseLimits, method = 'wechat', qty = 3, at = now) =>
+      checkSelection(order, 2009, method, qty, data, at)
+    expect(check(limits)).toMatchObject({ changed: true, total: 1998, blocked: '' })
+    expect(check({ ...limits, stock: { state: 'hidden' }, maximum: null }).total).toBe(1998)
+    expect(check(limits, 'wechat', 3, now + 300001).total).toBeUndefined()
+    expect(check(limits, 'wechat', 2).total).toBeUndefined()
+    expect(check(limits, 'wechat', 5).blocked).toContain('可购范围')
+    expect(check(limits, 'alipay').blocked).toContain('不可用')
+    expect(check({ ...limits, pending: true }).total).toBeUndefined()
+    expect(check({ ...limits, maximum: 0 }).blocked).toContain('无可购库存')
+    expect(check({ ...limits, payment: { state: 'failed' } }).total).toBeUndefined()
+  })
+  it('已确认未下单的旧核对不再带入付款', () => {
+    const books = { checkouts: { 1: waiting }, checkout_reviews: { 10: { total: 1998 } } } as unknown as Books
+    expect(latestReview(books, 1)?.total).toBe(1998)
+    books.checkouts![1] = { ...waiting, state: 'not_ordered' }
+    expect(latestReview(books, 1)).toBeUndefined()
+  })
   it('同次采购独立汇总两类交付，保留取消和退款的单据但不算在待收数量里', () => {
     const books = {
       purchase_sets: { 1: 1, 2: 1, 3: 1, 4: 1 },
@@ -60,6 +86,10 @@ describe('前往商家结算', () => {
     expect(link.href).toBe(order.url)
     expect(link.rel).toContain('noreferrer')
     expect(tab.close).not.toHaveBeenCalled()
+    const choice = { quantity: 2, method: 'alipay', accept_changes: true, review_trace: 'trace', expected_total: 1332 }
+    save.mockResolvedValue(1)
+    await openCheckout(order, undefined, choice)
+    expect(save).toHaveBeenLastCalledWith('checkout', { order_id: 1, previous_checkout: null, ...choice })
   })
   it('旧窗口、未确认、网络失败或弹窗被拦截都不重复打开商家页', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)

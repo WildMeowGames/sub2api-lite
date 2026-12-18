@@ -63,7 +63,7 @@
         <div class="flex flex-wrap gap-x-6 gap-y-2 text-xs text-gray-500">
           <span v-for="r in toPay" :key="r.method + r.currency">
             {{ names[r.method] }} · {{ r.currency }} 待付 {{ r.count }} 笔
-            <b v-if="r.quoted"> · {{ r.quoted }} 笔商家报价合计 {{ money(r.total, r.currency) }}</b>
+            <b v-if="r.quoted"> · {{ r.quoted }} 笔原计划报价合计 {{ money(r.total, r.currency) }}</b>
             <span v-if="r.count > r.quoted"> · {{ r.count - r.quoted }} 笔未询到整单价</span>
           </span>
           <span>逐笔在商家页面扫码。待核对的订单请先查原单，避免重复付款。</span>
@@ -88,6 +88,14 @@
           <p v-if="books.checkouts?.[o.id]?.state === 'unconfirmed'" class="text-xs text-amber-700 dark:text-amber-400">
             {{ dateTime(books.checkouts[o.id].started_at) }} 发起结算，尚未确认是否生成商家订单。请核对商家订单和支付账单，拿到单号后保存回执。
           </p>
+          <p v-if="reviews[o.id]" class="text-xs text-gray-500">
+            结算前核对 · {{ reviews[o.id].quantity }} 份 · {{ names[reviews[o.id].method] }} ·
+            {{ reviews[o.id].total == null ? '在商家页核对金额' : '整单报价 ' + money(reviews[o.id].total, o.currency) }}
+            <span v-if="reviews[o.id].buyer_fee && reviews[o.id].fee != null">（含手续费 {{ reviews[o.id].fee }} 元）</span>
+            <span v-if="reviews[o.id].changed" class="ml-2 text-amber-700 dark:text-amber-400">已确认与原计划的差异</span>
+            <a v-if="reviews[o.id].lookup_trace" class="ml-3 text-primary-600" :href="'/usage?view=activity&trace=' + reviews[o.id].lookup_trace"
+              target="_blank" rel="noopener">{{ dateTime(reviews[o.id].checked_at) }} · 查看询价</a>
+          </p>
           <div
             v-if="receipts(o.id).length"
             class="flex flex-wrap items-center gap-3 rounded-lg bg-gray-50 px-3 py-2 text-xs dark:bg-dark-800"
@@ -111,7 +119,7 @@
           <div class="flex flex-wrap items-center gap-4">
             <span>{{ o.platform === 'manual' ? '报价' : '市场报价' }} {{ money(o.unit_price, o.currency) }} / 份</span>
             <span v-if="books.quotes?.[o.id]?.store_price != null">商家单价 {{ money(books.quotes[o.id].store_price, o.currency) }}</span>
-            <span v-if="books.quotes?.[o.id]?.total != null">商家应付 {{ money(books.quotes[o.id].total, o.currency) }}
+            <span v-if="books.quotes?.[o.id]?.total != null">原整单报价 {{ money(books.quotes[o.id].total, o.currency) }}
               <span v-if="books.quotes[o.id].buyer_fee && books.quotes[o.id].fee != null" class="text-xs text-gray-500">（含手续费 {{ books.quotes[o.id].fee }} 元）</span>
             </span>
             <span>实付 {{ money(o.paid, o.currency) }}</span
@@ -144,8 +152,8 @@
                   v-else-if="!o.merchant_order && shopURL(o.url)"
                   class="btn btn-secondary btn-sm"
                   :disabled="opening.has(o.id) || busy"
-                  @click="checkout(o)"
-                  >{{ opening.has(o.id) ? '保存进度中…' : '复制数量并前往商家' }}</button
+                  @click="reviewOrder = o"
+                  >{{ opening.has(o.id) ? '保存进度中…' : '核对并前往商家' }}</button
                 >
                 <button
                   v-if="!['closed', 'refunded'].includes(receipts(o.id)[0]?.payment_state)"
@@ -495,6 +503,8 @@
       />
       <div v-if="empty" class="card p-12 text-center text-gray-500">暂无匹配记录</div>
     </template>
+    <CheckoutReview v-if="reviewOrder" :order="reviewOrder" :quote="books?.quotes?.[reviewOrder.id]"
+      :saving="opening.has(reviewOrder.id)" @close="reviewOrder = undefined" @proceed="checkout" />
     <ReceiptForm
       v-if="edit?.action === 'receipt' && edit.order"
       :order="edit.order"
@@ -539,6 +549,7 @@ import {
   money,
   names,
   type Books,
+  type CheckoutReview as ReviewRecord,
   type Cash,
   type Edit,
   type Hold,
@@ -552,8 +563,9 @@ import { nameMatcher } from '@/utils/nameSearch'
 import { useAppStore } from '@/stores/app'
 import BookAction from './BookAction.vue'
 import ReceiptForm from './ReceiptForm.vue'
+import CheckoutReview from './CheckoutReview.vue'
 import { deliveryLabel, orderPhase, paymentLabels } from './receipt'
-import { openCheckout, pendingTotals, purchaseProgress, purchaseSet, shopURL } from './checkout'
+import { latestReview, openCheckout, pendingTotals, purchaseProgress, purchaseSet, shopURL, type CheckoutSelection } from './checkout'
 import MerchantQuality from './MerchantQuality.vue'
 import AccountReview from '@/components/account/AccountReview.vue'
 const CreateAccountModal = defineAsyncComponent(() => import('@/components/account/CreateAccountModal.vue'))
@@ -643,6 +655,14 @@ const matchingOrders = computed(
     ) || []
 )
 const orders = computed(() => matchingOrders.value.filter(o => !status.value || phase(o) === status.value))
+const reviews = computed(() => {
+  const byOrder: Record<number, ReviewRecord> = {}
+  for (const o of orders.value) {
+    const record = latestReview(books.value, o.id)
+    if (record) byOrder[o.id] = record
+  }
+  return byOrder
+})
 const toPay = computed(() => books.value ? pendingTotals(matchingOrders.value, books.value) : [])
 const stock = computed(
   () =>
@@ -722,16 +742,19 @@ const totals = computed(() =>
   })
 )
 const opening = ref(new Set<number>())
-async function checkout(o: Order) {
-  if (opening.value.has(o.id)) return
+const reviewOrder = ref<Order>()
+async function checkout(choice: CheckoutSelection) {
+  const o = reviewOrder.value
+  if (!o || opening.value.has(o.id)) return
   opening.value.add(o.id)
   try {
-    const copied = await openCheckout(o, books.value?.checkouts?.[o.id])
-    if (!copied) app.showWarning('请在商家页填写数量 ' + o.quantity)
+    const copied = await openCheckout(o, books.value?.checkouts?.[o.id], choice)
+    if (!copied) app.showWarning('请在商家页填写数量 ' + choice.quantity)
     if (status.value === 'pending') status.value = 'review'
   } catch (e) {
     app.showWarning((e as Error).message || '结算进度未确认，请先查原单')
   } finally {
+    reviewOrder.value = undefined
     await load()
     opening.value.delete(o.id)
   }

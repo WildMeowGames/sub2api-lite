@@ -142,6 +142,7 @@ export interface Owner {
 }
 export interface StoredQuote {
   trace_id: string
+  recorded_at?: string
   store_price?: number | null
   quantity: number
   method: string
@@ -149,6 +150,19 @@ export interface StoredQuote {
   fee?: number | null
   buyer_fee?: boolean | null
   subtotal?: number | null
+}
+export interface CheckoutReview {
+  checkout_id: number
+  method: string
+  quantity: number
+  lookup_trace: string | null
+  checked_at: string | null
+  total: number | null
+  minimum: number | null
+  maximum: number | null
+  fee: number | null
+  buyer_fee: boolean | null
+  changed: boolean
 }
 export interface CheckoutAttempt {
   id: number
@@ -166,6 +180,7 @@ export interface Books {
   }>
   purchase_sets?: Record<number, number>
   checkouts?: Record<number, CheckoutAttempt>
+  checkout_reviews?: Record<number, CheckoutReview>
   quotes?: Record<number, StoredQuote>
   receipts: Receipt[]
   delivery_checks?: Record<number, DeliveryCheck>

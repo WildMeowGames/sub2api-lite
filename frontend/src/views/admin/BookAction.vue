@@ -111,7 +111,11 @@
         <label>其中手续费（已含）<input v-model.trim="paidFee" class="input" inputmode="decimal"
           :readonly="receipt?.payment_fee != null" placeholder="未列明可留空" /></label>
         <p v-if="storedQuote?.total != null" class="col-span-2 text-xs text-gray-500">
-          下单时商家应付 {{ money(storedQuote.total, currency) }}<span v-if="storedQuote.buyer_fee && storedQuote.fee != null">，含手续费 {{ storedQuote.fee }} 元</span>。请核对实际账单。
+          原计划报价 {{ money(storedQuote.total, currency) }}<span v-if="storedQuote.buyer_fee && storedQuote.fee != null">，含手续费 {{ storedQuote.fee }} 元</span>。请核对实际账单。
+        </p>
+        <p v-if="preflight" class="col-span-2 text-xs text-gray-500">
+          结算前核对 {{ preflight.quantity }} 份 · {{ names[preflight.method] }} ·
+          {{ preflight.total == null ? '金额待核对' : '商家报价 ' + money(preflight.total, currency) }}
         </p>
         <p v-if="receipt?.page_amount != null" class="col-span-2 text-xs text-gray-500">
           回执页面金额 {{ money(receipt.page_amount, currency) }}。请按账单确认实付，手续费已含在内。
@@ -285,7 +289,7 @@
           required
           type="checkbox"
           v-model="acceptChanges"
-        />成交数量、支付方式或金额与原计划不同，已核实差异
+        />成交数量、支付方式或金额与原计划或结算前记录不同，已核实差异
       </label>
       <label
         v-if="action === 'pay' && product !== 'fee' && receipt?.payment_state === 'paid' && receipt.delivered"
@@ -322,7 +326,7 @@ import { useStorage } from '@vueuse/core'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { localTime, readReceipt, ReceiptError } from './receipt'
 import { observeClient } from '@/api/clientObservations'
-import { purchaseSet } from './checkout'
+import { latestReview, purchaseSet } from './checkout'
 import { bookAPI, cashNet, claimAction, minor, money, names, paymentFee, phoneDelivery, phoneReason, type Books, type Edit, type Product } from '@/api/purchaseBook'
 const props = defineProps<{ edit: Edit; books?: Books }>()
 const emit = defineEmits<{ close: []; saved: [id: number, next?: 'account' | 'phone'] }>()
@@ -346,9 +350,10 @@ const unchangedReview = computed(() => action === 'review_phone' && deliveryResu
 const acceptChanges = ref(false)
 const checkedNoOrder = ref(false)
 const checkout = order ? props.books?.checkouts?.[order.id] : undefined
+const preflight = order ? latestReview(props.books, order.id) : undefined
 const check = receipt ? props.books?.delivery_checks?.[receipt.id] : undefined
 const confirmDelivery = ref(check?.state === 'waiting')
-const actualMethod = ref((action === 'pay' && receipt?.method) || order?.method || 'other')
+const actualMethod = ref((action === 'pay' && (receipt?.method || preflight?.method)) || order?.method || 'other')
 const offer = quote?.offer
 const preferredMethod = useStorage('lite.pay.method', 'wechat')
 const method = ref(preferredMethod.value)
@@ -357,7 +362,7 @@ const quantity = ref(
     (action === 'deliver' && order
       ? Math.max(0, (receipt?.delivered ?? order.quantity) - order.delivered)
       : action === 'pay'
-        ? (receipt?.quantity ?? order?.quantity ?? 1)
+        ? (receipt?.quantity ?? preflight?.quantity ?? order?.quantity ?? 1)
         : 1)
 )
 const { limits, confirmed, checking, connection, cooldown, retry, total } = useMerchantLookup(offer?.url, method, quantity)
@@ -443,6 +448,8 @@ const changed = computed(
     order &&
     (quantity.value !== order.quantity ||
       actualMethod.value !== order.method ||
+      (preflight && (quantity.value !== preflight.quantity || actualMethod.value !== preflight.method ||
+        (preflight.total != null && !!amount.value && Math.round(Number(amount.value) * 100) !== preflight.total))) ||
       (estimate.value != null && !!amount.value && Math.round(Number(amount.value) * 100) !== estimate.value))
 )
 const problem = ref(''),
