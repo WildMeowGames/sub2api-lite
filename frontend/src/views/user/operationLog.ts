@@ -34,7 +34,7 @@ export const labels: Record<string, string> = {
   purchase: '来源变动', reauth: '重新授权', rate_limit: '限流', restricted: '临时禁调', overload: '过载',
   storage: '数据库操作失败', request_failed: '请求失败', invalid_input: '参数有误', unknown_action: '未知操作',
   timeout: '连接超时', throttled: '请求受限', merchant_http: '商家响应异常', invalid_response: '响应格式异常',
-  merchant_rejected: '商家未返回有效数据', busy: '已有任务执行中', changed: '账号或检测结果已变化',
+  verification_required: '商家要求本人验证，已停止重试', merchant_rejected: '商家未返回有效数据', busy: '已有任务执行中', changed: '账号或检测结果已变化',
   settings_changed: '检测设置已变化', unavailable: '当前不可用', audio_accepted: '接受音频输入',
   audio_unsupported: '拒绝音频输入', automatic_check: '自动检测', manual_check: '手动检测',
   transport: '网络传输中断', forbidden: '拒绝访问', upstream: '上游异常', no_data: '缺少数据',

@@ -2,6 +2,7 @@ import { computed, onMounted, onScopeDispose, ref, shallowRef, watch, type Ref }
 import { workspaceAPI, type PurchaseLimits, type MerchantProgress } from '@/api/workspace'
 
 export function lookupLabel(step?: MerchantProgress) {
+  if (step?.reason === 'verification_required') return '需本人验证'
   switch (step?.state) {
     case 'queued': return '排队中'
     case 'checking': return step.attempt && step.attempt > 1 ? '第 ' + step.attempt + ' 次查询' : '查询中…'

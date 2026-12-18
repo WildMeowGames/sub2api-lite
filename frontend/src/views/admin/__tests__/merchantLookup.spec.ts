@@ -67,6 +67,35 @@ describe('商家询价和手续费', () => {
     expect(w.text()).toContain('商家应付合计')
     w.unmount()
   })
+  it('商家要求本人验证时保留市场参考，仅经明确选择允许保存计划', async () => {
+    const challenge = { state: 'failed', reason: 'verification_required' }
+    request.mockResolvedValue({ pending: false, stock: challenge, price: challenge, payment: { state: 'blocked' } })
+    const w = render()
+    await flushPromises()
+    expect(w.text()).toContain('商家要求本人验证')
+    expect(w.text()).toContain('按市场报价估算 ¥20.10')
+    expect(w.text()).not.toContain('可购数量不足')
+    expect(w.get('a').attributes('href')).toBe(quote.offer.url)
+    expect(w.get('button.btn-primary').attributes('disabled')).toBeDefined()
+    await w.get('input[type="checkbox"]').setValue(true)
+    expect(w.get('button.btn-primary').attributes('disabled')).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(request).toHaveBeenCalledOnce()
+    w.unmount()
+  })
+  it('店铺仅支持支付宝时切换支付偏好并按选定份数重新询价', async () => {
+    const single = { ...ready, methods: ['alipay'], estimate: undefined }
+    request.mockResolvedValueOnce(single).mockResolvedValue({
+      ...single, estimate: { ...ready.estimate, total: 2005, fee: '0.546', method: 'alipay' }
+    })
+    const w = render()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(320)
+    expect(request.mock.calls[1][4]).toEqual({ method: 'alipay', quantity: 3 })
+    expect(w.text()).toContain('商家应付合计 ¥20.05')
+    expect(w.text()).toContain('已含手续费 0.546 元')
+    w.unmount()
+  })
   it('保留四位手续费，金额列只计算实际付款', () => {
     expect(paymentFee('0.5443',1998)).toBe('0.5443')
     expect(paymentFee('',1998)).toBeUndefined()

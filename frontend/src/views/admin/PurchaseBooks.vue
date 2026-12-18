@@ -79,7 +79,8 @@
             {{ names[books.checkout_changes[o.id].preferred_method] }}
           </p>
           <div class="flex flex-wrap items-center gap-4">
-            <span>报价 {{ money(o.unit_price, o.currency) }} / 份</span>
+            <span>{{ o.platform === 'manual' ? '报价' : '市场报价' }} {{ money(o.unit_price, o.currency) }} / 份</span>
+            <span v-if="books.quotes?.[o.id]?.store_price != null">商家单价 {{ money(books.quotes[o.id].store_price, o.currency) }}</span>
             <span v-if="books.quotes?.[o.id]?.total != null">商家应付 {{ money(books.quotes[o.id].total, o.currency) }}
               <span v-if="books.quotes[o.id].buyer_fee && books.quotes[o.id].fee != null" class="text-xs text-gray-500">（含手续费 {{ books.quotes[o.id].fee }} 元）</span>
             </span>

@@ -78,7 +78,11 @@
               上次核对 {{ new Date(limits.checked_at).toLocaleTimeString() }} · {{ money(limits.unit_price, currency) }} · 库存 {{ limits.maximum ?? '未公开' }}，仅供参考
             </p>
             <p v-if="connection" role="status" class="mt-2 text-amber-600">{{ connection }}</p>
-            <p v-if="lookupFailed && !connection" class="mt-2 text-amber-600">未确认的项目请在商家页核对。</p>
+            <p v-if="verificationRequired" role="status" class="mt-2 text-amber-700 dark:text-amber-400">
+              商家要求本人验证，后台已停止重试。
+              <a :href="offer?.url" class="font-medium underline" target="_blank" rel="noopener noreferrer">打开商品页核对</a>
+            </p>
+            <p v-else-if="lookupFailed && !connection" class="mt-2 text-amber-600">未确认的项目请在商家页核对。</p>
             <p v-if="wholePrice != null" class="mt-2">市场参考 {{ money(estimate, currency) }} · 按 {{ quantity }} 份和{{ names[method] }}向商家询价</p>
             <p v-if="adjustment" class="mt-2 text-amber-600">{{ adjustment }}</p>
             <label v-if="needsConfirmation && !quoteIssue" class="mt-2 flex items-center gap-2 text-gray-700 dark:text-gray-200">
@@ -312,6 +316,11 @@ watch(methods, (items) => {
 const allowDraft = ref(false)
 const lookupFailed = computed(() =>
   !!connection.value || limits.value?.stock?.state === 'failed' || limits.value?.payment?.state === 'failed' || total.value?.progress.state === 'failed'
+)
+const verificationRequired = computed(() =>
+  [limits.value?.stock, limits.value?.payment, total.value?.progress].some(
+    step => step?.reason === 'verification_required'
+  )
 )
 const needsConfirmation = computed(() => !!offer && (checking.value || lookupFailed.value || wholePrice.value == null))
 const draftBlocked = computed(() => needsConfirmation.value && !allowDraft.value)

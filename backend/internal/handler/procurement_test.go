@@ -319,3 +319,35 @@ func TestProcurementMerchantRateLimitAndChallenge(t *testing.T) {
 		require.Equal(t, int32(1), calls.Load())
 	}
 }
+
+func TestProcurementVerificationPageIsNotStockOrZeroPrice(t *testing.T) {
+	t.Setenv("LITE_PRICEAI_PROXY", "")
+	for _, status := range []int{200, 403} {
+		f := newProcurementFeed()
+		log := new(testMerchantJournal)
+		f.journal = log
+		var calls atomic.Int32
+		f.merchant.Transport = offerTransport(func(r *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			html := " \n<!DOCTYPE html><html><script>showCaptcha('private-challenge')</script></html>"
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(html))}, nil
+		})
+		link := "https://wzyp.cn/item/DEMO"
+		f.lookupSnapshot(link, true, false, false)
+		var result merchantSnapshot
+		require.Eventually(t, func() bool {
+			result, _ = f.lookupSnapshot(link, true, true, false)
+			return !result.Pending
+		}, time.Second, time.Millisecond)
+		require.Equal(t, "verification_required", result.Stock.Reason)
+		require.Nil(t, result.Price)
+		require.Nil(t, result.Maximum)
+		require.Nil(t, result.Estimate)
+		require.Equal(t, int32(1), calls.Load())
+		require.Len(t, log.events, 2)
+		require.Equal(t, "verification_required", log.events[1].Reason)
+		require.Equal(t, status, log.events[1].Info.Status)
+		raw, _ := json.Marshal(log.events)
+		require.NotContains(t, string(raw), "private-challenge")
+	}
+}

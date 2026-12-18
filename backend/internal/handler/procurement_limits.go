@@ -104,6 +104,24 @@ func (f *procurementFeed) publicItemRequest(ctx context.Context, endpoint string
 		return merchantNetworkError(err)
 	}
 	defer res.Body.Close()
+	// Shop verification may arrive as an HTML page with status 200. Recognize
+	// the response locally. Never echo the page, save its data or retry it.
+	var content io.Reader = res.Body
+	if res.StatusCode == http.StatusOK || res.StatusCode == http.StatusForbidden {
+		prefix, err := io.ReadAll(io.LimitReader(res.Body, 32<<10))
+		if err != nil {
+			return merchantNetworkError(err)
+		}
+		if bytes.HasPrefix(bytes.TrimSpace(prefix), []byte("<")) {
+			html := bytes.ToLower(prefix)
+			for _, marker := range []string{"captcha", "滑动验证", "安全验证", "人机验证", "cf-chl-"} {
+				if bytes.Contains(html, []byte(marker)) {
+					return &merchantError{reason: "verification_required", status: res.StatusCode}
+				}
+			}
+		}
+		content = io.MultiReader(bytes.NewReader(prefix), res.Body)
+	}
 	if res.StatusCode != http.StatusOK {
 		e := &merchantError{reason: "merchant_http", status: res.StatusCode, transient: res.StatusCode == 408 || res.StatusCode == 429 || res.StatusCode >= 500}
 		if res.StatusCode == 429 || res.StatusCode == 503 {
@@ -122,7 +140,7 @@ func (f *procurementFeed) publicItemRequest(ctx context.Context, endpoint string
 		}
 		return e
 	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(out); err != nil {
+	if err := json.NewDecoder(io.LimitReader(content, 2<<20)).Decode(out); err != nil {
 		var netErr net.Error
 		if errors.As(err, &netErr) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
 			return merchantNetworkError(err)
