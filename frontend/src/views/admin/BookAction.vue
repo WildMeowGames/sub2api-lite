@@ -5,7 +5,7 @@
         <b>{{ shop }}</b> · {{ names[product] }} {{ order ? ' · 批次 #' + order.id : '' }}
         <p v-if="order || quote" class="mt-1 break-words text-xs text-gray-500">{{ title }}</p>
         <p v-if="order" class="mt-1">
-          已交付 {{ order.delivered }}/{{ order.quantity }}　{{
+          已交付 {{ order.delivered }}/{{ deliveryTarget(order) }}　{{
             order.net == null
               ? '报价合计 ' + money(estimate, currency)
               : '净支出 ' + money(order.net, currency)
@@ -171,6 +171,21 @@
         <label>退款金额（{{ currency }}）<input v-model.trim="refundAmount" class="input" required inputmode="decimal" /></label>
         <label>退款到账时间<input v-model="refundAt" type="datetime-local" :min="at" step="1" class="input" required /></label>
         <label>退款凭证引用<input v-model.trim="refundVoucher" class="input" /></label>
+      </template>
+      <template v-if="action === 'review_delivery' && order">
+        <p class="col-span-2 text-xs text-gray-500">
+          原购 {{ order.quantity }} 份，已入库 {{ order.delivered }} 份，累计退款 {{ money(order.refunded, order.currency) }}。
+          只退差价请填 0。商家后来同意补发时，可调低退回份数，再按实际收货入库。
+        </p>
+        <label>累计不再发货的份数<input v-model.number="cancelledDelivery" class="input" required
+          type="number" min="0" :max="order.quantity - order.delivered" /></label>
+        <div class="self-end pb-2">
+          <p>仍待交付 {{ Math.max(0, order.quantity - order.delivered - cancelledDelivery) }} 份</p>
+        </div>
+        <label class="col-span-2 flex items-center gap-2">
+          <input v-model="checkedDelivery" type="checkbox" required />
+          已向商家核对未发货份数。此次调整不会新增退款或变更已入库的内容。
+        </label>
       </template>
       <label v-if="action === 'allocate'"
         >目标账号批次<select v-model="target" class="input" required>
@@ -345,7 +360,7 @@ import { useStorage } from '@vueuse/core'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { localTime, readReceipt, ReceiptError } from './receipt'
 import { observeClient } from '@/api/clientObservations'
-import { latestReview, purchaseSet } from './checkout'
+import { deliveryTarget, latestReview, purchaseSet } from './checkout'
 import { bookAPI, cashNet, claimAction, minor, money, names, paymentFee, phoneDelivery, phoneReason, type Books, type Edit, type Product } from '@/api/purchaseBook'
 const props = defineProps<{ edit: Edit; books?: Books }>()
 const emit = defineEmits<{ close: []; saved: [id: number, next?: 'account' | 'phone'] }>()
@@ -357,6 +372,9 @@ const claimAmount = (cashNet(claimItems) < 0 ? '应冲减 ' : '应报销 ') +
   money(Math.abs(cashNet(claimItems)), claimItems[0]?.currency ?? 'CNY')
 const memberCount = props.edit.withOrder && props.books ? purchaseSet(props.books, props.edit.withOrder.id).orders.length : undefined
 const order = props.edit.order ?? props.books?.orders.find((o) => o.id === stock?.order_id)
+const cancelledDelivery = ref(order?.cancelled_delivery ?? 0)
+const checkedDelivery = ref(false)
+watch(cancelledDelivery, () => { checkedDelivery.value = false }, { flush: 'sync' })
 const receipt = props.books?.receipts?.find((r) => r.order_id === order?.id)
 const pairedRefund = action === 'pay' && receipt?.payment_state === 'refunded'
 const refundTransaction = ref(''), refundAmount = ref(''), refundAt = ref(''), refundVoucher = ref('')
@@ -381,7 +399,7 @@ const method = ref(preferredMethod.value)
 const quantity = ref(
   quote?.quantity ??
     (action === 'deliver' && order
-      ? Math.max(0, (receipt?.delivered ?? order.quantity) - order.delivered)
+      ? Math.max(0, Math.min(receipt?.delivered ?? order.quantity, deliveryTarget(order)) - order.delivered)
       : action === 'pay'
         ? (receipt?.quantity ?? preflight?.quantity ?? order?.quantity ?? 1)
         : 1)
@@ -421,7 +439,7 @@ const product = ref<Product>(
 const minimum = computed(() => Math.max(1, offer?.minOrderQuantity ?? 1, confirmed.value?.minimum ?? 1))
 const maximum = computed(() =>
   action === 'deliver' && order
-    ? order.quantity - order.delivered
+    ? deliveryTarget(order) - order.delivered
     : action === 'reserve' && stock
       ? 1
       : Math.min(offer?.stockCount ?? 10000, confirmed.value?.maximum ?? 10000)
@@ -615,9 +633,18 @@ async function submit(event: SubmitEvent) {
     if (action === 'allocate') data.target = target.value
     if (action === 'replace') Object.assign(data, { target: stock?.id, label: label.value })
     if (action === 'reserve') Object.assign(data, { quantity: quantity.value, prefix: prefix.value })
+    if (action === 'review_delivery' && order) Object.assign(data, {
+      quantity: cancelledDelivery.value,
+      confirmed: checkedDelivery.value,
+      previous_revision: order.delivery_revision ?? 0,
+      expected_delivered: order.delivered,
+      expected_refunded: order.refunded,
+      expected_receipt: receipt?.id ?? null
+    })
     if (action === 'deliver')
       Object.assign(data, {
         quantity: quantity.value,
+        expected_delivery_revision: order?.delivery_revision ?? 0,
         expected_delivered: order?.delivered,
         expected_receipt: receipt?.id ?? null,
         labels: labels.value

@@ -59,7 +59,8 @@
       /></label>
       <div v-if="order.product !== 'fee' && form.delivered !== ''"
         class="col-span-2 space-y-2 rounded-lg bg-gray-50 p-3 text-xs dark:bg-dark-800">
-        <p>回执累计 {{ form.delivered }} 份 · 已入库 {{ order.delivered }} 份 · 可补入 {{ delta }} 份</p>
+        <p>回执累计 {{ form.delivered }} 份 · 已入库 {{ order.delivered }} 份 · 可补入 {{ withinTarget ? delta : 0 }} 份</p>
+        <p v-if="!withinTarget" class="text-amber-600">回执超过核对后的应交付数量。若商家已补发，请先在原单调整未发货退款份数。</p>
         <label v-if="canConfirm" class="flex items-center gap-2">
           <input v-model="confirmed" type="checkbox" />
           我已核对交付内容，累计收到 {{ form.delivered }} 份，{{ order.paid_at ? '保存后' : '核对付款后' }}补入 {{ delta }} 份
@@ -68,6 +69,7 @@
           保存后将撤回原收货确认。请按最新回执重新核对。
         </p>
         <p v-else-if="canConfirm" class="text-gray-500">需要填写库存标识或有效期时，请先不勾选，稍后用「确认交付」登记。</p>
+        <p v-else-if="delta && form.payment_state === 'refunded' && order.net" class="text-gray-500">部分退款后，请从原单单独确认实际交付。</p>
         <p v-else-if="delta && form.payment_state !== 'paid'" class="text-gray-500">回执显示已支付后才能确认收货。</p>
       </div>
       <p v-if="error" class="col-span-2 text-rose-600" role="alert">{{ error }}
@@ -98,6 +100,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { bookAPI, dateTime, minor, money, names, paymentFee, type DeliveryCheck, type Order, type Receipt } from '@/api/purchaseBook'
 import { observeClient } from '@/api/clientObservations'
+import { deliveryTarget } from './checkout'
 import { ReceiptError, deliveryLabel, localTime, paymentLabels, readReceipt, type ReceiptFields } from './receipt'
 const props = defineProps<{ order: Order; history: Receipt[]; checks?: Record<number, DeliveryCheck> }>()
 const emit = defineEmits<{ close: []; saved: [id: number]; review: [id: number] }>()
@@ -125,7 +128,8 @@ const canReview = computed(() => !order.paid_at && order.status === 'pending' &&
 const confirmed = ref(check?.state === 'waiting')
 const submitted = ref(false)
 const delta = computed(() => Math.max(0, Number(form.delivered) - order.delivered))
-const canConfirm = computed(() => order.product !== 'fee' && order.status !== 'refunded' &&
+const withinTarget = computed(() => !order.cancelled_delivery || Number(form.delivered) <= deliveryTarget(order))
+const canConfirm = computed(() => order.product !== 'fee' && order.status !== 'refunded' && withinTarget.value &&
   form.payment_state === 'paid' && delta.value > 0 && Number(form.delivered) <= Number(form.quantity || order.quantity))
 // A previous confirmation never carries over to edited or pasted details.
 watch(form, () => { confirmed.value = false }, { flush: 'sync' })
@@ -176,6 +180,7 @@ async function save(event: SubmitEvent) {
         currency: order.currency,
         previous: latest?.id,
         expected_check: check?.revision ?? null,
+        expected_delivery_revision: order.delivery_revision ?? 0,
         confirm_delivery: canConfirm.value && confirmed.value,
         merchant_order: form.merchant_order,
         payment_state: form.payment_state,

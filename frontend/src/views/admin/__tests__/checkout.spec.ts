@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bookAPI, type Books, type CheckoutAttempt, type Order } from '@/api/purchaseBook'
-import { checkSelection, latestReview, openCheckout, pendingTotals, purchaseProgress, purchaseSet, shopURL } from '../checkout'
+import { checkSelection, deliveryTarget, latestReview, openCheckout, pendingTotals, purchaseProgress, purchaseSet, shopURL } from '../checkout'
 import type { PurchaseLimits } from '@/api/workspace'
 import { orderPhase } from '../receipt'
 
@@ -71,6 +71,13 @@ describe('前往商家结算', () => {
     ])
     expect(orderPhase(order, waiting)).toBe('review')
     expect(orderPhase(order, { ...waiting, state: 'not_ordered' })).toBe('pending')
+  })
+  it('未发货退款只减少应收数量，实付份数和原始采购计划保留', () => {
+    const partial = { ...order, status: 'delivery_closed', paid_at: '2026-12-18', cancelled_delivery: 1, delivered: 2, refunded: 666 }
+    expect(deliveryTarget(partial)).toBe(2)
+    expect(deliveryTarget({ ...partial, cancelled_delivery: 0 })).toBe(3)
+    expect(purchaseProgress([partial])).toEqual([{ product: 'account', planned: 3, paid: 3, delivered: 2, returned: 1 }])
+    expect(deliveryTarget({ ...partial, cancelled_delivery: 3, delivered: 0 })).toBe(0)
   })
   it('结算进度保存成功才前往商品页', async () => {
     const link = { click: vi.fn(), href: '', rel: '' }

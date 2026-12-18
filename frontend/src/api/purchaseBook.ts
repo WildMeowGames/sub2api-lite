@@ -16,6 +16,8 @@ export interface Order {
   currency: string
   quantity: number
   delivered: number
+  cancelled_delivery?: number
+  delivery_revision?: number
   used: number
   unit_price: number | null
   method: string
@@ -240,6 +242,9 @@ export const names: Record<string, string> = {
   paid: '待交付',
   partial: '部分交付',
   delivered: '已交付',
+  delivery_closed: '交付已结清',
+  review_delivery: '核对未发货退款',
+  returned: '未发货已退',
   refunded: '已退款',
   ready: '可用',
   used: '已使用',

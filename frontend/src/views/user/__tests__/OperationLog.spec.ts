@@ -52,6 +52,11 @@ describe('操作日志', () => {
     expect(summary({ ...row, step: 'phone_review', reason: 'timeout',
       info: { billing: 'used', delivery_result: 'missing' } })).toBe('已扣费 · 未收到 · 等待超时')
   })
+  it('退款后应交付数量不会被显示为已收数量', () => {
+    expect(summary({ ...row, step: 'delivery_adjustment', reason: '',
+      info: { due_quantity: 2, delivered: 1, quantity: 1 } })).toBe('应交付 2 份 · 未发货已退 1 份')
+    expect(displayValue('job_status', 'skipped')).toBe('已跳过')
+  })
   it('仅在展开时显示本机关联资料，导出的历史事件不混入当前资料', async () => {
     const local = { merchant_order: 'DEMO-ORDER', email: 'demo@example.invalid' }
     get.mockResolvedValue({ data: [{ ...row, local }] })

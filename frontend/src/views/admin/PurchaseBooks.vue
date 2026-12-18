@@ -41,6 +41,7 @@
         <b>同次采购 #{{ setId }} · {{ setOrders.length }} 笔</b>
         <span v-for="row in progress" :key="row.product">
           {{ names[row.product] }} {{ row.planned }} 份 · 已付 {{ row.paid }} · 已入库 {{ row.delivered }}
+          <template v-if="row.returned"> · 未发货已退 {{ row.returned }}</template>
         </span>
         <nav class="ml-auto flex gap-3">
           <button v-if="section !== 'orders'" @click="showSet('orders', setId)">看订单</button>
@@ -56,8 +57,8 @@
             class="card p-4 text-left"
             @click="status = status === s ? '' : s"
           >
-            <span class="text-xs text-gray-500">{{ names[s] }}</span
-            ><b class="ml-3 text-xl">{{ matchingOrders.filter((o) => phase(o) === s).length }}</b>
+            <span class="text-xs text-gray-500">{{ s === 'delivered' ? '交付完成' : names[s] }}</span
+            ><b class="ml-3 text-xl">{{ matchingOrders.filter((o) => inPhase(o, s)).length }}</b>
           </button>
         </div>
         <div class="flex flex-wrap gap-x-6 gap-y-2 text-xs text-gray-500">
@@ -128,7 +129,8 @@
             <span>实付 {{ money(o.paid, o.currency) }}</span
             ><span v-if="o.refunded">已退 {{ money(o.refunded, o.currency) }}</span>
             <button v-if="o.product !== 'fee' && o.paid_at" @click="go('stock', o.id)">
-              入库 {{ o.delivered }}/{{ o.quantity }} · 使用 {{ o.used }}
+              入库 {{ o.delivered }}/{{ deliveryTarget(o) }} · 使用 {{ o.used }}
+              <template v-if="o.cancelled_delivery"> · 未发货已退 {{ o.cancelled_delivery }} 份</template>
             </button>
             <div class="ml-auto flex items-center gap-3">
               <a
@@ -169,6 +171,8 @@
               <template v-else-if="o.paid_at">
                 <button @click="go('cash', o.id)">查流水</button>
                 <button v-if="o.net" @click="edit = { action: 'refund', order: o }">{{ needsRefund(o) ? '核对退款' : '登记退款' }}</button>
+                <button v-if="o.product !== 'fee' && o.net && o.delivered < o.quantity && orderCredits.has(o.id)"
+                  @click="edit = { action: 'review_delivery', order: o }">核对未发货退款</button>
                 <button v-if="o.product === 'fee' && o.net" @click="edit = { action: 'allocate', order: o }">
                   分摊费用
                 </button>
@@ -188,6 +192,9 @@
               </template>
             </div>
           </div>
+          <p v-if="o.cancelled_delivery && o.net && orderResidual(o)" class="text-xs text-gray-500">
+            这笔订单还有 {{ money(orderResidual(o), o.currency) }} 净支出未分摊到库存，保留在原订单。
+          </p>
           <div v-if="o.product === 'fee' && o.paid_at" class="flex flex-wrap items-center gap-3 text-xs">
             <span>待分摊 {{ money(unallocated(o), o.currency) }}</span>
             <button
@@ -588,7 +595,7 @@ import BookAction from './BookAction.vue'
 import ReceiptForm from './ReceiptForm.vue'
 import CheckoutReview from './CheckoutReview.vue'
 import { deliveryLabel, orderPhase, paymentLabels } from './receipt'
-import { latestReview, openCheckout, pendingTotals, purchaseProgress, purchaseSet, shopURL, type CheckoutSelection } from './checkout'
+import { deliveryTarget, latestReview, openCheckout, pendingTotals, purchaseProgress, purchaseSet, shopURL, type CheckoutSelection } from './checkout'
 import MerchantQuality from './MerchantQuality.vue'
 import AccountReview from '@/components/account/AccountReview.vue'
 const CreateAccountModal = defineAsyncComponent(() => import('@/components/account/CreateAccountModal.vue'))
@@ -619,8 +626,8 @@ const filters = computed(
   () =>
     (
       ({
-        orders: ['pending', 'review', 'paid', 'partial', 'delivered', 'refunded', 'cancelled'],
-        stock: ['ready', 'reserved', 'used', 'pending', 'expired', 'void'],
+        orders: ['pending', 'review', 'paid', 'partial', 'delivered', 'delivery_closed', 'refunded', 'cancelled'],
+        stock: ['ready', 'reserved', 'used', 'pending', 'expired', 'returned', 'void'],
         jobs: ['waiting', 'uncertain', 'phone_pending', 'failed', 'paused', 'renew', 'checking', 'verify', 'done', 'skipped']
       }) as Record<string, string[]>
     )[props.section] || []
@@ -658,6 +665,13 @@ const receiptsByOrder = computed(() => byId(books.value?.receipts ?? [], (r) => 
 const holdsByJob = computed(() => byId(books.value?.holds ?? [], (h) => h.job_id))
 const cashById = computed(() => new Map(books.value?.cash.map(c => [c.id, c])))
 const refunds = computed(() => byId(books.value?.cash.filter(c => c.refund_of) ?? [], c => c.refund_of!))
+const orderCredits = computed(() => new Set(books.value?.cash.filter(c => c.refund_of && !c.refund_hold_id).map(c => c.order_id)))
+const stockCosts = computed(() => {
+  const costs = new Map<number, number>()
+  for (const s of books.value?.stock ?? []) costs.set(s.order_id, (costs.get(s.order_id) ?? 0) + s.cost)
+  return costs
+})
+const orderResidual = (o: Order) => (o.net ?? 0) - (stockCosts.value.get(o.id) ?? 0)
 const costShares = computed(() => byId(books.value?.allocations ?? [], f => f.target_order))
 const claims = computed(() => byId(books.value?.cash.filter(c => c.claim_id) ?? [], c => c.claim_id!))
 const receipts = (id: number) => receiptsByOrder.value.get(id) || []
@@ -675,6 +689,7 @@ const linked = (id: number) =>
   (!merchant.value || books.value?.orders.some((o) => o.id === id && o.merchant_id === merchant.value))
 const needsRefund = (o: Order) => o.status !== 'cancelled' && !o.refunded && receipts(o.id)[0]?.payment_state === 'refunded'
 const phase = (o: Order) => needsRefund(o) ? 'review' : orderPhase(o, books.value?.checkouts?.[o.id])
+const inPhase = (o: Order, s: string) => phase(o) === s || (s === 'delivered' && phase(o) === 'delivery_closed')
 const matchingOrders = computed(
   () =>
     books.value?.orders.filter(
@@ -688,7 +703,7 @@ const matchingOrders = computed(
         )
     ) || []
 )
-const orders = computed(() => matchingOrders.value.filter(o => !status.value || phase(o) === status.value))
+const orders = computed(() => matchingOrders.value.filter(o => !status.value || inPhase(o, status.value)))
 const reviews = computed(() => {
   const byOrder: Record<number, ReviewRecord> = {}
   for (const o of orders.value) {
@@ -851,7 +866,7 @@ async function saved(id: number, next?: 'account' | 'phone') {
     search.value = ''
     go('orders', id)
   }
-  if (action === 'pay' || action === 'deliver') status.value = ''
+  if (action === 'pay' || action === 'deliver' || action === 'review_delivery') status.value = ''
   await load()
   if ((action === 'receipt' || action === 'reset_checkout') && status.value) {
     const updated = books.value?.orders.find(o => o.id === id)

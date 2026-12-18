@@ -32,6 +32,7 @@ export const labels: Record<string, string> = {
   job_state: '授权状态', claim_job: '领取授权任务', save_job: '保存授权结果', hold_state: '权益占用',
   phone_review: '接码扣费与交付核对', owner: '本人核对', manual_review: '人工核对', no_delivery: '未收到交付', rejected: '服务方拒绝', unexpected: '其他异常',
   delivery_check: '核对收货', applied: '已核对入库', superseded: '已被新回执替代', withdrawn: '已撤回确认',
+  delivery_adjustment: '退款后调整应交付份数',
   checkout_state: '商家结算进度', identified: '已记录原单', not_ordered: '已核实未下单',
   purchase_link: '关联同次采购', checkout_review: '结算前核对', phone_refund: '接码单份退款',
   browser: '浏览器', browser_request: '浏览器未收到结果', receipt_parse: '识别回执摘要',
@@ -77,6 +78,7 @@ export const fieldLabels: Record<string, string> = {
   job_status: '原授权任务状态', void_at: '作废时间', expires_at: '到期时间',
   checkout_id: '结算记录编号',
   remaining_minor: '该份剩余成本（最小货币单位）',
+  previous_quantity: '原未发货退回份数', due_quantity: '应交付份数', refunded_minor: '累计退款（最小货币单位）',
   changed: '与原计划有差异', planned_minor: '原计划金额（最小货币单位）', quoted_minor: '复核金额（最小货币单位）', currency: '币种',
   first_order: '同次采购首单', related_order: '关联采购单',
   origin: '任务来源', budget_ms: '单次处理时限 (ms)', error_type: '异常类型', error_code: '错误码',
@@ -123,7 +125,9 @@ export function summary(event: OperationEntry) {
   if (event.reason) parts.push((event.step === 'phone_review' && phoneReason[event.reason as keyof typeof phoneReason]) || labels[event.reason] || event.reason)
   if (v.error_code) parts.push(String(v.error_code))
   if (v.delivery_target != null) parts.push('累计收货 ' + v.delivery_target + ' 份')
-  if (v.quantity != null) parts.push((event.step === 'delivery_check' ? '新增 ' : '') + v.quantity + ' 份')
+  if (v.due_quantity != null) parts.push('应交付 ' + v.due_quantity + ' 份')
+  if (v.quantity != null) parts.push((event.step === 'delivery_check' ? '新增 ' :
+    event.step === 'delivery_adjustment' ? '未发货已退 ' : '') + v.quantity + ' 份')
   if (v.method) parts.push(displayValue('method', v.method))
   if (v.quoted_total) parts.push('应付 ¥' + (Number(v.quoted_total) / 100).toFixed(2))
   if (event.step === 'phone_refund') parts.push('权益 #' + v.unit_id + ' · 退回 ' + v.currency + ' ' + (Number(v.amount) / 100).toFixed(2))
