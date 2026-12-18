@@ -11,6 +11,7 @@ import (
 func RegisterPersonalRoutes(v1 *gin.RouterGroup, h *handler.Handlers, owner middleware.AdminAuthMiddleware,
 	auditLog middleware.AuditLogMiddleware, panelRateLimiter *middleware.PanelRateLimiter) {
 	authenticated := v1.Group("", gin.HandlerFunc(owner), panelRateLimiter.Global(), gin.HandlerFunc(auditLog))
+	authenticated.GET("/account-review/:id", h.Workspace.AccountReview)
 	authenticated.GET("/access", h.Workspace.Access)
 	authenticated.POST("/access/copy", h.Workspace.CopyKey)
 	authenticated.POST("/access/reset", h.Workspace.ResetKey)

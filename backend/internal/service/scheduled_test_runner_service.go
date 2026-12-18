@@ -19,6 +19,7 @@ type ScheduledTestRunnerService struct {
 	accountTestSvc *AccountTestService
 	usageSvc       *AccountUsageService
 	quotaDone      chan struct{}
+	loadDone       chan struct{}
 	rateLimitSvc   *RateLimitService
 	cfg            *config.Config
 
@@ -66,6 +67,7 @@ func (s *ScheduledTestRunnerService) Start() {
 		}
 		workerCtx, cancel := context.WithCancel(context.Background())
 		s.stopWorkers = cancel
+		s.startLoadMeter(workerCtx)
 		if s.usageSvc != nil {
 			s.quotaDone = make(chan struct{})
 			go func() {
@@ -92,6 +94,13 @@ func (s *ScheduledTestRunnerService) Stop() {
 	s.stopOnce.Do(func() {
 		if s.stopWorkers != nil {
 			s.stopWorkers()
+		}
+		if s.loadDone != nil {
+			select {
+			case <-s.loadDone:
+			case <-time.After(3 * time.Second):
+				logger.LegacyPrintf("service.load", "load history flush timed out")
+			}
 		}
 		if s.quotaDone != nil {
 			select {

@@ -229,7 +229,8 @@ const (
 
 // ConcurrencyService 管理账号和用户的并发限制。
 type ConcurrencyService struct {
-	cache ConcurrencyCache
+	cache     ConcurrencyCache
+	loadMeter atomic.Pointer[accountLoadMeter]
 
 	accountLoadCacheTTL atomic.Int64
 	accountLoadCacheMu  sync.RWMutex
@@ -352,7 +353,14 @@ func (s *ConcurrencyService) acquireLeastBusy(ctx context.Context, cache LeastBu
 }
 
 func (s *ConcurrencyService) accountSlotRelease(accountID int64, requestID string) func() {
+	meter := s.loadMeter.Load()
+	if meter != nil {
+		meter.change(accountID, 1)
+	}
 	return sync.OnceFunc(func() {
+		if meter != nil {
+			meter.change(accountID, -1)
+		}
 		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := s.cache.ReleaseAccountSlot(bgCtx, accountID, requestID); err != nil {

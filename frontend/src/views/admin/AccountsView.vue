@@ -181,7 +181,7 @@
         />
         <div v-if="accounts.length" class="account-grid" :aria-busy="loading" :inert="loading">
           <AccountCard v-for="row in accounts" :key="row.id" :account="row" :selected="isSelected(row.id)"
-            :overview="overview[row.id]" :audio-busy="audioBusy.has(row.id)" @audio="testOne(row.id)"
+            :overview="overview[row.id]" :audio-busy="audioBusy.has(row.id)" @audio="testOne(row.id)" @review="review = row"
             :compact="compactCards" :pending="togglingSchedulable.has(row.id)" :now="now"
             :stats="todayStatsByAccountId[row.id]" :usage="usageBatchByAccountId[row.id]"
             :usage-error="usageBatchErrorByAccountId[row.id]" :usage-loading="!!usageBatchLoadingByAccountId[row.id]"
@@ -200,6 +200,7 @@
             <button class="btn btn-primary" @click="showCreate = true">{{ t('admin.accounts.createAccount') }}</button>
           </div>
         </div>
+        <AccountReview v-if="review" :account="review" @close="review = null" />
         <BaseDialog :show="!!detail" :title="detail?.name || ''" @close="detailId = null">
           <div v-if="detail" class="space-y-4 text-sm text-gray-700 dark:text-gray-200">
             <div class="flex flex-wrap items-center justify-between gap-2">
@@ -214,6 +215,7 @@
             </div>
             <p v-if="detail.error_message" class="break-words text-xs text-red-600 dark:text-red-400">{{ detail.error_message }}</p>
             <p v-if="accountDisplayEmail(detail)" class="break-all">{{ accountDisplayEmail(detail) }}</p>
+            <button class="text-primary-600 hover:underline" @click="review = detail; detailId = null">来源与记录</button>
             <p v-if="detail.notes" class="break-words text-gray-500 dark:text-gray-400">{{ detail.notes }}</p>
             <dl class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-3 border-t border-gray-100 pt-4 dark:border-dark-700">
               <dt>{{ t('admin.accounts.columns.todayStats') }}</dt>
@@ -267,6 +269,7 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import TrainingSharingDialog from '@/components/admin/account/TrainingSharingDialog.vue'
 import { canSetTraining, trainingStatusKey } from '@/utils/trainingSharing'
 import AccountCard from '@/components/account/AccountCard.vue'
+import AccountReview from '@/components/account/AccountReview.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
@@ -301,6 +304,7 @@ const zh = computed(() => locale.value.startsWith('zh'))
 const appStore = useAppStore()
 
 const compactCards = useStorage('account-cards-compact', false)
+const review = ref<{ id: number; name: string } | null>(null)
 const detailId = ref<number | null>(null)
 const trainingAccount = ref<AccountListItem | null>(null)
 const now = ref(Date.now())

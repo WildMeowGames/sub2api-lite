@@ -54,7 +54,7 @@
         :disabled="audioBusy || !overview?.testable" :title="zh ? '检测当前账号是否降智' : 'Check this account for degradation'" @click="emit('audio')">
         {{ audioBusy ? (zh ? '检测中' : 'Checking') : (zh ? '降智检测' : 'Check for degradation') }}
       </button>
-      <span class="shrink-0 font-medium" :class="audioColor" :title="audioHint">{{ audioLabel }}</span>
+      <button class="shrink-0 font-medium underline decoration-dotted underline-offset-4" :class="audioColor" :title="[audioHint, zh ? '打开账号回看' : 'View history'].filter(Boolean).join(' · ')" @click="emit('review')">{{ audioLabel }}</button>
       <time v-if="overview?.audio" :datetime="overview.audio.checked_at" :title="formatDateTime(overview.audio.checked_at)" class="ml-auto truncate">{{ shortDate(overview.audio.checked_at) }}</time>
     </div>
     <div v-if="!account.schedulable && overview?.disable_reason" class="flex items-center justify-between gap-1 text-[11px] tabular-nums text-gray-500 dark:text-gray-400" data-testid="disable-info">
@@ -134,6 +134,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   audio: []
+  review: []
   'quota-checked': []
   query: []; updated: [account: Account]; error: [message: string]
   select: []; schedule: []; details: []; stats: []; edit: []; delete: []; more: [event: MouseEvent]

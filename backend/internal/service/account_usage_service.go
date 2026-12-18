@@ -860,7 +860,33 @@ func (s *AccountUsageService) refreshOpenAIWindows(ctx context.Context, account 
 	// A manual refresh and a due background check can share one observation.
 	key := fmt.Sprintf("%d:%x", account.ID, sha256.Sum256([]byte(account.GetOpenAIAccessToken())))
 	value, err, _ := s.quotaFlight.Do(key, func() (any, error) {
-		return s.readAndStoreOpenAIWindows(ctx, account)
+		updates, err := s.readAndStoreOpenAIWindows(ctx, account)
+		if recorder, ok := s.accountRepo.(interface {
+			RecordQuotaResult(context.Context, int64, string, string) error
+		}); ok && ctx.Err() != context.Canceled {
+			reason := "ok"
+			switch {
+			case err == nil && !hasOpenAIQuotaObservation(updates):
+				reason = "no_data"
+			case err == nil:
+			case infraerrors.Code(err) == 401:
+				reason = "401"
+			case infraerrors.Code(err) == 403:
+				reason = "forbidden"
+			case infraerrors.Code(err) == 429:
+				reason = "throttled"
+			case infraerrors.Reason(err) == "OPENAI_QUOTA_REQUEST_FAILED" || infraerrors.Reason(err) == "OPENAI_QUOTA_CLIENT_ERROR" || ctx.Err() == context.DeadlineExceeded:
+				reason = "network"
+			default:
+				reason = "upstream"
+			}
+			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer cancel()
+			if saveErr := recorder.RecordQuotaResult(saveCtx, account.ID, account.GetOpenAIAccessToken(), reason); saveErr != nil {
+				slog.Warn("quota history write failed", "account_id", account.ID)
+			}
+		}
+		return updates, err
 	})
 	updates, _ := value.(map[string]any)
 	return updates, err
