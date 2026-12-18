@@ -1,7 +1,7 @@
 <template>
   <BaseDialog
     :show="show"
-    :title="t('admin.accounts.createAccount')"
+    :title="jobId ? '本人授权 · 任务 #' + jobId : t('admin.accounts.createAccount')"
     width="wide"
     @close="handleClose"
   >
@@ -67,7 +67,10 @@
         <p class="input-hint">{{ t('admin.accounts.notesHint') }}</p>
       </div>
 
-      <div>
+      <p v-if="jobId" class="rounded-lg bg-gray-50 px-3 py-2 text-sm text-gray-600 dark:bg-dark-700 dark:text-gray-300">
+        授权通过后，账号与预留库存一起保存。已有账号请返回任务选择「关联已有」。
+      </p>
+      <div v-else>
         <label class="input-label">{{ t('admin.accounts.accountType') }}</label>
         <div class="mt-2 grid grid-cols-2 gap-3" data-tour="account-form-type">
           <button
@@ -1454,13 +1457,13 @@
         :show-proxy-warning="false"
         :allow-multiple="false"
         :show-cookie-option="false"
-        :show-refresh-token-option="true"
-        :show-mobile-refresh-token-option="true"
+        :show-refresh-token-option="!jobId"
+        :show-mobile-refresh-token-option="!jobId"
         :show-session-token-option="false"
         :show-access-token-option="false"
-        :show-codex-session-import-option="true"
-        :show-agent-identity-option="true"
-        :show-codex-pat-option="true"
+        :show-codex-session-import-option="!jobId"
+        :show-agent-identity-option="!jobId"
+        :show-codex-pat-option="!jobId"
         :show-email-password-option="false"
         :show-manual-option="true"
         :initial-input-method="'manual'"
@@ -2582,6 +2585,7 @@ const handleOpenAIExchange = async (authCode: string) => {
 
     {
       const account = await adminAPI.accounts.create({
+        ...(props.jobId ? { inventory_job_id: props.jobId } : {}),
         name: form.name,
         notes: form.notes,
         platform: 'openai',
@@ -2595,12 +2599,14 @@ const handleOpenAIExchange = async (authCode: string) => {
         expires_at: form.expires_at,
         auto_pause_on_expired: autoPauseOnExpired.value
       }, oauthClient.traceContext())
-      appStore.showSuccess(t('admin.accounts.accountCreated'))
+      appStore.showSuccess(props.jobId ? '账号已创建并关联库存' : t('admin.accounts.accountCreated'))
       emit('created', account.id)
     }
     handleClose()
   } catch (error: any) {
-    oauthClient.error.value = error.response?.data?.detail || t('admin.accounts.oauth.authFailed')
+    oauthClient.error.value = props.jobId && (error.status === 0 || error.status >= 500)
+      ? '未确认保存结果，请先回到授权任务核对进度。任务已完成时无需再次授权。'
+      : error.message || error.response?.data?.detail || t('admin.accounts.oauth.authFailed')
     appStore.showError(oauthClient.error.value)
   } finally {
     oauthClient.loading.value = false

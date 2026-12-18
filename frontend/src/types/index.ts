@@ -1549,6 +1549,7 @@ export interface OpenAIResponsesState {
 }
 
 export interface CreateAccountRequest {
+  inventory_job_id?: number
   name: string
   notes?: string | null
   platform: AccountPlatform

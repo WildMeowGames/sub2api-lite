@@ -510,8 +510,7 @@
       :show="true"
       :initial-name="creating.proposed_name"
       :job-id="creating.id"
-      @close="creating = undefined"
-      @created="added"
+      @close="closeAuthorization"
     />
     <ReAuthAccountModal
       v-if="reAuthAccount"
@@ -799,20 +798,8 @@ async function changeJob(action: string, j: Job) {
     app.showError((e as Error).message)
   }
 }
-async function added(id?: number) {
-  const j = creating.value
+async function closeAuthorization() {
   creating.value = undefined
-  if (!j) return
-  if (id) {
-    try {
-      await bookAPI.save('bind', { job_id: j.id, account_id: id })
-      app.showSuccess('账号已关联库存')
-    } catch (e) {
-      app.showWarning('账号已创建，来源待核对。' + (e as Error).message)
-    }
-  } else {
-    app.showInfo('请从任务中选择已授权账号进行关联')
-  }
   await load()
 }
 async function reauth(j: Job) {

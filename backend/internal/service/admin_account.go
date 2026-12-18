@@ -528,6 +528,13 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 }
 
 func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccountInput) (*Account, error) {
+	if input.InventoryJobID != nil {
+		return s.createInventoryAccount(ctx, input)
+	}
+	return s.createAccount(ctx, input)
+}
+
+func (s *adminServiceImpl) createAccount(ctx context.Context, input *CreateAccountInput) (*Account, error) {
 	accountExtra, err := normalizeOpenAIIgnoreDefaultServiceTierDowngradeExtra(input.Platform, input.Type, accountSettingsExtra(input.Extra))
 	if err != nil {
 		return nil, err

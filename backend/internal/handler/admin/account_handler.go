@@ -115,6 +115,7 @@ func NewAccountHandler(
 
 // CreateAccountRequest represents create account request
 type CreateAccountRequest struct {
+	InventoryJobID          *int64         `json:"inventory_job_id,omitempty" binding:"omitempty,gt=0"`
 	Name                    string         `json:"name" binding:"required"`
 	Notes                   *string        `json:"notes"`
 	Platform                string         `json:"platform" binding:"omitempty,oneof=openai"`
@@ -1030,8 +1031,17 @@ func (h *AccountHandler) Create(c *gin.Context) {
 	// 幂等重放时闭包不会执行 → createdAccount 为 nil → 不重复调度。
 	var createdAccount *service.Account
 
+	var inventoryTrace string
+	if req.InventoryJobID != nil {
+		if event := authEvent(c); event != nil {
+			event.JobID = *req.InventoryJobID
+			inventoryTrace = event.Trace
+		}
+	}
 	result, err := executeAdminIdempotent(c, "admin.accounts.create", req, service.DefaultWriteIdempotencyTTL(), func(ctx context.Context) (any, error) {
 		account, execErr := h.adminService.CreateAccount(ctx, &service.CreateAccountInput{
+			InventoryJobID:        req.InventoryJobID,
+			InventoryTrace:        inventoryTrace,
 			Name:                  req.Name,
 			Notes:                 req.Notes,
 			Platform:              req.Platform,
