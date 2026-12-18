@@ -18,7 +18,7 @@ export interface AudioCheck {
 }
 
 export interface AccountOverview {
-  category: 'available' | 'paused' | 'restricted' | 'abnormal' | 'unconfirmed'
+  category: 'available' | 'paused' | 'exhausted_5h' | 'exhausted_7d' | 'restricted' | 'abnormal' | 'unconfirmed'
   five_full: boolean
   seven_full: boolean
   schedulable: boolean

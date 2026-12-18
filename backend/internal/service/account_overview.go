@@ -89,6 +89,12 @@ func AccountOverviewAt(a *Account, now time.Time) AccountOverview {
 		o.Category = "abnormal"
 	case !a.IsActive() || !a.Schedulable:
 		o.Category = "paused"
+	// Window filters match both flags independently. Keep exhausted accounts
+	// out of the catch-all for other scheduling restrictions.
+	case o.FiveFull:
+		o.Category = "exhausted_5h"
+	case o.SevenFull:
+		o.Category = "exhausted_7d"
 	case limited:
 		o.Category = "restricted"
 	case !known:

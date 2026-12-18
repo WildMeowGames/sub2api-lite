@@ -44,16 +44,26 @@ func TestLiteAccountOverview(t *testing.T) {
 	a.Extra["codex_7d_used_percent"] = 100
 	expect("paused", false)
 	a.Schedulable = true
-	expect("restricted", false)
+	expect("exhausted_5h", false)
 	row := AccountOverviewAt(a, now)
-	if !row.Matches("exhausted_5h") || !row.Matches("exhausted_7d") || row.Matches("available") {
+	if !row.Matches("exhausted_5h") || !row.Matches("exhausted_7d") || row.Matches("available") || row.Matches("restricted") {
 		t.Fatal("unexpected quota filter")
 	}
 	a.Extra["codex_5h_reset_at"] = now.Add(-time.Minute).Format(time.RFC3339)
+	expect("exhausted_7d", false)
+	if AccountOverviewAt(a, now).Matches("exhausted_5h") {
+		t.Fatal("reset window still exhausted")
+	}
 	a.Extra["codex_7d_reset_at"] = now.Add(-time.Minute).Format(time.RFC3339)
 	expect("available", true)
 	future := now.Add(time.Minute)
-	a.OverloadUntil = &future
+	for _, field := range []**time.Time{&a.RateLimitResetAt, &a.OverloadUntil, &a.TempUnschedulableUntil} {
+		*field = &future
+		expect("restricted", false)
+		*field = nil
+	}
+	expired := now.Add(-time.Minute)
+	a.ExpiresAt = &expired
 	expect("restricted", false)
 	a.Status = StatusError
 	expect("abnormal", false)

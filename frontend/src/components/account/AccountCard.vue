@@ -51,15 +51,15 @@
     </button>
     <div v-if="account.type !== 'apikey' && !account.parent_account_id" class="flex min-w-0 items-center gap-2 text-[11px] tabular-nums text-gray-500 dark:text-gray-400" data-testid="audio-check">
       <button type="button" class="shrink-0 rounded bg-primary-50 px-2 py-1 font-medium text-primary-700 hover:bg-primary-100 disabled:opacity-50 dark:bg-primary-900/30 dark:text-primary-300"
-        :disabled="audioBusy || !overview?.testable" :title="zh ? '仅检测音频输入支持情况' : 'Test audio input support'" @click="emit('audio')">
-        {{ audioBusy ? (zh ? '测试中' : 'Testing') : (zh ? '音频测试' : 'Test audio') }}
+        :disabled="audioBusy || !overview?.testable" :title="zh ? '检测当前账号是否降智' : 'Check this account for degradation'" @click="emit('audio')">
+        {{ audioBusy ? (zh ? '检测中' : 'Checking') : (zh ? '降智检测' : 'Check for degradation') }}
       </button>
       <span class="shrink-0 font-medium" :class="audioColor" :title="audioHint">{{ audioLabel }}</span>
       <time v-if="overview?.audio" :datetime="overview.audio.checked_at" :title="formatDateTime(overview.audio.checked_at)" class="ml-auto truncate">{{ shortDate(overview.audio.checked_at) }}</time>
     </div>
     <div v-if="!account.schedulable && overview?.disable_reason" class="flex items-center justify-between gap-1 text-[11px] tabular-nums text-gray-500 dark:text-gray-400" data-testid="disable-info">
       <span :class="{ 'text-rose-600 dark:text-rose-400': overview.disable_reason === 'degraded' }">
-        {{ overview.disable_reason === 'degraded' ? (zh ? '降智禁用' : 'Audio rejection') : (zh ? '主动禁用' : 'Manually disabled') }}
+        {{ overview.disable_reason === 'degraded' ? (zh ? '降智禁用' : 'Paused for degradation') : (zh ? '主动禁用' : 'Manually disabled') }}
       </span>
       <time v-if="overview.disabled_at" :datetime="overview.disabled_at" :title="formatDateTime(overview.disabled_at)">{{ shortDate(overview.disabled_at) }}</time>
       <span v-else>—</span>
@@ -147,7 +147,7 @@ const audioLabel = computed(() => {
     case 'healthy': return zh.value ? '正常' : 'OK'
     case 'degraded': return zh.value ? '降智' : 'Degraded'
     case 'inconclusive': return zh.value ? '无法判断' : 'Unknown'
-    default: return zh.value ? '未测试' : 'Untested'
+    default: return zh.value ? '未检测' : 'Unchecked'
   }
 })
 const audioColor = computed(() => {
@@ -162,9 +162,8 @@ const audioColor = computed(() => {
 const audioHint = computed(() => {
   const check = props.overview?.audio
   if (!check) return ''
-  const source = check.automatic ? (zh.value ? '自动检测' : 'Automatic') : (zh.value ? '手动测试' : 'Manual')
-  const detail = check.verdict === 'degraded' ? (zh.value ? '上游明确拒绝音频输入' : 'Audio input explicitly rejected') : audioLabel.value
-  return [source, detail, check.http_status ? 'HTTP ' + check.http_status : ''].filter(Boolean).join(' · ')
+  const source = check.automatic ? (zh.value ? '自动检测' : 'Automatic') : (zh.value ? '手动检测' : 'Manual')
+  return [source, audioLabel.value, check.http_status ? 'HTTP ' + check.http_status : ''].filter(Boolean).join(' · ')
 })
 const toggleLabel = computed(() => props.account.schedulable ? (zh.value ? '暂停调度' : 'Pause scheduling') : (zh.value ? '恢复调度' : 'Resume scheduling'))
 const plan = computed(() => {
@@ -185,10 +184,15 @@ const status = computed(() => {
   if (a.expires_at && a.expires_at * 1000 <= props.now) return { text: t('admin.accounts.expired'), color: bad }
   if (a.status !== 'active') return { text: t('admin.accounts.status.inactive'), color: warn }
   if (!a.schedulable) return { text: zh.value ? '已暂停' : 'Paused', color: 'text-gray-500 dark:text-gray-400' }
+  const overview = props.overview
+  if (overview?.five_full || overview?.seven_full) {
+    const window = overview.five_full && overview.seven_full ? '5h / 7d' : overview.five_full ? '5h' : '7d'
+    return { text: window + (zh.value ? ' 用尽' : ' exhausted'), color: warn }
+  }
   if (future(a.rate_limit_reset_at)) return { text: t('admin.accounts.status.rateLimited'), color: warn }
   if (future(a.overload_until)) return { text: t('admin.accounts.status.overloaded'), color: warn }
   if (future(a.temp_unschedulable_until)) return { text: t('admin.accounts.status.tempUnschedulable'), color: warn }
-  if (props.overview?.category === 'restricted') return { text: zh.value ? '受限' : 'Restricted', color: warn }
+  if (overview?.category === 'restricted') return { text: zh.value ? '其他受限' : 'Other limits', color: warn }
   if (props.overview?.category === 'unconfirmed') return { text: zh.value ? '待确认' : 'Unknown', color: warn }
   return { text: t('admin.accounts.status.active'), color: 'text-emerald-600 dark:text-emerald-400' }
 })

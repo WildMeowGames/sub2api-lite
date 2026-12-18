@@ -48,9 +48,9 @@
                 </div>
               </div>
               <button type="button" data-testid="audio-batch" class="btn btn-secondary"
-                :disabled="audioBatchRunning || loading || !pagination.total || !canBatchTest" :title="zh ? '仅检测当前筛选结果中可测试的账号，含已暂停账号' : 'Test eligible matches on all pages, including paused accounts'"
+                :disabled="audioBatchRunning || loading || !pagination.total || !canBatchTest" :title="zh ? '仅检测当前筛选结果中符合条件的账号，含已暂停账号' : 'Test eligible matches on all pages, including paused accounts'"
                 @click="runAudioBatch">
-                {{ audioBatchRunning ? (zh ? '检测中 ' : 'Checking ') + audioProgress : (zh ? '一键音频测降智' : 'Check audio') }}
+                {{ audioBatchRunning ? (zh ? '检测中 ' : 'Checking ') + audioProgress : (zh ? '一键降智检测' : 'Check for degradation') }}
               </button>
 
               <!-- More Tools Dropdown -->
@@ -143,7 +143,7 @@
             {{ zh ? '简洁模式' : 'Compact mode' }}
           </label>
           <div role="group" :aria-label="zh ? '账号分类' : 'Account categories'" class="flex flex-wrap items-center gap-0.5 border-l border-gray-300 pl-2 dark:border-dark-600">
-            <button v-for="[key, cn, en] in overviewCategories" :key="key" type="button"
+            <button v-for="[key, cn, en] in visibleCategories" :key="key" type="button"
               :data-testid="'category-' + (key || 'all')" :aria-pressed="params.status === key"
               class="inline-flex h-7 items-center gap-1 rounded-md px-2 font-medium transition-colors"
               :class="params.status === key ? 'bg-white text-primary-700 shadow-sm ring-1 ring-primary-200 dark:bg-dark-700 dark:text-primary-300 dark:ring-primary-800' : 'hover:bg-white/70 dark:hover:bg-dark-700'"
@@ -424,7 +424,7 @@ const accountSortChoices = [
   ['reset_5h', '5h 重置时间', '5h reset', 'asc'],
   ['reset_7d', '7d 重置时间', '7d reset', 'asc'],
   ['quota_updated', '额度更新时间', 'Quota updated', 'desc'],
-  ['audio_checked_at', '音频检测时间', 'Audio checked', 'desc'],
+  ['audio_checked_at', '降智检测时间', 'Degradation check time', 'desc'],
   ['disabled_at', '暂停时间', 'Paused at', 'desc'],
   ['last_used_at', '最近使用', 'Last used', 'desc'],
   ['priority', '调度优先级', 'Priority', 'asc'],
@@ -735,6 +735,9 @@ const detail = computed(() => accounts.value.find(a => a.id === detailId.value))
 const overview = ref<OverviewRows>({})
 const overviewReady = ref(false)
 const counts = computed(() => categoryCounts(overview.value))
+// Keep the selected filter visible if the final restriction ends mid-search.
+const visibleCategories = computed(() => overviewCategories.filter(([key]) =>
+  key !== 'restricted' || counts.value.restricted > 0 || params.status === key))
 const audioBatchRunning = ref(false)
 const audioProgress = ref('')
 const audioBusy = reactive(new Set<number>())
@@ -811,7 +814,7 @@ async function testOne(id: number, batch = false) {
     }
     return true
   } catch (error) {
-    if (!batch && !audioController.signal.aborted) appStore.showError(extractApiErrorMessage(error, zh.value ? '音频测试失败' : 'Audio check failed'))
+    if (!batch && !audioController.signal.aborted) appStore.showError(extractApiErrorMessage(error, zh.value ? '降智检测失败' : 'Degradation check failed'))
     return false
   } finally {
     audioBusy.delete(id)
@@ -829,7 +832,7 @@ async function runAudioBatch() {
     const ids = Object.keys(rows).map(Number).filter(id => matchesCategory(rows[id], filters.status))
     const eligible = ids.filter(id => rows[id]?.testable && !audioBusy.has(id))
     if (!eligible.length) {
-      appStore.showInfo(zh.value ? '当前分类没有可测试的账号' : 'No eligible accounts in this view')
+      appStore.showInfo(zh.value ? '当前分类没有可检测的账号' : 'No eligible accounts in this view')
       return
     }
     const queue = eligible.values()
@@ -847,8 +850,8 @@ async function runAudioBatch() {
     if (audioController.signal.aborted) return
     const skipped = ids.length - eligible.length
     const message = zh.value
-      ? '音频测试完成 ' + (done - failed) + ' 个，跳过 ' + skipped + ' 个，失败 ' + failed + ' 个'
-      : 'Audio checks completed ' + (done - failed) + ', skipped ' + skipped + ', failed ' + failed
+      ? '降智检测完成 ' + (done - failed) + ' 个，跳过 ' + skipped + ' 个，失败 ' + failed + ' 个'
+      : 'Degradation checks completed ' + (done - failed) + ', skipped ' + skipped + ', failed ' + failed
     if (failed) appStore.showWarning(message)
     else appStore.showSuccess(message)
   } catch {

@@ -2,14 +2,18 @@
   <AppLayout>
     <section class="mx-auto max-w-3xl space-y-5">
       <div class="card p-5 sm:p-6">
-        <h2 class="font-semibold text-gray-900 dark:text-white">{{ zh ? '自动音频检测' : 'Automatic audio checks' }}</h2>
+        <h2 class="font-semibold text-gray-900 dark:text-white">{{ zh ? '自动降智检测' : 'Automatic degradation checks' }}</h2>
         <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
-          {{ zh ? '只检测正在使用或上个周期内有请求的账号。明确返回不支持音频时，立即暂停调度。超时、限流和其他错误不会禁用账号。' : 'Check accounts with live or recent traffic. Pause scheduling after one explicit audio rejection. Timeouts, rate limits and other failures never pause an account.' }}
+          {{ zh ? '只检测正在使用或上个周期内有请求的账号。自动检测只要一次明确判定降智，就会暂停该账号的调度。' : 'Check accounts with live or recent traffic. One automatic degradation result pauses scheduling.' }}
+        </p>
+        <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+          <span class="font-medium text-gray-700 dark:text-gray-200">{{ zh ? '检测原理' : 'How it works' }}</span>
+          {{ zh ? '通过音频测试判断上游是否支持音频输入。仅在上游明确拒绝音频输入时判为降智，超时、限流等情况不会触发暂停。' : 'An audio test checks input support. Only an explicit rejection of audio input counts as degradation. Timeouts and rate limits do not trigger a pause.' }}
         </p>
         <form v-if="audio" class="mt-4 flex flex-wrap items-center gap-3 text-sm dark:text-gray-200" @submit.prevent="saveAudio">
           <label class="flex flex-1 cursor-pointer items-center gap-2">
             <input v-model="audio.enabled" data-testid="audio-enabled" type="checkbox" class="h-4 w-4 accent-primary-600" :disabled="savingAudio" />
-            {{ zh ? '开启自动音频检测' : 'Enable automatic checks' }}
+            {{ zh ? '开启自动降智检测' : 'Enable automatic degradation checks' }}
           </label>
           <label class="flex items-center gap-2">
             {{ zh ? '每' : 'Every' }}
@@ -19,7 +23,7 @@
           <button type="submit" class="btn btn-primary" data-testid="save-audio" :disabled="savingAudio">{{ t('common.save') }}</button>
         </form>
         <p v-else-if="audioFailed" role="alert" class="mt-3 text-sm text-red-600">
-          {{ zh ? '未能加载音频检测设置' : 'Could not load audio settings' }}
+          {{ zh ? '未能加载降智检测设置' : 'Could not load degradation check settings' }}
           <button class="underline" @click="loadAudio">{{ zh ? '重试' : 'Retry' }}</button>
         </p>
       </div>
@@ -96,9 +100,9 @@ async function saveAudio() {
   savingAudio.value = true
   try {
     audio.value = await accountAudio.save(audio.value.enabled, audio.value.interval_minutes)
-    app.showSuccess(zh.value ? '音频检测设置已保存' : 'Audio settings saved')
+    app.showSuccess(zh.value ? '降智检测设置已保存' : 'Degradation check settings saved')
   } catch {
-    app.showError(zh.value ? '未能保存音频检测设置' : 'Could not save audio settings')
+    app.showError(zh.value ? '未能保存降智检测设置' : 'Could not save degradation check settings')
   } finally {
     savingAudio.value = false
   }
