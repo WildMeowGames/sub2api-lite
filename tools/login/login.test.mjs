@@ -16,12 +16,16 @@ before(async () => {
     res.setHeader('Content-Type', 'text/html')
     if (req.method === 'POST') received.push({ path: url.pathname, mode, body: new URLSearchParams(body) })
     if (url.pathname === '/authorize' || url.pathname === '/log-in') {
+      if (mode === 'challenge_header') {
+        res.setHeader('cf-mitigated', 'challenge')
+        return res.end('<p>Please wait</p>')
+      }
       return res.end(form('/api/accounts/identify' + query, '<input type="email" name="email">'))
     }
     if (url.pathname === '/api/accounts/identify') {
       // Exercise a delayed server response without any fixed sleep in the client.
       if (mode === 'slow') await new Promise(resolve => setTimeout(resolve, 220))
-      res.writeHead(303, { Location: (mode === 'methods' ? '/email-verification' : '/log-in/password') + query })
+      res.writeHead(303, { Location: (['methods', 'use_password'].includes(mode) ? '/email-verification' : '/log-in/password') + query })
       return res.end()
     }
     if (url.pathname === '/log-in/password') return res.end(form('/api/accounts/password' + query, '<input type="password" name="password">'))
@@ -34,7 +38,8 @@ before(async () => {
       res.writeHead(303, { Location: next + query })
       return res.end()
     }
-    if (url.pathname === '/mfa') return res.end(form('/api/accounts/mfa/verify' + query, '<input autocomplete="one-time-code" name="code">'))
+    if (url.pathname === '/mfa') return res.end(form('/api/accounts/mfa/verify' + query, mode === 'segmented' ?
+      Array.from({ length: 6 }, (_, i) => `<input maxlength="1" name="digit${i}" required>`).join('') : '<input autocomplete="one-time-code" name="code">'))
     if (url.pathname === '/mfa-select') return res.end(`<a href="/mfa${query}">Authenticator app</a>`)
     if (url.pathname === '/api/accounts/mfa/verify') {
       res.writeHead(303, { Location: (mode === 'methods' ? '/workspace' : '/oauth/consent') + query })
@@ -48,7 +53,8 @@ before(async () => {
     }
     if (url.pathname === '/add-phone') return res.end('<input type="tel"><p>Verify phone</p>')
     if (url.pathname === '/challenge') return res.end('<p>Verify you are human</p>')
-    if (url.pathname === '/email-verification') return res.end(mode === 'methods' ? `<a href="/log-in/password${query}">Use password</a>` : '<input autocomplete="one-time-code"><p>Email verification</p>')
+    if (url.pathname === '/email-verification') return res.end(['methods', 'use_password'].includes(mode) ?
+      `<a href="/log-in/password${query}">${mode === 'methods' ? 'Continue with password' : 'Use password'}</a>` : '<input autocomplete="one-time-code"><p>Email verification</p>')
     res.end('<p>Loading</p>')
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -95,6 +101,18 @@ test('password-only accounts finish without requesting a TOTP secret', async () 
   const steps = []
   assert.deepEqual(await completeLogin(params, e => steps.push(e.step), options), { code: 'sample-code', state: 'sample-state' })
   assert.ok(!steps.includes('login_totp'))
+})
+test('also recognizes the short Use password link', async () => {
+  assert.deepEqual(await completeLogin(input('use_password'), () => {}, options), { code: 'sample-code', state: 'sample-state' })
+})
+test('fills all six visible TOTP boxes', async () => {
+  assert.deepEqual(await completeLogin(input('segmented'), () => {}, options), { code: 'sample-code', state: 'sample-state' })
+  const values = received.find(e => e.mode === 'segmented' && e.path === '/api/accounts/mfa/verify').body
+  for (let i = 0; i < 6; i++) assert.match(values.get('digit' + i), /^\d$/)
+})
+test('an explicit challenge response stops before submitting credentials', async () => {
+  await assert.rejects(completeLogin(input('challenge_header'), () => {}, options), /^Error: security_check$/)
+  assert.equal(received.filter(e => e.mode === 'challenge_header').length, 0)
 })
 for (const [mode, reason] of [['phone', 'phone_verification_required'], ['captcha', 'security_check'], ['email', 'email_verification_required'], ['bad_password', 'password_rejected'], ['deleted', 'account_deleted'], ['bad_state', 'callback_invalid']]) {
   test(`stops once for ${mode}`, async () => {

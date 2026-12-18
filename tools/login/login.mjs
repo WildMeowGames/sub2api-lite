@@ -43,9 +43,9 @@ function loginPage({ after }) {
   else if (/incorrect password|invalid password|密码不正确|密码错误/i.test(text)) kind = 'password_rejected'
   else if (/invalid (code|otp)|incorrect code|验证码错误|验证码不正确/i.test(text)) kind = 'totp_rejected'
   else if (/add.phone|phone.verification|verify.phone/.test(path) || !/mfa|totp/.test(path) && input('input[type="tel"]:not([autocomplete="one-time-code"]):not([name="code"])')) kind = 'phone_verification_required'
-  else if (/email.verification/.test(path)) kind = [...document.querySelectorAll('a,button')].some(el => visible(el) && /use (a )?password|使用密码|通过密码/i.test(el.innerText)) ? 'use_password' : 'email_verification_required'
+  else if (/email.verification/.test(path)) kind = [...document.querySelectorAll('a,button')].some(el => visible(el) && /(?:use|continue|log in|sign in)\s+(?:with\s+)?(?:a\s+)?password|(?:使用|通过|改用)密码|密码登录/i.test(el.innerText)) ? 'use_password' : 'email_verification_required'
   else if (input('input[type="password"]')) kind = 'password'
-  else if (input('input[autocomplete="one-time-code"],input[name="code"],input[name="totp"],input[inputmode="numeric"]')) kind = 'totp'
+  else if (input('input[autocomplete="one-time-code"],input[name="code"],input[name="totp"],input[inputmode="numeric"],input[maxlength="1"]')) kind = 'totp'
   else if (input('input[type="email"],input[name="username"],input[name="email"]')) kind = 'email'
   else if (/mfa|two.factor/.test(path) && [...document.querySelectorAll('button,a')].some(el => visible(el) && /authenticator|身份验证器|验证器应用/i.test(el.innerText))) kind = 'totp_method'
   else if (/consent|authorize/.test(path) && [...document.querySelectorAll('button')].some(el => visible(el) && /continue|allow|accept|继续|允许|同意/i.test(el.innerText))) kind = 'consent'
@@ -79,8 +79,12 @@ export async function completeLogin(input, report = () => {}, options = {}) {
     let complete
     const callback = new Promise(resolve => { complete = resolve })
     const redirect = new URL(input.redirect_uri)
-    await context.route(url => url.origin === redirect.origin && url.pathname === redirect.pathname, async route => {
-      const url = new URL(route.request().url())
+    // Observe navigation requests because HTTP redirects can reach the callback
+    // without passing through Playwright's route handler.
+    page.on('request', request => {
+      if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) return
+      const url = new URL(request.url())
+      if (url.origin !== redirect.origin || url.pathname !== redirect.pathname) return
       const state = new URL(input.authorize_url).searchParams.get('state')
       if (url.searchParams.get('state') !== state || !url.searchParams.get('code')) {
         fail(new Error('callback_invalid'))
@@ -88,12 +92,25 @@ export async function completeLogin(input, report = () => {}, options = {}) {
         finished = true
         complete({ code: url.searchParams.get('code'), state })
       }
-      await route.fulfill({ status: 200, contentType: 'text/html', body: '<p>登录完成，可关闭此页。</p>' })
+    })
+    page.on('requestfailed', request => {
+      if (finished || !request.isNavigationRequest() || request.frame() !== page.mainFrame()) return
+      const error = request.failure()?.errorText || ''
+      if (error === 'net::ERR_ABORTED') return
+      report({ step: 'login_diagnostic', path: new URL(request.url()).pathname,
+        error_code: error.match(/ERR_[A-Z_]+/)?.[0] })
+      fail(new Error('network'))
     })
     page.on('response', async response => {
       const url = new URL(response.url())
-      if (url.origin !== new URL(input.authorize_url).origin || !url.pathname.startsWith('/api/accounts/')) return
+      if (url.origin !== new URL(input.authorize_url).origin) return
       const status = response.status()
+      if (response.headers()['cf-mitigated'] === 'challenge') {
+        report({ step: 'login_response', path: url.pathname, status })
+        fail(new Error('security_check'))
+        return
+      }
+      if (!url.pathname.startsWith('/api/accounts/')) return
       report({ step: 'login_response', path: url.pathname, status })
       let reason
       if (response.headers()['content-type']?.includes('json')) {
@@ -119,7 +136,7 @@ export async function completeLogin(input, report = () => {}, options = {}) {
       report({ step: `login_${result.kind}` })
       const field = selector => page.locator(selector).filter({ visible: true }).first()
       if (result.kind === 'use_password' || result.kind === 'totp_method' || result.kind === 'workspace') {
-        const pattern = result.kind === 'use_password' ? /use (a )?password|使用密码|通过密码/i : result.kind === 'totp_method' ? /authenticator|身份验证器|验证器应用/i : /personal|个人/i
+        const pattern = result.kind === 'use_password' ? /(?:use|continue|log in|sign in)\s+(?:with\s+)?(?:a\s+)?password|(?:使用|通过|改用)密码|密码登录/i : result.kind === 'totp_method' ? /authenticator|身份验证器|验证器应用/i : /personal|个人/i
         const choice = page.locator('a,button').filter({ hasText: pattern, visible: true }).first()
         if (!await choice.count()) throw new Error('workspace_required')
         await Promise.race([choice.click(), failure, callback])
@@ -133,7 +150,15 @@ export async function completeLogin(input, report = () => {}, options = {}) {
         if (!input.totp_secret) throw new Error('totp_missing')
         const remaining = 30000 - Date.now() % 30000
         if (remaining < 4000) await new Promise(resolve => setTimeout(resolve, remaining + 50))
-        await field('input[autocomplete="one-time-code"],input[name="code"],input[name="totp"],input[inputmode="numeric"]').fill(totp(input.totp_secret))
+        const code = totp(input.totp_secret)
+        const digits = page.locator('input[maxlength="1"]').filter({ visible: true })
+        if (await digits.count() === code.length) {
+          for (let i = 0; i < code.length; i++) await digits.nth(i).fill(code[i])
+        } else {
+          await field('input[autocomplete="one-time-code"],input[name="code"],input[name="totp"],input[inputmode="numeric"]').fill(code)
+        }
+        // Some segmented inputs submit themselves when the last digit arrives.
+        if (finished) return await callback
       } else if (result.kind !== 'consent') {
         throw new Error(result.kind)
       }
