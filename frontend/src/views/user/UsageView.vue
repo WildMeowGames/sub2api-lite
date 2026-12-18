@@ -280,8 +280,9 @@ const dateParams = computed(() => ({
 
 const endpointDistributionMetric = ref<DistributionMetric>('tokens')
 const endpointDistributionSource = ref<EndpointSource>('inbound')
+const initialView = new URLSearchParams(window.location.search).get('view')
 const activeTab = ref<'usage' | 'errors' | 'analysis' | 'activity'>(
-  new URLSearchParams(window.location.search).get('view') === 'activity' ? 'activity' : 'usage'
+  initialView === 'activity' || initialView === 'analysis' ? initialView : 'usage'
 )
 const errorViewEnabled = computed(() => appStore.cachedPublicSettings?.allow_user_view_error_requests ?? false)
 

@@ -5,6 +5,8 @@
       <button class="font-semibold text-primary-600 hover:underline" @click="$emit('filter', r.id)">
         {{ r.shop }} · #{{ r.id }}
       </button>
+      <a class="ml-auto mr-5 text-xs text-primary-600 hover:underline" :href="'/usage?view=analysis&merchant=' + r.id"
+        target="_blank" rel="noopener">降智分析 ↗</a>
       <span>账号批次净成本 {{ money(r.cost, r.currency) }}</span>
     </header>
     <div class="grid grid-cols-7 gap-3">
@@ -14,104 +16,73 @@
       </div>
     </div>
     <div class="flex flex-wrap gap-x-5 gap-y-2 border-t pt-3 text-xs dark:border-dark-700">
-      <span>购入满 7 天 {{ r.mature }} 份 · 当时已启用 {{ r.activated }} / 在库 {{ r.stored }}</span>
+      <span>购入满 7 天 {{ r.mature }} 份 · 当时已启用 {{ r.activated }} / 在库 {{ r.stored }}
+        / 未交付 {{ r.undelivered }} / 已失效 {{ r.inactive }}</span>
       <span
         >启用满 7 天 {{ r.week.length }} 个 · 正常 {{ r.healthy }} / 异常 {{ r.abnormal }} / 未知
-        {{ r.week.length - r.healthy - r.abnormal }}</span
+        {{ r.week.length - r.healthy - r.abnormal - r.pending }}<template v-if="r.pending"> / 待采样 {{ r.pending }}</template></span
       >
       <span
-        >每个正常号成本 {{ r.healthy ? money(Math.round(r.weekCost / r.healthy), r.currency) : '暂无数据' }}</span
+        >每个正常号成本 {{ r.pending ? '待采样' : r.healthy ? money(Math.round(r.weekCost / r.healthy), r.currency) : '暂无数据' }}</span
       >
     </div>
+    <details v-if="r.week.length" class="text-xs">
+      <summary class="cursor-pointer text-primary-600">
+        查看七日样本 · 净成本 {{ money(r.weekCost, r.currency) }} ÷ {{ r.healthy }} 个明确正常账号
+      </summary>
+      <div class="mt-3 max-h-80 overflow-auto">
+        <table>
+          <thead><tr><th>账号 / 批次</th><th>启用满七天</th><th>判定</th><th>依据 / 观察时间</th>
+            <th>购入及分摊</th><th>接码</th><th>净成本</th></tr></thead>
+          <tbody>
+            <tr v-for="s in r.week" :key="s.id">
+              <td><button v-if="s.owner" @click="$emit('review', s.owner)">{{ s.owner.name }}</button>
+                <span v-else>#{{ s.id }}</span> ·
+                <RouterLink class="text-primary-600" :to="{ query: { view: 'orders', order: s.unit.order_id } }">
+                  批次 #{{ s.unit.order_id }}
+                </RouterLink>
+              </td>
+              <td>{{ dateTime(s.evidence?.as_of) }}</td>
+              <td>{{ verdict[s.verdict] }}</td>
+              <td>{{ evidence[s.evidence?.result ?? ''] ?? '无有效记录' }}
+                <small v-if="s.evidence?.observed_at">{{ dateTime(s.evidence.observed_at) }}</small>
+              </td>
+              <td>{{ money(s.paid, r.currency) }}</td><td>{{ money(s.service, r.currency) }}</td>
+              <td>{{ money(s.cost, r.currency) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </details>
   </article>
   <p v-if="!rows.length" class="card p-12 text-center text-gray-500">暂无已付款账号批次</p>
   <p class="text-xs text-gray-500">
-    成本包含本币种已分摊费用及实际登记的接码消耗。按启用第 7 天最后 24
-    小时的明确记录判断，无有效记录归为未知。后台每 10 分钟补记。
+    成本含同币种分摊费用和实际接码消耗。启用第 7 天取最后 24 小时的明确检测，认证异常和已确认的上游删除优先。
+    本地移除或缺少依据归为未知。后台每 10 分钟补记。
   </p>
 </template>
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { accountAudio, type OverviewRows } from '@/api/admin/accountAudio'
-import { money, type Books } from '@/api/purchaseBook'
-import { nameMatcher } from '@/utils/nameSearch'
+import { dateTime, money, type Books, type Owner } from '@/api/purchaseBook'
+import { merchantQuality } from './merchantQuality'
+
 const props = defineProps<{ books: Books; search: string }>()
-defineEmits<{ filter: [id: number] }>()
+defineEmits<{ filter: [id: number]; review: [owner: Owner] }>()
 const live = ref<OverviewRows>()
-onMounted(async () => {
+const verdict: Record<string, string> = { healthy: '正常', abnormal: '异常', unknown: '未知', pending: '待采样' }
+const evidence: Record<string, string> = {
+  healthy: '音频正常', degraded: '降智', inconclusive: '无法确认', '401': '认证失效 (401)',
+  error: '认证异常', removed: '本地移除', upstream_removed: '上游删除'
+}
+watch(() => props.books, async (_, __, onCleanup) => {
+  let current = true
+  onCleanup(() => { current = false })
+  live.value = undefined
   try {
-    live.value = await accountAudio.overview({})
-  } catch {
-    live.value = undefined
-  }
-})
-const rows = computed(() => {
-  const b = props.books
-  const orders = b.orders.filter((o) => o.paid_at && o.product === 'account')
-  const keys = new Map(orders.map((o) => [o.merchant_id + '-' + o.currency, o]))
-  return [...keys]
-    .filter(([, o]) => nameMatcher(props.search)(o.shop))
-    .map(([key, base]) => {
-      const id = base.merchant_id,
-        currency = base.currency
-      const batches = orders.filter((o) => o.merchant_id === id && o.currency === currency)
-      const units = b.stock.filter(
-        (s) => s.merchant_id === id && s.product === 'account' && s.currency === currency
-      )
-      const ids = new Set(units.map((s) => s.account_id).filter(Boolean))
-      const owners = b.accounts.filter((a) => ids.has(a.id))
-      const fees = (oid: number) =>
-        b.allocations.filter((f) => f.target_order === oid).reduce((n, f) => n + f.amount, 0)
-      const phones = b.stock.filter(
-        (s) => s.product === 'phone' && s.used_at && s.currency === currency && ids.has(s.account_id)
-      )
-      const cost =
-        batches.reduce((n, o) => n + (o.net ?? 0) + fees(o.id), 0) + phones.reduce((n, s) => n + s.cost, 0)
-      const day7 = (at: string) => Date.parse(at) + 7 * 86400000
-      const mature = units.filter((s) => !s.replacement_for && day7(s.paid_at) <= Date.now())
-      const week = units.filter((s) => s.used_at && day7(s.used_at) <= Date.now())
-      const weekCost = week.reduce((n, s) => {
-        const qty = batches.find((o) => o.id === s.order_id)?.quantity || 1
-        const fee = fees(s.order_id)
-        return (
-          n +
-          s.cost +
-          (s.replacement_for ? 0 : Math.floor(fee / qty) + (s.ordinal <= fee % qty ? 1 : 0)) +
-          phones.filter((p) => p.account_id === s.account_id).reduce((v, p) => v + p.cost, 0)
-        )
-      }, 0)
-      return {
-        key,
-        id,
-        currency,
-        shop: base.shop,
-        cost,
-        weekCost,
-        week,
-        healthy: week.filter((s) => b.week[s.id] === 'healthy').length,
-        abnormal: week.filter((s) => b.week[s.id] === 'abnormal').length,
-        mature: mature.length,
-        activated: mature.filter((s) => Date.parse(s.used_at) <= day7(s.paid_at)).length,
-        stored: mature.filter(
-          (s) =>
-            Date.parse(s.delivered_at) <= day7(s.paid_at) &&
-            !(Date.parse(s.used_at) <= day7(s.paid_at)) &&
-            !(Date.parse(s.expires_at) <= day7(s.paid_at)) &&
-            !(Date.parse(s.void_at) <= day7(s.paid_at))
-        ).length,
-        counts: [
-          ['已购', batches.reduce((n, o) => n + o.quantity, 0)],
-          ['未启用库存', units.filter((s) => ['ready', 'reserved'].includes(s.state)).length],
-          [
-            '当前可用',
-            live.value ? owners.filter((a) => live.value?.[a.id]?.category === 'available').length : '—'
-          ],
-          ['曾降智', owners.filter((a) => a.ever_degraded).length],
-          ['本地移除', owners.filter((a) => a.removed_at).length],
-          ['上游删除', owners.filter((a) => a.upstream_at).length],
-          ['免费补发', units.filter((s) => s.replacement_for).length]
-        ] as const
-      }
-    })
-})
+    const overview = await accountAudio.overview({})
+    if (current) live.value = overview
+  } catch { /* Unavailable counts are shown separately from zero. */ }
+}, { immediate: true })
+const rows = computed(() => merchantQuality(props.books, props.search, live.value))
 </script>

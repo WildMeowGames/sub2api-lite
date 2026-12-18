@@ -457,6 +457,7 @@
         :books="books"
         :search="search"
         @filter="go('stock', undefined, $event)"
+        @review="review = $event"
       />
       <div v-if="empty" class="card p-12 text-center text-gray-500">暂无匹配记录</div>
     </template>

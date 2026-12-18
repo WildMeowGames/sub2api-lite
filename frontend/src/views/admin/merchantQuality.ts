@@ -1,0 +1,106 @@
+import type { Books, Order, Stock } from '@/api/purchaseBook'
+import type { OverviewRows } from '@/api/admin/accountAudio'
+import { nameMatcher } from '@/utils/nameSearch'
+
+const day7 = (at: string) => Date.parse(at) + 7 * 86400000
+const key = (v: Order | Stock) => v.merchant_id + '-' + v.currency
+const at = (s: Stock) => Date.parse(s.used_at)
+function group<T, K>(values: T[], by: (v: T) => K) {
+  const map = new Map<K, T[]>()
+  for (const value of values) {
+    const k = by(value)
+    if (!map.has(k)) map.set(k, [])
+    map.get(k)!.push(value)
+  }
+  return map
+}
+
+// One consumed entitlement belongs to one source. Prefer the original task
+// when its owner still matches. Manual consumption uses the source at use time.
+function phoneCosts(b: Books, units: Stock[]) {
+  const result = new Map<number, number>()
+  const byAccount = group(units.filter(s => s.account_id && s.used_at).sort((a, b) => at(a) - at(b) || a.id - b.id), s => s.account_id)
+  const tasks = new Map(b.jobs.map(j => [j.id, j.unit_id]))
+  const bound = new Map(b.holds.filter(h => h.state === 'used').map(h => [h.unit_id, tasks.get(h.job_id)]))
+  for (const phone of b.stock) {
+    if (phone.product !== 'phone' || !phone.used_at || !phone.account_id) continue
+    const sources = byAccount.get(phone.account_id)
+    if (!sources?.length) continue
+    const target = sources.find(s => s.id === bound.get(phone.id))
+      ?? [...sources].reverse().find(s => at(s) <= at(phone)) ?? sources[0]
+    if (target.currency === phone.currency) result.set(target.id, (result.get(target.id) ?? 0) + phone.cost)
+  }
+  return result
+}
+
+export function merchantQuality(b: Books, search: string, live?: OverviewRows, now = Date.now()) {
+  const orders = b.orders.filter(o => o.paid_at && o.product === 'account')
+  const byOrder = new Map(orders.map(o => [o.id, o]))
+  const accountUnits = b.stock.filter(s => s.product === 'account' && byOrder.has(s.order_id))
+  const stocks = group(accountUnits, key)
+  const owners = new Map(b.accounts.map(a => [a.id, a]))
+  const shared = new Map<number, number>()
+  for (const a of b.allocations) shared.set(a.target_order, (shared.get(a.target_order) ?? 0) + a.amount)
+  const phone = phoneCosts(b, accountUnits)
+  const match = nameMatcher(search)
+  const replacement = new Map(accountUnits.filter(s => s.replacement_for).map(s => [s.replacement_for, s]))
+  // A replacement made before first use inherits the original paid share.
+  // Once a paid share has been used, later free replacements add no cost.
+  const shares = new Map<number, number>()
+  for (const s of accountUnits) {
+    if (s.replacement_for) continue
+    const fee = shared.get(s.order_id) ?? 0
+    const qty = byOrder.get(s.order_id)!.quantity
+    let target = s
+    while (!target.used_at && replacement.has(target.id)) target = replacement.get(target.id)!
+    shares.set(target.id, s.cost + Math.floor(fee / qty) + Number(s.ordinal <= fee % qty))
+  }
+  return [...group(orders, key)].filter(([, batches]) => batches.some(o => match(o.shop))).map(([k, batches]) => {
+    const base = batches[0]
+    const units = stocks.get(k) ?? []
+    const ids = new Set(units.flatMap(s => s.account_id ? [s.account_id] : []))
+    const accounts = [...ids].flatMap(id => owners.get(id) ?? [])
+    const cost = batches.reduce((sum, o) => sum + (o.net ?? 0) + (shared.get(o.id) ?? 0), 0)
+      + units.reduce((sum, s) => sum + (phone.get(s.id) ?? 0), 0)
+    const mature = units.filter(s => !s.replacement_for && day7(s.paid_at) <= now)
+    let activated = 0, stored = 0, undelivered = 0, inactive = 0
+    for (const s of mature) {
+      const cutoff = day7(s.paid_at)
+      let item = s
+      while (replacement.has(item.id) && Date.parse(replacement.get(item.id)!.delivered_at) <= cutoff && !(at(item) <= cutoff)) {
+        item = replacement.get(item.id)!
+      }
+      if (at(item) <= cutoff) activated++
+      else if (Date.parse(item.void_at) <= cutoff || Date.parse(item.expires_at) <= cutoff) inactive++
+      else if (Date.parse(item.delivered_at) <= cutoff) stored++
+      else undelivered++
+    }
+    const enabled = units.filter(s => s.used_at && s.account_id).sort((a, b) => at(a) - at(b) || a.id - b.id)
+    const week = [...group(enabled, s => s.account_id!)].filter(([, items]) => day7(items[0].used_at) <= now)
+      .map(([id, items]) => {
+        const s = items[0]
+        const paid = items.reduce((sum, item) => sum + (shares.get(item.id) ?? 0), 0)
+        const service = items.reduce((sum, item) => sum + (phone.get(item.id) ?? 0), 0)
+        return { id, owner: owners.get(id), unit: s, paid, service, cost: paid + service,
+          verdict: b.week[s.id] ?? 'pending', evidence: b.week_details?.[s.id] }
+      })
+    return {
+      key: k, id: base.merchant_id, currency: base.currency, shop: base.shop, cost, week,
+      weekCost: week.reduce((n, s) => n + s.cost, 0),
+      healthy: week.filter(s => s.verdict === 'healthy').length,
+      abnormal: week.filter(s => s.verdict === 'abnormal').length,
+      pending: week.filter(s => s.verdict === 'pending').length,
+      mature: mature.length, activated, stored, undelivered, inactive,
+      counts: [
+        ['已购', batches.reduce((n, o) => n + o.quantity, 0)],
+        ['未启用库存', units.filter(s => ['ready', 'reserved'].includes(s.state)).length],
+        ['当前可用', live ? accounts.filter(a => live[a.id]?.category === 'available' &&
+          enabled.some(s => s.account_id === a.id && !s.void_at)).length : '—'],
+        ['曾降智', accounts.filter(a => a.ever_degraded).length],
+        ['本地移除', accounts.filter(a => a.removed_at).length],
+        ['上游删除', accounts.filter(a => a.upstream_at).length],
+        ['免费补发', units.filter(s => s.replacement_for).length]
+      ] as const
+    }
+  })
+}

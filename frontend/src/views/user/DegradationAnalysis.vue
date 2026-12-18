@@ -169,9 +169,10 @@ type Row = {
 }
 const from = ref(dateTime(new Date(Date.now() - 6 * 86400000).toISOString()).slice(0, 10)),
   to = ref(dateTime(new Date().toISOString()).slice(0, 10))
-const account = ref(0),
-  merchant = ref(0),
-  batch = ref(0),
+const initial = new URLSearchParams(window.location.search)
+const account = ref(Number(initial.get('account')) || 0),
+  merchant = ref(Number(initial.get('merchant')) || 0),
+  batch = ref(Number(initial.get('batch')) || 0),
   error = ref(''),
   busy = ref(false),
   review = ref<Row>()

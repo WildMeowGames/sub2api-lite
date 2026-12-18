@@ -164,6 +164,7 @@ export interface Books {
   holds: Hold[]
   phone_reviews?: PhoneReview[]
   week: Record<number, string>
+  week_details?: Record<number, { as_of: string; event_id?: number; observed_at?: string; kind?: string; result?: string }>
   orders: Order[]
   stock: Stock[]
   cash: Cash[]
