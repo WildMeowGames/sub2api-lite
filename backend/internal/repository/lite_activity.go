@@ -58,6 +58,6 @@ func (r *personalRepository) ListActivity(ctx context.Context, q service.LiteAct
  LEFT JOIN lite_units u ON u.id=coalesce((t.info->>'unit_id')::bigint,h.unit_id,j.unit_id)
  LEFT JOIN lite_orders o ON o.id=coalesce(t.order_id,u.order_id)
  LEFT JOIN lite_cash cash ON cash.order_id=o.id AND
-    (CASE WHEN t.info->>'cash_id' IS NOT NULL THEN cash.id=(t.info->>'cash_id')::bigint ELSE cash.refund_of IS NULL END)`, q.Scope, q.Trace, q.Outcome, q.AccountID, q.OrderID, q.JobID, q.From, q.To, q.Before, q.BeforeID).Scan(&result)
+    (t.info->>'cash_id' IS NULL OR cash.id=(t.info->>'cash_id')::bigint)`, q.Scope, q.Trace, q.Outcome, q.AccountID, q.OrderID, q.JobID, q.From, q.To, q.Before, q.BeforeID).Scan(&result)
 	return result, err
 }

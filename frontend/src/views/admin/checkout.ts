@@ -8,18 +8,14 @@ export function purchaseSet(books: Books, order: number) {
   }
 }
 
-export const deliveryTarget = (o: Order) => o.quantity - (o.cancelled_delivery ?? 0)
-
 export function purchaseProgress(orders: Order[]) {
   return (['account', 'phone'] as const).map(product => {
-    const active = orders.filter(o => o.product === product && !['refunded', 'cancelled'].includes(o.status))
-    const paid = active.filter(o => o.paid_at)
-    const returned = paid.reduce((n, o) => n + (o.cancelled_delivery ?? 0), 0)
+    const active = orders.filter(o => o.product === product && o.status !== 'cancelled')
+    const paid = active.filter(o => o.paid_at || o.status === 'recorded')
     return {
       product,
       planned: active.reduce((n, o) => n + o.quantity, 0),
       paid: paid.reduce((n, o) => n + o.quantity, 0),
-      ...(returned ? { returned } : {}),
       delivered: paid.reduce((n, o) => n + o.delivered, 0)
     }
   }).filter(row => row.planned > 0)

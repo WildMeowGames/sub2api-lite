@@ -21,7 +21,7 @@
         </select>
         <select v-model="expense" class="input !w-auto" aria-label="报销状态">
           <option value="">全部报销状态</option>
-          <option v-for="s in ['待补凭证','待报销','待冲减','已列单','已报销','已冲减','公司支付']" :key="s">{{ s }}</option>
+          <option v-for="s in ['待补凭证','待报销','已列单','已报销','公司支付']" :key="s">{{ s }}</option>
         </select>
       </template>
       <select v-if="section === 'stock'" v-model="kind" class="input !w-auto">
@@ -44,7 +44,6 @@
         <b>同次采购 #{{ setId }} · {{ setOrders.length }} 笔</b>
         <span v-for="row in progress" :key="row.product">
           {{ names[row.product] }} {{ row.planned }} 份 · 已付 {{ row.paid }} · 已入库 {{ row.delivered }}
-          <template v-if="row.returned"> · 未发货已退 {{ row.returned }}</template>
         </span>
         <nav class="ml-auto flex gap-3">
           <button v-if="section !== 'orders'" @click="showSet('orders', setId)">看订单</button>
@@ -61,7 +60,7 @@
               <span class="badge">{{ names[o.product] }} × {{ o.quantity }}</span>
               <span>实付 {{ money(o.paid, o.currency) }}</span>
             </div>
-            <p class="mt-2 break-words text-xs text-gray-500">{{ o.title }} · 登记于 {{ dateTime(o.created_at) }} · 删除于 {{ dateTime(o.deleted_at) }}</p>
+            <p class="mt-2 break-words text-xs text-gray-500">{{ o.title }} · {{ o.status === 'recorded' ? '购入于' : '登记于' }} {{ dateTime(o.paid_at || o.created_at) }} · 删除于 {{ dateTime(o.deleted_at) }}</p>
           </div>
           <button :disabled="deleting || busy" @click="changePurchase('restore_purchase', o)">恢复</button>
           <button class="delete-purchase" :disabled="deleting || busy" @click="removeTarget = o">彻底删除</button>
@@ -77,21 +76,23 @@
           <span>共 {{ orders.length }} 笔采购</span>
           <span v-for="row in orderTotals" :key="row.currency">{{ row.currency }} 实付
             <b class="text-gray-900 dark:text-gray-100">{{ money(row.paid, row.currency) }}</b>
-            <template v-if="row.refunded"> · 已退 {{ money(row.refunded, row.currency) }} · 净支出 {{ money(row.paid - row.refunded, row.currency) }}</template>
           </span>
         </div>
         <article v-for="o in orders" :key="o.id" class="card space-y-3 p-4">
           <header class="flex items-center gap-3">
             <a :href="'/usage?view=activity&order=' + o.id" target="_blank" rel="noopener" class="text-xs text-gray-500 hover:text-primary-600 hover:underline">#{{ o.id }} · 操作日志</a
             ><b>{{ o.shop }}</b
+            ><span v-if="o.platform !== 'manual'" class="text-xs text-gray-500">{{ o.platform }}</span
             ><span class="badge">{{ names[o.product] }} × {{ o.quantity }}</span
             ><span v-if="o.method !== 'other'">{{ names[o.method] }}</span
             ><button v-if="!setId && books.purchase_sets?.[o.id]" class="text-xs"
               @click="showSet('orders', books.purchase_sets[o.id])">同次采购 #{{ books.purchase_sets[o.id] }}</button
-            ><button v-if="o.product !== 'fee' && !['cancelled','refunded'].includes(o.status)" class="text-xs"
+            ><button v-if="o.product !== 'fee' && !['cancelled', 'recorded'].includes(o.status)" class="text-xs"
               @click="addOther(o.id, o.product === 'account' ? 'phone' : 'account')">
               ＋ 同次登记{{ o.product === 'account' ? '接码' : '账号' }}</button
-            ><span class="ml-auto text-xs text-gray-500">{{ dateTime(o.paid_at || o.created_at) }}</span
+            ><span class="ml-auto text-xs text-gray-500">
+              <template v-if="o.status === 'recorded'">{{ o.paid_at ? '付款' : '下单' }} · </template>{{ dateTime(o.paid_at || o.created_at) }}
+            </span
             ><b class="text-primary-600">{{ o.status === 'delivered' && o.product === 'fee' ? '已记账' : names[o.status] }}</b>
           </header>
           <p class="break-words text-gray-500">
@@ -99,20 +100,15 @@
           </p>
           <div class="flex flex-wrap items-center gap-4">
             <span v-if="o.unit_price != null" class="text-xs text-gray-500">参考报价 {{ money(o.unit_price, o.currency) }} / 份</span>
-            <span>实付 {{ money(o.paid, o.currency) }}</span
-            ><span v-if="o.refunded">已退 {{ money(o.refunded, o.currency) }}</span>
-            <button v-if="o.product !== 'fee' && o.paid_at" @click="go('stock', o.id)">
-              入库 {{ o.delivered }}/{{ deliveryTarget(o) }} · 使用 {{ o.used }}
-              <template v-if="o.cancelled_delivery"> · 未发货已退 {{ o.cancelled_delivery }} 份</template>
+            <span>实付 {{ money(o.paid, o.currency) }}</span>
+            <button v-if="o.product !== 'fee' && o.status !== 'recorded' && o.paid_at" @click="go('stock', o.id)">
+              入库 {{ o.delivered }}/{{ o.quantity }} · 使用 {{ o.used }}
             </button>
             <div class="ml-auto flex items-center gap-3">
               <a v-if="o.url" :href="o.url" target="_blank" rel="noopener noreferrer">前往商品页</a>
-              <template v-if="o.paid_at">
+              <template v-if="o.payment_id">
                 <button @click="go('cash', o.id)">查流水</button>
-                <button v-if="o.net" @click="edit = { action: 'refund', order: o }">登记退款</button>
-                <button v-if="o.product !== 'fee' && o.net && o.delivered < o.quantity && orderCredits.has(o.id)"
-                  @click="edit = { action: 'review_delivery', order: o }">核对未发货退款</button>
-                <button v-if="o.product === 'fee' && o.net" @click="edit = { action: 'allocate', order: o }">
+                <button v-if="o.product === 'fee' && o.paid" @click="edit = { action: 'allocate', order: o }">
                   分摊费用
                 </button>
                 <button
@@ -132,9 +128,6 @@
               <button class="delete-purchase" :disabled="busy || deleting" @click="changePurchase('delete_purchase', o)">删除</button>
             </div>
           </div>
-          <p v-if="o.cancelled_delivery && o.net && orderResidual(o)" class="text-xs text-gray-500">
-            这笔订单还有 {{ money(orderResidual(o), o.currency) }} 净支出未分摊到库存，保留在原订单。
-          </p>
           <div v-if="o.product === 'fee' && o.paid_at" class="flex flex-wrap items-center gap-3 text-xs">
             <span>待分摊 {{ money(unallocated(o), o.currency) }}</span>
             <button
@@ -171,18 +164,16 @@
           </button>
         </div>
         <div v-for="s in totals" :key="s.currency" class="card flex flex-wrap items-center gap-6 px-4 py-3">
-          <b>{{ s.currency }} 净支出 {{ money(s.net, s.currency) }}</b
-          ><span>付款 {{ money(s.paid, s.currency) }}</span
-          ><span>退款 {{ money(s.refunded, s.currency) }}</span>
+          <b>{{ s.currency }} 实付 {{ money(s.paid, s.currency) }}</b>
           <span>公司 {{ money(s.company, s.currency) }}</span
-          ><span>垫付净额 {{ money(s.personal, s.currency) }}</span>
+          ><span>个人垫付 {{ money(s.personal, s.currency) }}</span>
         </div>
         <div class="card overflow-auto">
           <table>
             <thead>
               <tr>
                 <th>列单</th>
-                <th>交易时间 / 编号</th>
+                <th>记账时间 / 编号</th>
                 <th>商家 / 单号</th>
                 <th>收款方</th>
                 <th>金额</th>
@@ -211,9 +202,9 @@
                   ><small>{{ c.merchant_order }}</small>
                 </td>
                 <td>{{ c.payee }}</td>
-                <td :class="c.refund_of ? 'text-emerald-600' : ''">
+                <td>
                   <button
-                    v-if="!c.refund_of && !c.claim_id && !refunds.has(c.id)"
+                    v-if="!c.claim_id"
                     class="block text-xs"
                     @click="
                       edit = {
@@ -225,19 +216,8 @@
                   >
                     更正
                   </button>
-                  {{ c.refund_of ? '退回 ' : '' }}{{ money(c.amount, c.currency)
+                  {{ money(c.amount, c.currency)
                   }}<small v-if="c.payment_fee != null">含手续费 {{ c.payment_fee }} {{ c.currency }}</small>
-                  <a v-if="c.refund_hold_id && holdById.get(c.refund_hold_id)" class="mt-1 block text-xs text-primary-600"
-                    :href="'/usage?view=activity&job=' + holdById.get(c.refund_hold_id)?.job_id" target="_blank" rel="noopener">
-                    接码权益 #{{ holdById.get(c.refund_hold_id)?.unit_id }} · 任务 #{{ holdById.get(c.refund_hold_id)?.job_id }}
-                  </a>
-                  <button v-if="c.refund_of" class="mt-1 block text-xs" @click="showCashOrder(c.order_id)">
-                    原付款 #{{ c.refund_of }} · {{ dateTime(cashById.get(c.refund_of)?.occurred_at).slice(0,10) }}
-                    <template v-if="cashById.get(c.refund_of)?.claim_id"> · 原报销单 #{{ cashById.get(c.refund_of)?.claim_id }}</template>
-                  </button>
-                  <button v-else-if="refunds.has(c.id)" class="mt-1 block text-xs" @click="showCashOrder(c.order_id)">
-                    查看 {{ refunds.get(c.id)?.length }} 笔退款
-                  </button>
                 </td>
                 <td>
                   {{ names[c.payer] }}<small>{{ c.operator_name }}</small>
@@ -258,7 +238,7 @@
                   <button @click="exportCSV(claimRows(c), c.claim_id)">导出 #{{ c.claim_id }}</button>
                   <small v-if="c.settled_at">{{ expenseState(c) }} {{ dateTime(c.settled_at) }}</small
                   ><button v-else class="block" @click="edit = { action: 'settle', cash: c }">
-                    {{ claimAction(claimRows(c)) }}
+                    确认到账
                   </button>
                 </td>
                 <td v-else>{{ expenseState(c) }}</td>
@@ -276,7 +256,7 @@
                 <th>商家</th>
                 <th>类别 / 标识</th>
                 <th>状态</th>
-                <th>交付 / 到期</th>
+                <th>入库时间</th>
                 <th>成本</th>
                 <th>关联账号</th>
                 <th>操作</th>
@@ -296,21 +276,11 @@
                 </td>
                 <td>
                   {{ s.state === 'pending' ? '待交付' : names[s.state] }}
-                  <small v-if="s.product === 'phone' && fullyRefunded.has(s.order_id)">整单已退款</small>
                   <small v-if="chargeJobs.has(s.id) && !s.account_id">
                     {{ chargeJobs.get(s.id)?.status === 'skipped' ? '未关联账号' : '等待原任务完成' }}
                   </small>
                 </td>
-                <td>
-                  {{ dateTime(s.delivered_at)
-                  }}<small>{{
-                    s.expires_at
-                      ? dateTime(s.expires_at)
-                      : s.validity_hours
-                        ? '启用后 ' + s.validity_hours + ' 小时'
-                        : '无到期记录'
-                  }}</small>
-                </td>
+                <td>{{ dateTime(s.delivered_at) }}</td>
                 <td>{{ money(s.cost, s.currency) }}</td>
                 <td>
                   <button v-if="s.account_id" @click="review = owner(s.account_id)">
@@ -372,8 +342,7 @@
                 <td>
                   <div v-for="h in holds(j.id)" :key="h.id" class="space-x-2">
                     <span>#{{ h.unit_id }} · {{ names[h.state] }}</span>
-                    <span v-if="orderCredited(h)" class="text-xs text-gray-500">整单已退款</span>
-                    <span v-else-if="h.state === 'uncertain' && unit(h.unit_id)?.state === 'expired'">权益已过期</span>
+                    <span v-if="h.state === 'uncertain' && unit(h.unit_id)?.state === 'expired'">权益已过期</span>
                     <template v-if="h.state === 'reserved' || h.state === 'uncertain'">
                       <button @click="edit = { action: 'spent_phone', job: j, hold: h }">已消耗</button>
                       <button @click="edit = { action: 'release_phone', job: j, hold: h }">未扣费</button>
@@ -386,11 +355,6 @@
                     <template v-else-if="h.state === 'used'">
                       <button v-if="reviewsByHold.get(h.id)?.[0].delivery !== 'received' || !reviewsByHold.get(h.id)?.[0].service_ref"
                         @click="edit = { action: 'review_phone', job: j, hold: h }">补记交付</button>
-                      <button v-if="unit(h.unit_id)?.cost && reviewsByHold.has(h.id)"
-                        @click="edit = { action: 'refund', job: j, hold: h, stock: unit(h.unit_id) }">登记单份退款</button>
-                      <button v-for="c in phoneRefunds.get(h.id)" :key="c.id" @click="showCashOrder(c.order_id)">
-                        已退 {{ money(c.amount, c.currency) }} · 流水 #{{ c.id }}
-                      </button>
                     </template>
                     <details v-if="reviewsByHold.get(h.id)?.length" class="mt-1 text-xs text-gray-500">
                       <summary class="cursor-pointer">{{ phoneDelivery[reviewsByHold.get(h.id)![0].delivery] }} · {{ reviewsByHold.get(h.id)?.length }} 次核对</summary>
@@ -483,7 +447,7 @@
       </p>
       <p class="mt-3 text-sm leading-6 text-gray-500 dark:text-gray-400">
         将永久删除本笔{{ removeTarget.product === 'fee' ? '分摊记录' : '库存、交付内容' }}、流水和凭证，无法撤销。
-        已添加的账号和其他采购会保留。此操作不会发起退款。
+        已添加的账号和其他采购会保留。
       </p>
       <template #footer>
         <button class="btn btn-secondary" :disabled="deleting" @click="cancelRemove">取消</button>
@@ -525,7 +489,6 @@ import {
   bookAPI,
   phoneDelivery, phoneReason,
   cashCSV,
-  claimAction,
   expenseState,
   dateTime,
   download,
@@ -551,7 +514,7 @@ import PurchaseRecord from './PurchaseRecord.vue'
 import { purchaseDestination } from './purchaseDelivery'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { useClipboard } from '@/composables/useClipboard'
-import { deliveryTarget, purchaseProgress, purchaseSet } from './checkout'
+import { purchaseProgress, purchaseSet } from './checkout'
 import MerchantQuality from './MerchantQuality.vue'
 import AccountReview from '@/components/account/AccountReview.vue'
 const CreateAccountModal = defineAsyncComponent(() => import('@/components/account/CreateAccountModal.vue'))
@@ -582,8 +545,8 @@ const filters = computed(
   () =>
     (
       ({
-        orders: ['delivered', 'refunded'],
-        stock: ['ready', 'reserved', 'used', 'pending', 'expired', 'returned', 'void'],
+        orders: ['recorded', 'delivered'],
+        stock: ['ready', 'reserved', 'used', 'pending', 'expired', 'void'],
         jobs: ['waiting', 'uncertain', 'phone_pending', 'failed', 'paused', 'renew', 'checking', 'verify', 'done', 'skipped']
       }) as Record<string, string[]>
     )[props.section] || []
@@ -607,26 +570,13 @@ function byId<T>(rows: T[], key: (row: T) => number) {
   return groups
 }
 const reviewsByHold = computed(() => byId(books.value?.phone_reviews ?? [], r => r.hold_id))
-const holdById = computed(() => new Map(books.value?.holds.map(h => [h.id, h])))
-const phoneRefunds = computed(() => byId(books.value?.cash.filter(c => c.refund_hold_id) ?? [], c => c.refund_hold_id!))
-const fullyRefunded = computed(() => new Set(books.value?.orders.filter(o => o.status === 'refunded').map(o => o.id)))
-const orderCredited = (h: Hold) => fullyRefunded.value.has(unit(h.unit_id)?.order_id ?? 0)
 const chargeJobs = computed(() => {
   const jobsById = new Map(books.value?.jobs.map(j => [j.id, j]))
   return new Map(books.value?.holds.filter(h => h.state === 'used').map(h => [h.unit_id, jobsById.get(h.job_id)]))
 })
-const pendingDelivery = (h: Hold) => h.state === 'used' && reviewsByHold.value.get(h.id)?.[0].delivery !== 'received' &&
-  !orderCredited(h) && !(phoneRefunds.value.has(h.id) && unit(h.unit_id)?.cost === 0)
+const pendingDelivery = (h: Hold) => h.state === 'used' && reviewsByHold.value.get(h.id)?.[0].delivery !== 'received'
 const holdsByJob = computed(() => byId(books.value?.holds ?? [], (h) => h.job_id))
 const cashById = computed(() => new Map(books.value?.cash.map(c => [c.id, c])))
-const refunds = computed(() => byId(books.value?.cash.filter(c => c.refund_of) ?? [], c => c.refund_of!))
-const orderCredits = computed(() => new Set(books.value?.cash.filter(c => c.refund_of && !c.refund_hold_id).map(c => c.order_id)))
-const stockCosts = computed(() => {
-  const costs = new Map<number, number>()
-  for (const s of books.value?.stock ?? []) costs.set(s.order_id, (costs.get(s.order_id) ?? 0) + s.cost)
-  return costs
-})
-const orderResidual = (o: Order) => (o.net ?? 0) - (stockCosts.value.get(o.id) ?? 0)
 const costShares = computed(() => byId(books.value?.allocations ?? [], f => f.target_order))
 const claims = computed(() => byId(books.value?.cash.filter(c => c.claim_id) ?? [], c => c.claim_id!))
 const holds = (id: number) => holdsByJob.value.get(id) || []
@@ -634,7 +584,7 @@ const hasHold = (id: number) => holds(id).some((h) => h.state === 'reserved' || 
 const ready = (order: number) =>
   books.value?.stock.filter((s) => s.order_id === order && s.state === 'ready').length
 const unallocated = (o: Order) =>
-  (o.net || 0) -
+  (o.paid || 0) -
   (books.value?.allocations.filter((f) => f.payment_id === o.payment_id).reduce((n, f) => n + f.amount, 0) ||
     0)
 const linked = (id: number) =>
@@ -643,14 +593,13 @@ const linked = (id: number) =>
   (!merchant.value || books.value?.orders.some((o) => o.id === id && o.merchant_id === merchant.value))
 const orders = computed(() => books.value?.orders.filter(o => linked(o.id) &&
   (!status.value || o.status === status.value) &&
-  match.value(o.shop, String(o.id), o.merchant_order || '', cashById.value.get(o.payment_id)?.transaction_no || '')
+  match.value(o.shop, o.platform, String(o.id), o.merchant_order || '', cashById.value.get(o.payment_id)?.transaction_no || '')
 ) ?? [])
 const orderTotals = computed(() => {
-  const grouped = new Map<string, { currency: string; paid: number; refunded: number }>()
+  const grouped = new Map<string, { currency: string; paid: number }>()
   for (const o of orders.value) {
-    const row = grouped.get(o.currency) ?? { currency: o.currency, paid: 0, refunded: 0 }
+    const row = grouped.get(o.currency) ?? { currency: o.currency, paid: 0 }
     row.paid += o.paid ?? 0
-    row.refunded += o.refunded
     grouped.set(o.currency, row)
   }
   return [...grouped.values()]
@@ -701,10 +650,10 @@ const cash = computed(
         (!month.value || dateTime(c.occurred_at).startsWith(month.value)) &&
         c.project.includes(project.value) &&
         match.value(c.shop, c.merchant_order || '', c.transaction_no || '', c.operator_name, String(c.order_id), String(c.id),
-          String(c.claim_id || ''), String(c.refund_of || ''))
+          String(c.claim_id || ''))
     ) || []
 )
-const eligible = (c: Cash) => ['待报销', '待冲减'].includes(expenseState(c))
+const eligible = (c: Cash) => expenseState(c) === '待报销'
 const chosen = computed(() =>
   cash.value.filter((c) => eligible(c) && selected.value.includes(c.id)).map((c) => c.id)
 )
@@ -722,12 +671,10 @@ const empty = computed(
 )
 const totals = computed(() =>
   [...new Set(cash.value.map((c) => c.currency))].map((currency) => {
-    const summary = { currency, paid: 0, refunded: 0, company: 0, personal: 0, net: 0 }
+    const summary = { currency, paid: 0, company: 0, personal: 0 }
     for (const c of cash.value.filter((c) => c.currency === currency)) {
-      summary[c.refund_of ? 'refunded' : 'paid'] += c.amount
-      const delta = c.refund_of ? -c.amount : c.amount
-      summary[c.payer === 'company' ? 'company' : 'personal'] += delta
-      summary.net += delta
+      summary.paid += c.amount
+      summary[c.payer === 'company' ? 'company' : 'personal'] += c.amount
     }
     return summary
   })
@@ -752,7 +699,7 @@ async function recorded(id: number, product: Product) {
 
 const inTrash = computed(() => props.section === 'orders' && route.query.deleted === '1')
 const deletedOrders = computed(() => books.value?.deleted_orders?.filter(o =>
-  match.value(o.shop, String(o.id), o.title, o.merchant_order || '')) ?? [])
+  match.value(o.shop, o.platform, String(o.id), o.title, o.merchant_order || '')) ?? [])
 const lastDeletedId = ref<number>()
 const lastDeleted = computed(() => books.value?.deleted_orders?.find(o => o.id === lastDeletedId.value))
 const removeTarget = ref<DeletedOrder>()
@@ -831,11 +778,6 @@ function showSet(view: string, id: number) {
   search.value = ''
   void router.replace({ query: { view, set: id } })
 }
-function showCashOrder(order: number) {
-  month.value = project.value = payer.value = search.value = expense.value = ''
-  selected.value = []
-  go('cash', order)
-}
 function addOther(id: number, next: 'account' | 'phone') {
   void router.replace({ query: { with: id, product: next === 'phone' ? 'openai-phone-verification' : 'chatgpt-plus' } })
 }
@@ -859,7 +801,7 @@ async function saved() {
     go('jobs')
     return
   }
-  if (action === 'deliver' || action === 'review_delivery') status.value = ''
+  if (action === 'deliver') status.value = ''
   await load()
 }
 async function changeJob(action: string, j: Job) {
@@ -901,7 +843,7 @@ function claimRows(c: Cash) {
 }
 function exportCSV(rows: Cash[], claim?: number) {
   download(
-    new Blob([cashCSV(rows, books.value?.cash, books.value?.purchase_sets)], { type: 'text/csv;charset=utf-8' }),
+    new Blob([cashCSV(rows, books.value?.purchase_sets)], { type: 'text/csv;charset=utf-8' }),
     claim ? '报销单-' + claim + '.csv' : '消费清单-' + (month.value || '全部') + '.csv'
   )
 }

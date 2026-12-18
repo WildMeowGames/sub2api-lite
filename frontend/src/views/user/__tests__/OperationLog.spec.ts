@@ -37,6 +37,10 @@ describe('操作日志', () => {
     expect(w.findAll('tbody tr')).toHaveLength(51)
     w.unmount()
   })
+  it('历史采购区分付款时间和下单时间', () => {
+    expect(summary({ ...row, step: 'import_order', reason: '', info: { time_source: 'created_at' } })).toBe('按下单时间记账')
+    expect(displayValue('time_source', 'paid_at')).toBe('付款时间')
+  })
   it('按整单金额和真实次数显示查询日志', () => {
     expect(summary({ ...row, reason: '', info: { attempt: 2, quoted_total: 2009 } })).toContain('应付 ¥20.09 · 第 2 次')
   })
@@ -52,9 +56,7 @@ describe('操作日志', () => {
     expect(summary({ ...row, step: 'phone_review', reason: 'timeout',
       info: { billing: 'used', delivery_result: 'missing' } })).toBe('已扣费 · 未收到 · 等待超时')
   })
-  it('退款后应交付数量不会被显示为已收数量', () => {
-    expect(summary({ ...row, step: 'delivery_adjustment', reason: '',
-      info: { due_quantity: 2, delivered: 1, quantity: 1 } })).toBe('应交付 2 份 · 未发货已退 1 份')
+  it('识别跳过的授权任务', () => {
     expect(displayValue('job_status', 'skipped')).toBe('已跳过')
   })
   it('仅在展开时显示本机关联资料，导出的历史事件不混入当前资料', async () => {

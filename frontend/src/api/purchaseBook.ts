@@ -15,19 +15,15 @@ export interface Order {
   currency: string
   quantity: number
   delivered: number
-  cancelled_delivery?: number
-  delivery_revision?: number
   used: number
   unit_price: number | null
   method: string
   status: string
   merchant_order: string | null
-  paid_at: string
+  paid_at: string | null
   created_at: string
   payment_id: number
   paid: number | null
-  refunded: number
-  net: number | null
 }
 export interface DeletedOrder extends Order {
   deleted_at: string
@@ -63,9 +59,6 @@ export interface Cash {
   method: string
   currency: string
   amount: number
-  refund_of: number | null
-  refund_hold_id?: number | null
-  refund_review_id?: number | null
   payer: string
   payee: string
   operator_name: string
@@ -175,11 +168,8 @@ export const names: Record<string, string> = {
   cancelled: '已取消',
   paid: '待交付',
   partial: '部分交付',
+  recorded: '已记账',
   delivered: '已交付',
-  delivery_closed: '交付已结清',
-  review_delivery: '核对未发货退款',
-  returned: '未发货已退',
-  refunded: '已退款',
   ready: '可用',
   used: '已使用',
   reserved: '已预留',
@@ -200,7 +190,6 @@ export const names: Record<string, string> = {
   restore_purchase: '恢复采购',
   purge_purchase: '彻底删除采购',
   purchase_deleted: '原采购已删除',
-  refund: '登记退款',
   deliver: '确认交付',
   reserve: '发起授权',
   bind: '关联本人账号',
@@ -230,10 +219,6 @@ export const names: Record<string, string> = {
 }
 export const money = (v: number | null | undefined, currency: string) =>
   v == null ? '未记录' : (currency === 'CNY' ? '¥' : currency + ' ') + (v / 100).toFixed(2)
-export const localTime = (s?: string | null) => {
-  const d = s ? new Date(s) : new Date()
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19)
-}
 export const dateTime = (s?: string | null) => (s ? new Date(s).toLocaleString('sv-SE').slice(0, 16) : '—')
 export const bookAPI = {
   async delivery(unit: number) {
@@ -291,32 +276,22 @@ export function csvCell(value: unknown) {
   return '"' + ((!numeric && /^[\s]*[=+@-]/.test(s)) || /^\d{12,}$/.test(s) ? "'" : '') + s.replace(/"/g, '""') + '"'
 }
 export function cashNet(rows: Cash[]) {
-  return rows.reduce((n, c) => n + (c.refund_of ? -c.amount : c.amount), 0)
-}
-export function claimAction(rows: Cash[]) {
-  const total = cashNet(rows)
-  return total > 0 ? '确认到账' : total < 0 ? '确认已冲减' : '确认已核销'
+  return rows.reduce((n, c) => n + c.amount, 0)
 }
 export function expenseState(c: Cash) {
   if (c.payer === 'company') return '公司支付'
-  if (c.settled_at) return c.refund_of ? '已冲减' : '已报销'
+  if (c.settled_at) return '已报销'
   if (c.claim_id) return '已列单'
   if (!c.voucher?.trim() && !c.files.length) return '待补凭证'
-  return c.refund_of ? '待冲减' : '待报销'
+  return '待报销'
 }
-export function cashCSV(rows: Cash[], allRows = rows, sets: Record<number, number> = {}) {
-  const originals = new Map(allRows.map(c => [c.id, c]))
+export function cashCSV(rows: Cash[], sets: Record<number, number> = {}) {
   const lines = [
     [
       '流水',
       '交易时间',
       '交易号',
-      '原付款流水',
-      '原付款日期',
-      '原报销单',
       '同次采购首单',
-      '接码预留编号',
-      '扣费核对编号',
       '商家',
       '商家单号',
       '批次',
@@ -327,8 +302,6 @@ export function cashCSV(rows: Cash[], allRows = rows, sets: Record<number, numbe
       '币种',
       '付款',
       '其中手续费（已含）',
-      '退款',
-      '净支出',
       '凭证引用',
       '附件编号',
       '报销单',
@@ -340,12 +313,7 @@ export function cashCSV(rows: Cash[], allRows = rows, sets: Record<number, numbe
       c.id,
       dateTime(c.occurred_at),
       c.transaction_no,
-      c.refund_of,
-      c.refund_of ? dateTime(originals.get(c.refund_of)?.occurred_at) : '',
-      c.refund_of ? originals.get(c.refund_of)?.claim_id : '',
       sets[c.order_id],
-      c.refund_hold_id,
-      c.refund_review_id,
       c.shop,
       c.merchant_order,
       c.order_id,
@@ -354,10 +322,8 @@ export function cashCSV(rows: Cash[], allRows = rows, sets: Record<number, numbe
       c.operator_name,
       c.project,
       c.currency,
-      c.refund_of ? '' : (c.amount / 100).toFixed(2),
+      (c.amount / 100).toFixed(2),
       c.payment_fee ?? '',
-      c.refund_of ? (c.amount / 100).toFixed(2) : '',
-      cashNet([c]) / 100,
       c.voucher,
       c.files.join(' '),
       c.claim_id,

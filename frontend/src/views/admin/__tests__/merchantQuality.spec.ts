@@ -6,7 +6,7 @@ import { merchantQuality, phoneCosts, sourceCounts } from '../merchantQuality'
 const day = (n: number) => new Date(Date.UTC(2026, 0, n)).toISOString()
 const now = Date.parse(day(15))
 function sample() {
-  const order = { id: 1, merchant_id: 1, shop: '甲店', quantity: 3, paid_at: day(1), net: 1000, currency: 'CNY', product: 'account' } as Order
+  const order = { id: 1, merchant_id: 1, shop: '甲店', quantity: 3, paid_at: day(1), paid: 1000, currency: 'CNY', product: 'account' } as Order
   const stock = { id: 1, order_id: 1, ordinal: 1, merchant_id: 1, product: 'account', paid_at: day(1),
     used_at: day(2), delivered_at: day(2), state: 'used', account_id: 101, cost: 334, currency: 'CNY' } as Stock
   const b = { orders: [order], stock: [stock,
@@ -19,13 +19,22 @@ function sample() {
   return { b, stock, order }
 }
 describe('商家七日表现', () => {
-  it('按分摊余数计算退款后的净成本，历史质量独立于当前移除和可用状态', () => {
+  it('按实付与分摊余数计算成本，历史质量独立于当前移除和可用状态', () => {
     const { b } = sample()
     const [row] = merchantQuality(b, 'jiadian', { 102: { category: 'available' } } as OverviewRows, now)
     expect(row).toMatchObject({ cost: 1005, weekCost: 671, mature: 3, activated: 2, stored: 1, healthy: 1, abnormal: 1, pending: 0 })
     expect(row.week[0].evidence?.result).toBe('healthy')
     expect(Object.fromEntries(row.counts)).toMatchObject({ 已购: 3, 曾降智: 1, 本地移除: 1, 上游删除: 1, 当前可用: 1 })
     expect(merchantQuality(b, '', undefined, now)[0].counts[2][1]).toBe('—')
+  })
+  it('仅记账的历史采购计入已购和支出，不凭空增加库存和七日样本', () => {
+    const { b, order } = sample()
+    b.orders = [{ ...order, status: 'recorded', paid_at: null } as Order]
+    b.stock = []
+    b.allocations = []
+    const [row] = merchantQuality(b, '', undefined, now)
+    expect(row).toMatchObject({ cost: 1000, mature: 0, stored: 0, pending: 0, undelivered: 0 })
+    expect(Object.fromEntries(row.counts)).toMatchObject({ 已购: 3, 未启用库存: 0 })
   })
   it('未启用先换号时付费份额跟随补发，重复补发不增加已购数或七日分母', () => {
     const { b, stock } = sample()
@@ -40,7 +49,7 @@ describe('商家七日表现', () => {
   it('已用后再次绑定时，接码按实际消耗时间或对应任务只分配一次，其他币种不混加', () => {
     const { b, stock, order } = sample()
     b.stock[0].void_at = day(3)
-    b.orders.push({ ...order, id: 2, merchant_id: 2, quantity: 1, shop: '乙店', net: 800 })
+    b.orders.push({ ...order, id: 2, merchant_id: 2, quantity: 1, shop: '乙店', paid: 800 })
     b.stock.push({ ...stock, id: 4, order_id: 2, merchant_id: 2, cost: 800, used_at: day(4) })
     const phone = { ...stock, id: 5, product: 'phone' as const, cost: 70, used_at: day(2) }
     b.stock.push(phone, { ...phone, id: 6, used_at: day(5), cost: 80 }, { ...phone, id: 7, currency: 'USD' },

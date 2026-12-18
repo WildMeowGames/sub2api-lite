@@ -18,7 +18,7 @@ type liteResultReader struct {
 }
 
 func (r liteResultReader) LookupLiteWrite(_ context.Context, id, action string, job int64) (service.LiteWriteResult, error) {
-	if action == "refund" {
+	if action == "correct" {
 		return service.LiteWriteResult{}, errors.New("read error")
 	}
 	if id == r.request && action == "record_purchase" {
@@ -44,7 +44,9 @@ func TestLiteBookResult(t *testing.T) {
 		{uuid.NewString() + "?action=record_purchase", 200, `"committed":false`},
 		{id + "?action=create_account", 400, "请核对"},
 		{id + "?action=create_account&job=8", 200, `"committed":false`},
-		{id + "?action=refund", 500, "暂时无法"},
+		{id + "?action=correct", 500, "暂时无法"},
+		{id + "?action=refund", 400, "请核对"},
+		{id + "?action=review_delivery", 400, "请核对"},
 		{"invalid?action=record_purchase", 400, "请核对"},
 		{id + "?action=unknown", 400, "请核对"},
 	} {

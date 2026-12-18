@@ -45,7 +45,7 @@ export function phoneCosts(b: Books) {
 }
 
 export function merchantQuality(b: Books, search: string, live?: OverviewRows, now = Date.now(), phone = phoneCosts(b).allocated) {
-  const orders = b.orders.filter(o => o.paid_at && o.product === 'account')
+  const orders = b.orders.filter(o => (o.paid_at || o.status === 'recorded') && o.product === 'account')
   const byOrder = new Map(orders.map(o => [o.id, o]))
   const accountUnits = b.stock.filter(s => s.product === 'account' && byOrder.has(s.order_id))
   const stocks = group(accountUnits, key)
@@ -71,7 +71,7 @@ export function merchantQuality(b: Books, search: string, live?: OverviewRows, n
     const history = sourceCounts(b, units)
     const ids = new Set(units.flatMap(s => s.account_id ? [s.account_id] : []))
     const accounts = [...ids].flatMap(id => owners.get(id) ?? [])
-    const cost = batches.reduce((sum, o) => sum + (o.net ?? 0) + (shared.get(o.id) ?? 0), 0)
+    const cost = batches.reduce((sum, o) => sum + (o.paid ?? 0) + (shared.get(o.id) ?? 0), 0)
       + units.reduce((sum, s) => sum + (phone.get(s.id) ?? 0), 0)
     const mature = units.filter(s => !s.replacement_for && day7(s.paid_at) <= now)
     let activated = 0, stored = 0, undelivered = 0, inactive = 0

@@ -11,7 +11,7 @@ DECLARE
 BEGIN
  a:=lite_record_purchase(req,p);
  ASSERT (SELECT paid_at=created_at AND paid_at=now() FROM lite_orders WHERE id=a);
- ASSERT (SELECT array_agg(cost ORDER BY ordinal) FROM lite_stock WHERE order_id=a)=ARRAY[51,50]::numeric[];
+ ASSERT (SELECT array_agg(cost ORDER BY ordinal) FROM lite_stock WHERE order_id=a)=ARRAY[51,50]::bigint[];
  SELECT id INTO STRICT uid FROM lite_stock WHERE order_id=a AND ordinal=1;
  SELECT id INTO STRICT pay FROM lite_cash WHERE order_id=a AND occurred_at=now();
  ASSERT lite_record_purchase(req,p)=a;

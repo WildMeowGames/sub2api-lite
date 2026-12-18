@@ -275,7 +275,7 @@ async function refreshSummary(){
   const rows=new Map<string,{id:number;paid:number;used:number;bad:number;removed:number}>()
   const product=props.product==='chatgpt-plus'?'account':'phone'
   for(const order of books.orders){
-    if(!order.paid_at||order.product!==product||order.platform==='manual')continue
+    if (order.paid == null || order.product !== product || order.platform === 'manual') continue
     const key=order.external_id
     if(!rows.has(key)){
       const counts = sourceCounts(books, books.stock.filter(s => s.merchant_id === order.merchant_id && s.product === product))
