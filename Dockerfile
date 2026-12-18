@@ -38,6 +38,11 @@ RUN --mount=type=cache,id=lite-pnpm-store,target=/root/.local/share/pnpm/store \
 COPY frontend/ ./
 RUN pnpm run build
 
+FROM --platform=${BUILDPLATFORM} ${NODE_IMAGE} AS login-deps
+WORKDIR /app/tools/login
+COPY tools/login/package.json tools/login/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
 # -----------------------------------------------------------------------------
 # Stage 2: Backend Builder
 # -----------------------------------------------------------------------------
@@ -109,6 +114,8 @@ LABEL org.opencontainers.image.source="https://github.com/Wei-Shaw/sub2api"
 
 # Install runtime dependencies
 RUN apk add --no-cache \
+    nodejs \
+    chromium \
     ca-certificates \
     tzdata \
     su-exec \
@@ -136,6 +143,9 @@ WORKDIR /app
 # Copy binary/resources with ownership to avoid extra full-layer chown copy
 COPY --from=backend-builder --chown=sub2api:sub2api /app/sub2api /app/sub2api
 COPY --from=backend-builder --chown=sub2api:sub2api /app/backend/resources /app/resources
+COPY --from=login-deps --chown=sub2api:sub2api /app/tools/login /app/tools/login
+COPY --chown=sub2api:sub2api tools/login/login.mjs /app/tools/login/login.mjs
+ENV LITE_LOGIN_BROWSER=/usr/bin/chromium
 
 # Create data directory
 RUN mkdir -p /app/data && chown sub2api:sub2api /app/data

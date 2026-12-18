@@ -31,11 +31,12 @@
         清除{{ filterOrder ? '批次 #' + filterOrder : '商家' }}筛选 ×
       </button>
       <span v-if="panel === 'stock' && books" class="text-xs text-gray-500">待登录 {{ awaitingLogin }} 个</span>
+      <button v-if="panel === 'stock'" class="btn btn-secondary" @click="materialsOpen = true">补充登录资料</button>
       <button v-if="panel === 'stock' && eligible.length" class="btn btn-primary"
         :disabled="busy || startingLogin !== undefined || !chosen.length" @click="startSelected">
         批量登录{{ chosen.length ? '（' + chosen.length + '）' : '' }}
       </button>
-      <button v-if="panel === 'jobs' && pendingJobs.length" class="btn btn-primary" @click="openQueue(pendingJobs)">
+      <button v-if="panel === 'jobs' && pendingJobs.length" class="btn btn-primary" :disabled="busy || startingLogin !== undefined" @click="openQueue(pendingJobs)">
         继续批量登录（{{ pendingJobs.length }}）
       </button>
       <button class="btn btn-secondary ml-auto" :disabled="busy" @click="load()">刷新</button>
@@ -188,7 +189,7 @@
       </template>
       <template v-else-if="panel === 'jobs'">
         <p class="text-xs text-gray-500">
-          401 会自动续期并复查。需要本人确认时点「重新授权」。关闭登录窗口后可从这里继续。
+          登录在后台逐个执行，关闭页面后仍会继续。需要短信或真人验证的账号会停止并显示原因。
         </p>
         <div class="card overflow-auto">
           <table>
@@ -211,7 +212,7 @@
                   }}<small>{{ owner(j.account_id)?.email || unit(j.unit_id)?.label }}</small>
                 </td>
                 <td>
-                  {{ j.reason === 'account_deleted' ? '已删除' : names[j.status] }}
+                  {{ j.reason === 'account_deleted' ? '已删除' : j.unit_id && j.status === 'checking' ? names[j.phase || 'login_start'] || '登录中' : names[j.status] }}
                   <small v-if="j.reason !== 'account_deleted'">{{ names[j.reason] || j.reason }}</small>
                   <small v-if="j.retry_at">自动重试 {{ dateTime(j.retry_at) }}</small>
                 </td>
@@ -261,7 +262,7 @@
                   <button v-if="j.status === 'failed'" @click="changeJob('retry', j)">重试失败项</button>
                   <button v-if="j.status === 'paused'" @click="changeJob('resume', j)">继续</button>
                   <button
-                    v-if="['waiting', 'renew', 'verify'].includes(j.status)"
+                    v-if="['waiting', 'login', 'renew', 'verify'].includes(j.status)"
                     @click="changeJob('pause', j)"
                   >
                     暂停
@@ -309,21 +310,16 @@
         <button class="btn btn-primary" @click="copyToClipboard(delivery.content)">复制</button>
       </template>
     </BaseDialog>
+    <BaseDialog v-if="materialsOpen" show title="补充登录资料" @close="closeMaterials">
+      <p class="mb-3 text-sm text-gray-500">每行填写邮箱----密码----2FA，按邮箱对应待登录库存。订单和原名称会保留。</p>
+      <textarea v-model="materialsContent" class="input min-h-48 w-full font-mono text-sm" spellcheck="false" autocomplete="off" placeholder="邮箱----密码----2FA" />
+      <template #footer>
+        <button class="btn btn-secondary" :disabled="savingMaterials" @click="closeMaterials">取消</button>
+        <button class="btn btn-primary" :disabled="savingMaterials || !materialsContent.trim()" @click="saveMaterials">{{ savingMaterials ? '保存中…' : '保存' }}</button>
+      </template>
+    </BaseDialog>
     <BookAction v-if="edit" :edit="edit" :books="books" @close="edit = undefined" @saved="saved" />
     <AccountReview v-if="review" :account="review" @close="review = undefined" />
-    <CreateAccountModal
-      v-if="creating"
-      :key="creating.id"
-      :queue-position="queueTotal - queue.length + 1"
-      :queue-total="queueTotal"
-      @created="loginCompleted = true"
-      @later="advanceLogin"
-      :show="true"
-      :initial-name="creating.proposed_name"
-      :job-id="creating.id"
-      :inventory-email="unit(creating.unit_id)?.label?.includes('@') ? unit(creating.unit_id)?.label : undefined"
-      @close="closeAuthorization"
-    />
     <ReAuthAccountModal
       v-if="reAuthAccount"
       :show="true"
@@ -366,7 +362,6 @@ import { useClipboard } from '@/composables/useClipboard'
 import { purchaseMonth, purchaseSummary } from './checkout'
 import MerchantQuality from './MerchantQuality.vue'
 import AccountReview from '@/components/account/AccountReview.vue'
-const CreateAccountModal = defineAsyncComponent(() => import('@/components/account/CreateAccountModal.vue'))
 const ReAuthAccountModal = defineAsyncComponent(
   () => import('@/components/admin/account/ReAuthAccountModal.vue')
 )
@@ -377,7 +372,6 @@ const route = useRoute(),
 const books = ref<Books>(),
   edit = ref<Edit>(),
   review = ref<Owner>(),
-  creating = ref<Job>(),
   reAuthJob = ref<number>(),
   reAuthAccount = ref<Account | null>(null)
 const search = ref(''),
@@ -392,7 +386,7 @@ const stockTabs = computed(() => [
   { key: 'jobs', label: '登录任务', count: books.value?.jobs.length ?? 0 }
 ] as const)
 const filters = computed(() => {
-  if (panel.value === 'jobs') return ['waiting', 'account_deleted', 'uncertain', 'phone_pending', 'failed', 'paused', 'renew', 'checking', 'verify', 'done', 'skipped']
+  if (panel.value === 'jobs') return ['login', 'waiting', 'account_deleted', 'uncertain', 'phone_pending', 'failed', 'paused', 'renew', 'checking', 'verify', 'done', 'skipped']
   if (panel.value === 'stock') return ['ready', 'reserved', 'used', 'pending', 'expired', 'void']
   return []
 })
@@ -488,7 +482,10 @@ function stockState(s: Stock) {
   if (deletedByUnit.value.has(s.id) || owner(s.account_id)?.upstream_at) return '已删除'
   if (s.product === 'account') {
     if (s.state === 'ready') return '待登录'
-    if (s.state === 'reserved' && waitingByUnit.value.has(s.id)) return '待继续登录'
+    if (s.state === 'reserved') {
+      const job = books.value?.jobs.find(j => j.unit_id === s.id && !['done', 'skipped'].includes(j.status))
+      if (job) return job.status === 'checking' ? names[job.phase || 'login_start'] || '登录中' : names[job.status]
+    }
     if (s.state === 'used' && s.account_id) return '已关联'
   }
   return names[s.state]
@@ -563,28 +560,42 @@ async function changePurchase(action: 'delete_purchase' | 'restore_purchase' | '
 }
 
 const waitingByUnit = computed(() => new Map(books.value?.jobs
-  .filter(job => job.unit_id && job.status === 'waiting').map(job => [job.unit_id, job])))
+  .filter(job => job.unit_id && ['waiting', 'paused', 'failed'].includes(job.status)).map(job => [job.unit_id, job])))
+const materialsOpen = ref(false), materialsContent = ref(''), savingMaterials = ref(false)
+function closeMaterials() {
+  if (savingMaterials.value) return
+  materialsOpen.value = false
+  materialsContent.value = ''
+}
+async function saveMaterials() {
+  savingMaterials.value = true
+  try {
+    const result = await bookAPI.save('login_material', { content: materialsContent.value })
+    app.showSuccess('已保存 ' + result + ' 份登录资料')
+    materialsOpen.value = false
+    materialsContent.value = ''
+    await load()
+  } catch (e) {
+    app.showError((e as Error).message || '保存失败')
+  } finally {
+    savingMaterials.value = false
+  }
+}
 const selected = ref<number[]>([])
 const startingLogin = ref<number>()
-const queue = ref<number[]>([])
-const queueTotal = ref(0)
-const loginCompleted = ref(false)
 const canLogin = (s: Stock) => s.product === 'account' &&
   (s.state === 'ready' || (s.state === 'reserved' && waitingByUnit.value.has(s.id)))
 const eligible = computed(() => stock.value.filter(canLogin))
 const chosen = computed(() => eligible.value.filter(s => selected.value.includes(s.id)).map(s => s.id))
-const pendingJobs = computed(() => jobs.value.filter(j => j.status === 'waiting' && j.unit_id).sort((a, b) => a.id - b.id))
+const pendingJobs = computed(() => jobs.value.filter(j => ['waiting', 'paused'].includes(j.status) && j.unit_id).sort((a, b) => a.id - b.id))
 const batchFor = (j: Job) => j.batch_id ? pendingJobs.value.filter(item => item.batch_id === j.batch_id) : [j]
 watch([search, status, kind, panel, filterOrder, merchant], () => { selected.value = [] })
 function selectVisible(on: boolean) {
   selected.value = on ? eligible.value.map(s => s.id) : []
 }
-function openQueue(list: Job[]) {
-  if (!list.length) return
-  queue.value = list.map(j => j.id)
-  queueTotal.value = list.length
-  loginCompleted.value = false
-  creating.value = list[0]
+async function openQueue(list: Job[]) {
+  const units = list.flatMap(j => unit(j.unit_id) ?? [])
+  await beginLogins(units)
 }
 function loginFromStock(item: Stock) {
   return beginLogins([item])
@@ -594,32 +605,26 @@ function startSelected() {
 }
 async function beginLogins(items: Stock[]) {
   if (startingLogin.value !== undefined || !items.length) return
+  if (items.some(s => !books.value?.delivery_units?.[s.id])) {
+    materialsOpen.value = true
+    app.showInfo('请先补充所选账号的登录资料')
+    return
+  }
   startingLogin.value = items[0].id
   try {
     const ids = items.filter(s => s.state === 'ready').map(s => s.id)
     if (ids.length) await bookAPI.save('reserve', { unit_ids: ids, quantity: ids.length })
-    await load()
-    if (error.value) throw new Error('请在登录任务中核对保存结果')
-    const list = items.flatMap(s => waitingByUnit.value.get(s.id) ?? [])
-    if (!list.length) throw new Error('库存已变化，请刷新或查看登录任务')
+    await bookAPI.save('login', { unit_ids: items.map(s => s.id) })
     selected.value = []
-    openQueue(list)
+    app.showSuccess('已加入后台登录队列')
+    switchPanel('jobs')
+    await load()
   } catch (e) {
-    app.showError((e as Error).message || '无法打开登录')
+    app.showError((e as Error).message || '无法启动登录')
     await load()
   } finally {
     startingLogin.value = undefined
   }
-}
-async function advanceLogin() {
-  creating.value = undefined
-  loginCompleted.value = false
-  queue.value.shift()
-  await load()
-  if (error.value) return
-  const waiting = new Map(books.value?.jobs.filter(j => j.status === 'waiting' && j.unit_id).map(j => [j.id, j]))
-  queue.value = queue.value.filter(id => waiting.has(id))
-  creating.value = waiting.get(queue.value[0])
 }
 function go(view: string, order?: number, merchantId?: number) {
   void router.replace({ query: { view, order, merchant: merchantId } })
@@ -653,17 +658,15 @@ async function saved() {
 }
 async function changeJob(action: string, j: Job) {
   try {
-    await bookAPI.save(action, { job_id: j.id })
+    if (j.unit_id && ['resume', 'retry'].includes(action)) {
+      await bookAPI.save('login', { unit_ids: [j.unit_id] })
+    } else {
+      await bookAPI.save(action, { job_id: j.id })
+    }
     await load()
   } catch (e) {
     app.showError((e as Error).message)
   }
-}
-async function closeAuthorization() {
-  if (loginCompleted.value) return advanceLogin()
-  queue.value = []
-  creating.value = undefined
-  await load()
 }
 async function reauth(j: Job) {
   try {
@@ -677,15 +680,15 @@ async function reauth(j: Job) {
 onMounted(load)
 useIntervalFn(() => {
   if (
-    panel.value === 'jobs' &&
+    (panel.value === 'jobs' || panel.value === 'stock' && books.value?.jobs.some(j => j.unit_id && ['login', 'checking'].includes(j.status))) &&
     !busy.value &&
     !document.hidden &&
-    !creating.value &&
     !edit.value &&
+    !materialsOpen.value &&
     !reAuthAccount.value
   )
     void load()
-}, 15000)
+}, 3000)
 </script>
 
 <style scoped>

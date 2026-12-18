@@ -124,6 +124,15 @@ func (h *WorkspaceHandler) BookCommand(c *gin.Context) {
 		}
 		input.Data = data
 	}
+	if op == "login_material" {
+		data, err := h.prepareLoginMaterial(input.Data)
+		if err != nil {
+			event.Reason = err.Error()
+			response.BadRequest(c, err.Error())
+			return
+		}
+		input.Data = data
+	}
 	raw, err := json.Marshal(input.Data)
 	if err != nil {
 		response.BadRequest(c, "请核对提交内容")

@@ -43,6 +43,7 @@ type LiteActivityInfo struct {
 	DurationMS int64    `json:"duration_ms,omitempty"`
 	Attempt    int      `json:"attempt,omitempty"`
 	Status     int      `json:"http_status,omitempty"`
+	Endpoint   string   `json:"endpoint,omitempty"`
 	RetryMS    int64    `json:"retry_ms,omitempty"`
 	Source     string   `json:"source,omitempty"`
 	Item       string   `json:"item,omitempty"`
@@ -100,7 +101,7 @@ func LiteActionScope(op string) string {
 		return "purchase"
 	case "deliver", "replace", "consume", "hold_phone", "release_phone", "spent_phone", "uncertain_phone", "review_phone", "bind", "rebind":
 		return "inventory"
-	case "reserve", "pause", "resume", "skip", "retry":
+	case "reserve", "login", "login_material", "pause", "resume", "skip", "retry":
 		return "authorization"
 	case "correct":
 		return "finance"

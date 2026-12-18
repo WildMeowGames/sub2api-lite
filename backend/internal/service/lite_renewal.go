@@ -89,6 +89,10 @@ func (s *AccountUsageService) runRenewals(ctx context.Context) {
 			if err != nil && ctx.Err() == nil {
 				RecordLiteActivity(r, LiteActivity{Scope: "authorization", Step: "claim_job", Outcome: "failed", Reason: "storage"})
 			}
+			if err == nil && s.runInventoryLogin(ctx) {
+				timer.Reset(time.Second)
+				continue
+			}
 			timer.Reset(15 * time.Second)
 			continue
 		}

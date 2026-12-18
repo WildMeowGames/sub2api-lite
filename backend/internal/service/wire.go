@@ -192,6 +192,7 @@ func ProvideAccountUsageService(
 	identityCache IdentityCache,
 	tlsFPProfileService *TLSFingerprintProfileService,
 	opsService *OpsService,
+	loginCipher SecretEncryptor,
 ) *AccountUsageService {
 	service := NewAccountUsageService(
 		accountRepo,
@@ -209,6 +210,7 @@ func ProvideAccountUsageService(
 	if opsService != nil {
 		service.opsMonitoring = opsService
 	}
+	service.loginCipher = loginCipher
 	return service
 }
 

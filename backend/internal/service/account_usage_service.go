@@ -343,6 +343,7 @@ type ClaudeUsageFetcher interface {
 
 // AccountUsageService 账号使用量查询服务
 type AccountUsageService struct {
+	loginCipher             SecretEncryptor
 	quotaFlight             singleflight.Group
 	accountRepo             AccountRepository
 	usageLogRepo            UsageLogRepository

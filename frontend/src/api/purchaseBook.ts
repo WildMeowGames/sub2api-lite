@@ -67,6 +67,7 @@ export interface Cash {
   occurred_at: string
 }
 export interface Job {
+  phase?: string
   batch_id?: string | null
   retry_at?: string | null
   attempts?: number
@@ -169,7 +170,18 @@ export const names: Record<string, string> = {
   reserved: '已预留',
   expired: '已过期',
   void: '已作废',
-  waiting: '待本人授权',
+  waiting: '待处理',
+  login: '排队登录', login_material: '补充登录资料',
+  login_start: '正在打开登录页', login_email: '填写邮箱', login_password: '密码登录', login_totp: '验证 2FA',
+  login_consent: '确认授权', login_response: '登录响应', login_exchange: '保存授权', login_complete: '登录完成', login_failed: '登录失败',
+  login_use_password: '切换密码登录', login_totp_method: '选择验证器', login_workspace: '选择个人工作区',
+  login_diagnostic: '登录异常详情', claim_login: '领取登录任务', save_login: '保存登录结果',
+  login_credentials_missing: '缺少登录资料，请补充邮箱----密码----2FA', login_runtime: '登录执行器未就绪',
+  password_rejected: '密码不正确', totp_rejected: '2FA 验证失败', totp_missing: '缺少 2FA 密钥', invalid_totp: '2FA 密钥格式有误',
+  phone_verification_required: '需要短信验证', email_verification_required: '需要邮箱验证码',
+  security_check: '需要真人验证', workspace_required: '需要选择工作区', account_deactivated: '账号已停用',
+  login_rejected: '登录被拒绝', callback_invalid: '登录回调无效', login_exchange_failed: '授权保存失败',
+  login_page_changed: '登录页面有变化',
   account_deleted: '已删除',
   '401': '认证失败（401）',
   done: '已完成',
@@ -177,7 +189,7 @@ export const names: Record<string, string> = {
   paused: '已暂停',
   failed: '失败',
   renew: '待续期',
-  checking: '复查中',
+  checking: '处理中',
   verify: '待复查',
   verified: '已核实',
   removed: '本地移除',

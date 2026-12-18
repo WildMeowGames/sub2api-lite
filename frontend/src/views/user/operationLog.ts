@@ -80,7 +80,7 @@ export const fieldLabels: Record<string, string> = {
   checkout_id: '结算记录编号',
   remaining_minor: '该份剩余成本（最小货币单位）',
   changed: '与原计划有差异', planned_minor: '原计划金额（最小货币单位）', quoted_minor: '复核金额（最小货币单位）', currency: '币种',
-  origin: '任务来源', budget_ms: '单次处理时限 (ms)', error_type: '异常类型', error_code: '错误码',
+  endpoint: '上游路径', origin: '任务来源', budget_ms: '单次处理时限 (ms)', error_type: '异常类型', error_code: '错误码',
   failure_at: '报错位置', returned: '已返回字段', missing: '缺少字段', expected_delivered: '提交前已入库',
   offset: '报价起始位置', quoted_total: '整单应付（分）', quoted_fee: '报价手续费（元）', method: '支付方式', duration_ms: '耗时 (ms)', http_status: 'HTTP 状态', source: '来源', item: '商品编号', attempt: '尝试次数',
   retry_ms: '重试间隔 (ms)', unit_id: '库存编号', quantity: '数量', result_id: '结果编号',
