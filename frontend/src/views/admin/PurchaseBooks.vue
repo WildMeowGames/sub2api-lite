@@ -16,6 +16,10 @@
           <option value="company">公司支付</option>
           <option value="personal">个人垫付</option>
         </select>
+        <select v-model="expense" class="input !w-auto" aria-label="报销状态">
+          <option value="">全部报销状态</option>
+          <option v-for="s in ['待补凭证','待报销','待冲减','已列单','已报销','已冲减','公司支付']" :key="s">{{ s }}</option>
+        </select>
       </template>
       <select v-if="section === 'stock'" v-model="kind" class="input !w-auto">
         <option value="">全部库存</option>
@@ -183,6 +187,13 @@
               批次 #{{ f.target_order }} · {{ money(f.amount, o.currency) }}
             </button>
           </div>
+          <div v-if="costShares.has(o.id)" class="flex flex-wrap items-center gap-3 text-xs">
+            <span>分摊至本批</span>
+            <button v-for="f in costShares.get(o.id)" :key="f.payment_id"
+              @click="go('cash', cashById.get(f.payment_id)?.order_id)">
+              原付款 #{{ f.payment_id }} · {{ money(f.amount, o.currency) }}
+            </button>
+          </div>
         </article>
       </template>
       <template v-else-if="section === 'cash'">
@@ -244,7 +255,7 @@
                 <td>{{ c.payee }}</td>
                 <td :class="c.refund_of ? 'text-emerald-600' : ''">
                   <button
-                    v-if="!c.refund_of && !c.claim_id && !books.cash.some((r) => r.refund_of === c.id)"
+                    v-if="!c.refund_of && !c.claim_id && !refunds.has(c.id)"
                     class="block text-xs"
                     @click="
                       edit = {
@@ -257,7 +268,14 @@
                     更正
                   </button>
                   {{ c.refund_of ? '退回 ' : '' }}{{ money(c.amount, c.currency)
-                  }}<small v-if="c.payment_fee != null">含手续费 {{ c.payment_fee }} {{ c.currency }}</small><small v-if="c.refund_of">原付款 #{{ c.refund_of }}</small>
+                  }}<small v-if="c.payment_fee != null">含手续费 {{ c.payment_fee }} {{ c.currency }}</small>
+                  <button v-if="c.refund_of" class="mt-1 block text-xs" @click="showCashOrder(c.order_id)">
+                    原付款 #{{ c.refund_of }} · {{ dateTime(cashById.get(c.refund_of)?.occurred_at).slice(0,10) }}
+                    <template v-if="cashById.get(c.refund_of)?.claim_id"> · 原报销单 #{{ cashById.get(c.refund_of)?.claim_id }}</template>
+                  </button>
+                  <button v-else-if="refunds.has(c.id)" class="mt-1 block text-xs" @click="showCashOrder(c.order_id)">
+                    查看 {{ refunds.get(c.id)?.length }} 笔退款
+                  </button>
                 </td>
                 <td>
                   {{ names[c.payer] }}<small>{{ c.operator_name }}</small>
@@ -276,12 +294,12 @@
                 <td v-if="c.payer === 'company'">公司支付</td>
                 <td v-else-if="c.claim_id">
                   <button @click="exportCSV(claimRows(c), c.claim_id)">导出 #{{ c.claim_id }}</button>
-                  <small v-if="c.settled_at">到账 {{ dateTime(c.settled_at) }}</small
+                  <small v-if="c.settled_at">{{ expenseState(c) }} {{ dateTime(c.settled_at) }}</small
                   ><button v-else class="block" @click="edit = { action: 'settle', cash: c }">
-                    确认到账
+                    {{ claimAction(claimRows(c)) }}
                   </button>
                 </td>
-                <td v-else>{{ eligible(c) ? '待报销' : '待补凭证' }}</td>
+                <td v-else>{{ expenseState(c) }}</td>
               </tr>
             </tbody>
           </table>
@@ -514,6 +532,8 @@ import {
   bookAPI,
   phoneDelivery, phoneReason,
   cashCSV,
+  claimAction,
+  expenseState,
   dateTime,
   download,
   money,
@@ -555,6 +575,7 @@ const search = ref(''),
   status = ref(''),
   kind = ref(''),
   project = ref(''),
+  expense = ref(''),
   payer = ref(''),
   month = ref('')
 const busy = ref(false),
@@ -590,6 +611,10 @@ const reviewsByHold = computed(() => byId(books.value?.phone_reviews ?? [], r =>
 const pendingDelivery = (h: Hold) => h.state === 'used' && reviewsByHold.value.get(h.id)?.[0].delivery !== 'received'
 const receiptsByOrder = computed(() => byId(books.value?.receipts ?? [], (r) => r.order_id))
 const holdsByJob = computed(() => byId(books.value?.holds ?? [], (h) => h.job_id))
+const cashById = computed(() => new Map(books.value?.cash.map(c => [c.id, c])))
+const refunds = computed(() => byId(books.value?.cash.filter(c => c.refund_of) ?? [], c => c.refund_of!))
+const costShares = computed(() => byId(books.value?.allocations ?? [], f => f.target_order))
+const claims = computed(() => byId(books.value?.cash.filter(c => c.claim_id) ?? [], c => c.claim_id!))
 const receipts = (id: number) => receiptsByOrder.value.get(id) || []
 const holds = (id: number) => holdsByJob.value.get(id) || []
 const hasHold = (id: number) => holds(id).some((h) => h.state === 'reserved' || h.state === 'uncertain')
@@ -661,12 +686,14 @@ const cash = computed(
       (c) =>
         linked(c.order_id) &&
         (!payer.value || payer.value === c.payer) &&
+        (!expense.value || expenseState(c) === expense.value) &&
         (!month.value || dateTime(c.occurred_at).startsWith(month.value)) &&
         c.project.includes(project.value) &&
-        match.value(c.shop, c.merchant_order, c.transaction_no, c.operator_name, String(c.order_id))
+        match.value(c.shop, c.merchant_order, c.transaction_no, c.operator_name, String(c.order_id), String(c.id),
+          String(c.claim_id || ''), String(c.refund_of || ''))
     ) || []
 )
-const eligible = (c: Cash) => c.payer === 'personal' && !c.claim_id && !!(c.voucher || c.files.length)
+const eligible = (c: Cash) => ['待报销', '待冲减'].includes(expenseState(c))
 const chosen = computed(() =>
   cash.value.filter((c) => eligible(c) && selected.value.includes(c.id)).map((c) => c.id)
 )
@@ -719,6 +746,11 @@ function showSet(view: string, id: number) {
   status.value = ''
   search.value = ''
   void router.replace({ query: { view, set: id } })
+}
+function showCashOrder(order: number) {
+  month.value = project.value = payer.value = search.value = expense.value = ''
+  selected.value = []
+  go('cash', order)
 }
 function addOther(id: number, next: 'account' | 'phone') {
   void router.replace({ query: { with: id, product: next === 'phone' ? 'openai-phone-verification' : 'chatgpt-plus' } })
@@ -806,11 +838,11 @@ async function upload(c: Cash, event: Event) {
   }
 }
 function claimRows(c: Cash) {
-  return books.value?.cash.filter((row) => row.claim_id === c.claim_id) || []
+  return c.claim_id ? claims.value.get(c.claim_id) ?? [] : []
 }
 function exportCSV(rows: Cash[], claim?: number) {
   download(
-    new Blob([cashCSV(rows)], { type: 'text/csv;charset=utf-8' }),
+    new Blob([cashCSV(rows, books.value?.cash, books.value?.purchase_sets)], { type: 'text/csv;charset=utf-8' }),
     claim ? '报销单-' + claim + '.csv' : '消费清单-' + (month.value || '全部') + '.csv'
   )
 }

@@ -1,7 +1,28 @@
 import { describe, expect, it, vi } from 'vitest'
-import { cashCSV, minor, type Cash } from '@/api/purchaseBook'
+import { cashCSV, cashNet, claimAction, expenseState, minor, type Cash } from '@/api/purchaseBook'
 vi.mock('@/api/client', () => ({ apiClient: {} }))
 describe('个人采购账本', () => {
+  it('跨月退款只导出选中月份，同时追溯原付款和原报销单', () => {
+    const initial = { id: 10, order_id: 4, currency: 'CNY', amount: 5400, claim_id: 8, files: [],
+      transaction_no: 'OLD-PAY', occurred_at: '2026-10-15T12:00:00Z', settled_at: '2026-10-16T12:00:00Z',
+      payer: 'personal', voucher: 'ref' } as unknown as Cash
+    const refund = { ...initial, id: 12, refund_of: 10, transaction_no: 'REFUND', amount: 225,
+      occurred_at: '2026-12-15T12:00:00Z', claim_id: null, settled_at: '' }
+    expect(cashNet([initial, refund])).toBe(5175)
+    expect(claimAction([refund])).toBe('确认已冲减')
+    expect(claimAction([initial, refund])).toBe('确认到账')
+    expect(claimAction([initial, { ...refund, amount: 5400 }])).toBe('确认已核销')
+    expect(expenseState(refund)).toBe('待冲减')
+    expect(expenseState({ ...refund, voucher: '  ' })).toBe('待补凭证')
+    expect(expenseState({ ...refund, claim_id: 9 })).toBe('已列单')
+    expect(expenseState({ ...refund, claim_id: 9, settled_at: '2026-12-17' })).toBe('已冲减')
+    const csv = cashCSV([refund], [initial, refund], { 4: 3 })
+    expect(csv).toContain('"10","2026-10-')
+    expect(csv).toContain('","8","3",')
+    expect(csv).toContain('"-2.25"')
+    expect(csv).not.toContain('OLD-PAY')
+    expect(csv.split('\r\n')).toHaveLength(2)
+  })
   it('金额按分保存', () => {
     expect(minor('0.29')).toBe(29)
     expect(minor('68')).toBe(6800)

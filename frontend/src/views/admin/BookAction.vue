@@ -261,9 +261,12 @@
         仅登记已实际使用的 1 份接码权益，成本会计入所选账号。
       </p>
       <p v-if="action === 'claim'" class="col-span-2">
-        将选中的 {{ edit.ids?.length }} 笔个人流水列入同一张报销单。到账需另行确认。
+        将选中的 {{ edit.ids?.length }} 笔个人流水列入同一张报销单。
+        <template v-if="sameClaimOwner">{{ claimAmount }}，结清需另行确认。</template>
+        <span v-else class="text-amber-600">请按同一经办人和币种分别列单。</span>
       </p>
-      <p v-if="action === 'settle'" class="col-span-2">确认报销单 #{{ edit.cash?.claim_id }} 已实际到账？</p>
+      <p v-if="action === 'settle'" class="col-span-2">报销单 #{{ edit.cash?.claim_id }} 共 {{ claimItems.length }} 笔，{{ claimAmount }}。
+        {{ cashNet(claimItems) > 0 ? '已实际到账？' : '已核对并完成冲减或核销？' }}</p>
       <p v-if="action === 'upstream_removed'" class="col-span-2">
         已收到上游明确删除 {{ edit.owner?.name }} 的通知？401 或临时异常不足以确认删除。
       </p>
@@ -297,8 +300,8 @@
       </p>
       <div class="col-span-2 mt-2 flex justify-end gap-2">
         <button type="button" :disabled="saving" class="btn btn-secondary" @click="close">返回</button>
-        <button class="btn btn-primary order-last" :disabled="saving || draftBlocked || !!quoteIssue || unchangedReview">
-          {{ saving ? '保存中…' : action === 'order' ? '保存采购单' : names[action] }}
+        <button class="btn btn-primary order-last" :disabled="saving || draftBlocked || !!quoteIssue || unchangedReview || !sameClaimOwner">
+          {{ saving ? '保存中…' : action === 'order' ? '保存采购单' : action === 'settle' ? claimAction(claimItems) : names[action] }}
         </button>
         <button v-if="action === 'order' && product !== 'fee' && !edit.withOrder" type="submit" value="add"
           class="btn btn-secondary" :disabled="saving || draftBlocked || !!quoteIssue">
@@ -316,10 +319,15 @@ import { useStorage } from '@vueuse/core'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { localTime } from './receipt'
 import { purchaseSet } from './checkout'
-import { bookAPI, minor, money, names, paymentFee, phoneDelivery, phoneReason, type Books, type Edit, type Product } from '@/api/purchaseBook'
+import { bookAPI, cashNet, claimAction, minor, money, names, paymentFee, phoneDelivery, phoneReason, type Books, type Edit, type Product } from '@/api/purchaseBook'
 const props = defineProps<{ edit: Edit; books?: Books }>()
 const emit = defineEmits<{ close: []; saved: [id: number, next?: 'account' | 'phone'] }>()
 const { action, quote, stock, job, cash, owner, ids } = props.edit
+const claimItems = (action === 'claim' || action === 'settle') ? props.books?.cash.filter(c =>
+  action === 'claim' ? ids?.includes(c.id) : c.claim_id === cash?.claim_id) ?? [] : []
+const sameClaimOwner = new Set(claimItems.map(c => JSON.stringify([c.operator_name, c.currency]))).size <= 1
+const claimAmount = (cashNet(claimItems) < 0 ? '应冲减 ' : '应报销 ') +
+  money(Math.abs(cashNet(claimItems)), claimItems[0]?.currency ?? 'CNY')
 const memberCount = props.edit.withOrder && props.books ? purchaseSet(props.books, props.edit.withOrder.id).orders.length : undefined
 const order = props.edit.order ?? props.books?.orders.find((o) => o.id === stock?.order_id)
 const receipt = props.books?.receipts?.find((r) => r.order_id === order?.id)
@@ -440,7 +448,7 @@ function close() {
   if (!saving.value) emit('close')
 }
 async function submit(event: SubmitEvent) {
-  if (saving.value || draftBlocked.value || quoteIssue.value || unchangedReview.value) return
+  if (saving.value || draftBlocked.value || quoteIssue.value || unchangedReview.value || !sameClaimOwner) return
   const add = (event.submitter as HTMLButtonElement | null)?.value === 'add'
   problem.value = ''
   saving.value = true

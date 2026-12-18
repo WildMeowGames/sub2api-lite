@@ -48,6 +48,7 @@ export interface Stock {
   replacement_for: number | null
 }
 export interface Cash {
+  issued_at?: string | null
   payment_fee?: number | null
   id: number
   order_id: number
@@ -319,15 +320,34 @@ export function download(file: Blob, name: string) {
 }
 export function csvCell(value: unknown) {
   const s = String(value ?? '')
-  return '"' + (/^[\s]*[=+@-]/.test(s) || /^\d{12,}$/.test(s) ? "'" : '') + s.replace(/"/g, '""') + '"'
+  const numeric = typeof value === 'number' && Number.isFinite(value)
+  return '"' + ((!numeric && /^[\s]*[=+@-]/.test(s)) || /^\d{12,}$/.test(s) ? "'" : '') + s.replace(/"/g, '""') + '"'
 }
-export function cashCSV(rows: Cash[]) {
+export function cashNet(rows: Cash[]) {
+  return rows.reduce((n, c) => n + (c.refund_of ? -c.amount : c.amount), 0)
+}
+export function claimAction(rows: Cash[]) {
+  const total = cashNet(rows)
+  return total > 0 ? '确认到账' : total < 0 ? '确认已冲减' : '确认已核销'
+}
+export function expenseState(c: Cash) {
+  if (c.payer === 'company') return '公司支付'
+  if (c.settled_at) return c.refund_of ? '已冲减' : '已报销'
+  if (c.claim_id) return '已列单'
+  if (!c.voucher?.trim() && !c.files.length) return '待补凭证'
+  return c.refund_of ? '待冲减' : '待报销'
+}
+export function cashCSV(rows: Cash[], allRows = rows, sets: Record<number, number> = {}) {
+  const originals = new Map(allRows.map(c => [c.id, c]))
   const lines = [
     [
       '流水',
       '交易时间',
       '交易号',
       '原付款流水',
+      '原付款日期',
+      '原报销单',
+      '同次采购首单',
       '商家',
       '商家单号',
       '批次',
@@ -339,16 +359,22 @@ export function cashCSV(rows: Cash[]) {
       '付款',
       '其中手续费（已含）',
       '退款',
+      '净支出',
       '凭证引用',
       '附件编号',
       '报销单',
-      '到账时间'
+      '报销状态',
+      '列单时间',
+      '结清时间'
     ],
     ...rows.map((c) => [
       c.id,
       dateTime(c.occurred_at),
       c.transaction_no,
       c.refund_of,
+      c.refund_of ? dateTime(originals.get(c.refund_of)?.occurred_at) : '',
+      c.refund_of ? originals.get(c.refund_of)?.claim_id : '',
+      sets[c.order_id],
       c.shop,
       c.merchant_order,
       c.order_id,
@@ -360,9 +386,12 @@ export function cashCSV(rows: Cash[]) {
       c.refund_of ? '' : (c.amount / 100).toFixed(2),
       c.payment_fee ?? '',
       c.refund_of ? (c.amount / 100).toFixed(2) : '',
+      cashNet([c]) / 100,
       c.voucher,
       c.files.join(' '),
       c.claim_id,
+      expenseState(c),
+      c.issued_at ? dateTime(c.issued_at) : '',
       c.settled_at ? dateTime(c.settled_at) : ''
     ])
   ]
