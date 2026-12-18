@@ -48,6 +48,8 @@ python lite.py
 
 ## 维护方式
 
+后续开发范围与验收示例见[账号追溯、采购报销与降智分析实施计划](docs/lite-account-procurement-plan.md)。具体进度以计划中的勾选项为准。
+
 本仓库由 WildMeowGames 个人维护，仅仓库所有者可以推送分支和标签。仓库公开，方便大家克隆和拉取更新。暂不接收 Pull Request。遇到使用问题可以提交 Issue，请先移除密钥、账号信息及其他敏感内容。
 
 ## 项目来源
