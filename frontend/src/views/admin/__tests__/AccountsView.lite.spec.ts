@@ -187,6 +187,7 @@ describe('Lite account cards', () => {
     listAccounts.mockResolvedValue({ items: [{ ...listRow, schedulable: false }], total: 3, pages: 3 })
     const view = mountView()
     await flushPromises()
+    expect(view.get('[data-testid="category-all"]').text()).toMatch(/全部\s*4/)
     expect(view.text()).not.toContain('全选本页')
     expect(view.text()).not.toContain('红色越短')
     await view.get('[data-testid="category-paused"]').trigger('click')
@@ -219,7 +220,7 @@ describe('Lite account cards', () => {
   it('restores filter preferences without saving searches or selecting accounts on reopen', async () => {
     const view = mountView()
     await flushPromises()
-    const filters = { type: 'oauth', status: 'active', privacy_mode: 'training_on' }
+    const filters = { status: '', privacy_mode: 'training_on' }
     const controls = view.getComponent(AccountTableFilters)
     controls.vm.$emit('update:filters', filters)
     controls.vm.$emit('change')
@@ -233,6 +234,15 @@ describe('Lite account cards', () => {
     await flushPromises()
     expect(listAccounts.mock.lastCall?.[2]).toMatchObject({ ...filters, search: '' })
     expect(reopened.getComponent(AccountCard).props('selected')).toBe(false)
+  })
+
+  it('discards obsolete type and status dropdown preferences, keeping the privacy filter', async () => {
+    localStorage.setItem('account-filter-values', JSON.stringify({ type: 'oauth', status: 'active', privacy_mode: 'training_on' }))
+    const view = mountView()
+    await flushPromises()
+    expect(listAccounts.mock.lastCall?.[2]).toMatchObject({ status: '', privacy_mode: 'training_on' })
+    expect(listAccounts.mock.lastCall?.[2]).not.toHaveProperty('type')
+    expect(view.get('[data-testid="category-all"]').attributes('aria-pressed')).toBe('true')
   })
 
   it('opens details without duplicating the quota windows or buttons', async () => {

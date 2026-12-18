@@ -113,5 +113,5 @@ type AccountAudioRepository interface {
 	AccountOverview(context.Context, string, string, string) (map[int64]AccountOverview, error)
 	ClaimAudioScan(context.Context) (AudioScan, error)
 	AudioScanCurrent(context.Context, AudioScan) (bool, error)
-	SaveAudioResult(context.Context, *Account, AudioResult, *AudioScan) (bool, error)
+	SaveAudioResult(context.Context, *Account, AudioResult, *AudioScan, string) (bool, error)
 }

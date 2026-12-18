@@ -161,10 +161,33 @@ func NewOpenAIQuotaService(
 	}
 }
 
+// Only this diagnostic can be cleared automatically by a later successful read.
+// Preserve unrelated errors, including refresh-token rejection.
+const OpenAIAuthFailureMessage = "HTTP 401 · 上游认证失败，请重新查询额度或重新授权"
+
+type openAIQuotaAuthRecorder interface {
+	RecordOpenAIQuotaAuth(ctx context.Context, accountID int64, accessToken string, unauthorized bool) error
+}
+
+func (s *OpenAIQuotaService) recordQuotaAuth(ctx context.Context, id int64, token string, unauthorized bool) {
+	recorder, ok := s.accountRepo.(openAIQuotaAuthRecorder)
+	if !ok || token == "" {
+		return
+	}
+	if err := recorder.RecordOpenAIQuotaAuth(ctx, id, token, unauthorized); err != nil {
+		slog.Warn("openai_quota_auth_state_write_failed", "account_id", id, "error", err)
+	}
+}
+
 // QueryUsage fetches the latest rate-limit/usage snapshot for the given OpenAI
 // OAuth account. Returns infraerrors so the handler layer can map them to
 // stable error codes / HTTP statuses.
 func (s *OpenAIQuotaService) QueryUsage(ctx context.Context, accountID int64) (*OpenAIQuotaUsage, error) {
+	return s.queryUsage(ctx, accountID, true)
+}
+
+// Reading just the quota windows needs no reset-credit details request.
+func (s *OpenAIQuotaService) queryUsage(ctx context.Context, accountID int64, includeCredits bool) (*OpenAIQuotaUsage, error) {
 	accessToken, chatGPTAccountID, proxyURL, fedRAMP, err := s.prepareUpstreamCall(ctx, accountID)
 	if err != nil {
 		return nil, err
@@ -202,6 +225,9 @@ func (s *OpenAIQuotaService) QueryUsage(ctx context.Context, accountID int64) (*
 				continue
 			}
 			status := resp.StatusCode
+			if status == http.StatusUnauthorized {
+				s.recordQuotaAuth(ctx, accountID, accessToken, true)
+			}
 			if isOpenAIAutoResetContext(ctx) {
 				slog.Warn("openai_quota_query_failed", "account_id", accountID, "status", status, "source", "auto_reset")
 				return nil, infraerrors.Newf(mapUpstreamStatus(status), "OPENAI_QUOTA_UPSTREAM_ERROR", "upstream returned %d", status)
@@ -213,7 +239,11 @@ func (s *OpenAIQuotaService) QueryUsage(ctx context.Context, accountID int64) (*
 		break
 	}
 
+	s.recordQuotaAuth(ctx, accountID, accessToken, false)
 	payload.FetchedAt = time.Now().Unix()
+	if !includeCredits {
+		return &payload, nil
+	}
 	details := s.queryResetCreditDetails(callCtx, client, accessToken, chatGPTAccountID, fedRAMP, accountID)
 	if details != nil {
 		payload.autoResetCandidates = details.AutoResetCandidates
@@ -439,6 +469,9 @@ func (s *OpenAIQuotaService) resetCredit(ctx context.Context, accountID int64, c
 				continue
 			}
 			status := resp.StatusCode
+			if status == http.StatusUnauthorized {
+				s.recordQuotaAuth(ctx, accountID, accessToken, true)
+			}
 			if targeted {
 				slog.Warn("openai_quota_targeted_reset_failed", "account_id", accountID, "status", status)
 				return nil, infraerrors.Newf(mapUpstreamStatus(status), "OPENAI_QUOTA_RESET_UPSTREAM_ERROR", "upstream returned %d", status)

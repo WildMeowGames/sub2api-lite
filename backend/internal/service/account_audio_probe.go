@@ -146,29 +146,29 @@ func classifyAudio(status int, body []byte) AudioResult {
 	return unknown
 }
 
-func (s *AccountTestService) sendAudio(ctx context.Context, a *Account) AudioResult {
+func (s *AccountTestService) sendAudio(ctx context.Context, a *Account) (AudioResult, string) {
 	if s.openaiGatewayService == nil || s.httpUpstream == nil {
-		return audioUnknown("unavailable", 0)
+		return audioUnknown("unavailable", 0), ""
 	}
 	proxy := ""
 	if a.ProxyID != nil {
 		if a.Proxy == nil || a.Proxy.URL() == "" {
-			return audioUnknown("proxy", 0)
+			return audioUnknown("proxy", 0), ""
 		}
 		proxy = a.Proxy.URL()
 	}
 	token, mode, err := s.openaiGatewayService.GetAccessToken(ctx, a)
 	if err != nil || mode != "oauth" || strings.TrimSpace(token) == "" {
-		return audioUnknown("auth", 0)
+		return audioUnknown("auth", 0), ""
 	}
 	ctx = WithHTTPUpstreamRedirectsDisabled(WithHTTPUpstreamProfile(ctx, HTTPUpstreamProfileOpenAI))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, chatgptCodexAPIURL, strings.NewReader(openAICodexAudioProbeBody))
 	if err != nil {
-		return audioUnknown("unavailable", 0)
+		return audioUnknown("unavailable", 0), ""
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	if err = resolveAndSetOpenAIChatGPTAccountHeaders(ctx, s.accountRepo, req.Header, a); err != nil {
-		return audioUnknown("auth", 0)
+		return audioUnknown("auth", 0), ""
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
@@ -182,14 +182,14 @@ func (s *AccountTestService) sendAudio(ctx context.Context, a *Account) AudioRes
 		defer resp.Body.Close()
 	}
 	if err != nil || resp == nil || resp.Body == nil {
-		return audioUnknown("transport", 0)
+		return audioUnknown("transport", 0), ""
 	}
 	const maxBody = 1 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil || len(data) > maxBody {
-		return audioUnknown("transport", resp.StatusCode)
+		return audioUnknown("transport", resp.StatusCode), token
 	}
-	return classifyAudio(resp.StatusCode, data)
+	return classifyAudio(resp.StatusCode, data), token
 }
 
 func (s *AccountTestService) AudioRepository() (AccountAudioRepository, error) {
@@ -229,13 +229,13 @@ func (s *AccountTestService) CheckAudio(ctx context.Context, id int64, scan *Aud
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	result := s.sendAudio(probeCtx, a)
+	result, token := s.sendAudio(probeCtx, a)
 	if probeCtx.Err() != nil {
 		result = audioUnknown("timeout", 0)
 	}
 	result.CheckedAt = time.Now().UTC()
 	result.Automatic = scan != nil
-	saved, err := repo.SaveAudioResult(ctx, a, result, scan)
+	saved, err := repo.SaveAudioResult(ctx, a, result, scan, token)
 	if err != nil {
 		return AudioResult{}, err
 	}

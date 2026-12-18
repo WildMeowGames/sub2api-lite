@@ -187,6 +187,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'account-updated': [account: Account]
+  'quota-checked': []
   reset: []
 }>()
 
@@ -448,7 +449,10 @@ const handleQuery = async () => {
     if (props.account.id !== accountID) return
     error.value = extractErrorMessage(e)
   } finally {
-    if (props.account.id === accountID) loading.value = false
+    if (props.account.id === accountID) {
+      loading.value = false
+      emit('quota-checked')
+    }
   }
 }
 
@@ -506,7 +510,10 @@ const confirmReset = async () => {
     if (props.account.id !== accountID) return
     error.value = extractErrorMessage(e)
   } finally {
-    if (props.account.id === accountID) resetting.value = false
+    if (props.account.id === accountID) {
+      resetting.value = false
+      emit('quota-checked')
+    }
   }
 }
 

@@ -71,10 +71,13 @@
           <time v-if="observedAt" :datetime="observedAt">{{ formatDateTime(observedAt) }}</time>
           <span v-else>—</span>
         </div>
-        <div v-if="usageError || usage?.error || usage?.error_code" role="alert" class="text-[11px] text-amber-700 dark:text-amber-300">
-          {{ t(hasReading ? 'admin.accounts.usageWindow.quotaRefreshFailedCached' : 'admin.accounts.usageWindow.quotaRefreshFailedUnknown') }}
+        <div v-if="authFailed || usageError || usage?.error || usage?.error_code" role="alert" class="text-[11px] text-amber-700 dark:text-amber-300">
+          <template v-if="authFailed">
+            {{ zh ? '401 认证失败' : '401 Unauthorized' }}{{ hasReading ? (zh ? '，显示上次额度' : ' · Previous quota shown') : '' }}
+          </template>
+          <template v-else>{{ t(hasReading ? 'admin.accounts.usageWindow.quotaRefreshFailedCached' : 'admin.accounts.usageWindow.quotaRefreshFailedUnknown') }}</template>
         </div>
-        <OpenAIQuotaResetCell :account="account" @account-updated="emit('updated', $event)" @reset="emit('query')">
+        <OpenAIQuotaResetCell :account="account" @quota-checked="emit('quota-checked')" @account-updated="emit('updated', $event)" @reset="emit('query')">
           <template #pre-actions>
             <button type="button" data-testid="query-usage" class="inline-flex items-center gap-0.5 text-primary-600 hover:bg-primary-50 dark:text-primary-400 dark:hover:bg-primary-900/30"
               :disabled="usageLoading" @click="emit('query')">
@@ -131,6 +134,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   audio: []
+  'quota-checked': []
   query: []; updated: [account: Account]; error: [message: string]
   select: []; schedule: []; details: []; stats: []; edit: []; delete: []; more: [event: MouseEvent]
 }>()
@@ -138,6 +142,7 @@ const { t, locale } = useI18n()
 const zh = computed(() => locale.value.startsWith('zh'))
 const shortDate = (value: string) => formatDateTime(value).replace(/^\d{4}[/-]/, '')
 const audioLabel = computed(() => {
+  if (props.overview?.audio?.http_status === 401) return zh.value ? '401 认证失败' : '401 Unauthorized'
   switch (props.overview?.audio?.verdict) {
     case 'healthy': return zh.value ? '正常' : 'OK'
     case 'degraded': return zh.value ? '降智' : 'Degraded'
@@ -146,6 +151,7 @@ const audioLabel = computed(() => {
   }
 })
 const audioColor = computed(() => {
+  if (props.overview?.audio?.http_status === 401) return 'text-rose-600 dark:text-rose-400'
   switch (props.overview?.audio?.verdict) {
     case 'healthy': return 'text-emerald-700 dark:text-emerald-400'
     case 'degraded': return 'text-rose-600 dark:text-rose-400'
@@ -167,11 +173,14 @@ const plan = computed(() => {
   if (a.parent_account_id) return 'Spark'
   return String(a.credentials?.plan_type || a.parent_plan_type || 'OAuth')
 })
+const authFailed = computed(() => props.usage?.error_code === 'unauthenticated' ||
+  (props.account.status === 'error' && /\b401\b/.test(props.account.error_message || '')))
 const status = computed(() => {
   const a = props.account
   const future = (value?: string | null) => !!value && Date.parse(value) > props.now
   const bad = 'text-rose-600 dark:text-rose-400'
   const warn = 'text-amber-600 dark:text-amber-400'
+  if (authFailed.value) return { text: zh.value ? '异常 401' : 'Error 401', color: bad }
   if (a.status === 'error') return { text: t('admin.accounts.status.error'), color: bad }
   if (a.expires_at && a.expires_at * 1000 <= props.now) return { text: t('admin.accounts.expired'), color: bad }
   if (a.status !== 'active') return { text: t('admin.accounts.status.inactive'), color: warn }

@@ -29,6 +29,24 @@ describe('personal account card', () => {
     expect(card.text()).toContain('固定 6/10')
   })
 
+  it('shows an authentication error and identifies the old quota without marking audio degraded', async () => {
+    const card = mountCard()
+    await card.setProps({
+      account: { ...card.props('account'), status: 'error', error_message: 'HTTP 401' },
+      usage: { ...card.props('usage'), error_code: 'unauthenticated' } as AccountUsageInfo,
+      overview: {
+        category: 'abnormal', testable: false, schedulable: false, five_full: false, seven_full: false,
+        audio: { checked_at: '2026-12-18T04:00:00Z', verdict: 'inconclusive', http_status: 401, reason: 'upstream', automatic: false }
+      }
+    })
+    expect(card.text()).toContain('异常 401')
+    expect(card.get('[role="alert"]').text()).toContain('401 认证失败，显示上次额度')
+    expect(card.get('[data-testid="audio-check"]').text()).toContain('401 认证失败')
+    await card.setProps({ compact: true })
+    expect(card.text()).toContain('异常 401')
+    expect(card.text()).not.toContain('降智禁用')
+  })
+
   it('keeps unknown usage distinct from a zero reading', () => {
     const card = mountCard()
     expect(card.text()).toContain('30%')

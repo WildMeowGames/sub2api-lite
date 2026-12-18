@@ -18,8 +18,9 @@ export function matchesCategory(row: AccountOverview, key: string) {
 }
 
 export function categoryCounts(rows: OverviewRows) {
-  const counts: Record<string, number> = {}
-  for (const row of Object.values(rows)) {
+  const entries = Object.values(rows)
+  const counts: Record<string, number> = { '': entries.length }
+  for (const row of entries) {
     counts[row.category] = (counts[row.category] || 0) + 1
     if (row.five_full) counts.exhausted_5h = (counts.exhausted_5h || 0) + 1
     if (row.seven_full) counts.exhausted_7d = (counts.exhausted_7d || 0) + 1

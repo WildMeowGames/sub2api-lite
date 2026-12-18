@@ -156,7 +156,7 @@
               :class="params.status === key ? 'bg-white text-primary-700 shadow-sm ring-1 ring-primary-200 dark:bg-dark-700 dark:text-primary-300 dark:ring-primary-800' : 'hover:bg-white/70 dark:hover:bg-dark-700'"
               @click="selectCategory(key)">
               {{ zh ? cn : en }}
-              <span v-if="key && overviewReady" class="tabular-nums opacity-75">{{ counts[key] || 0 }}</span>
+              <span v-if="overviewReady" class="tabular-nums opacity-75">{{ counts[key] || 0 }}</span>
             </button>
           </div>
           <div class="ml-auto flex items-center gap-1">
@@ -197,7 +197,7 @@
             :compact="compactCards" :pending="togglingSchedulable.has(row.id)" :now="now"
             :stats="todayStatsByAccountId[row.id]" :usage="usageBatchByAccountId[row.id]"
             :usage-error="usageBatchErrorByAccountId[row.id]" :usage-loading="!!usageBatchLoadingByAccountId[row.id]"
-            @query="queueBatchedUsage(row, { force: true })" @updated="handleAccountUpdated" @error="appStore.showError($event)"
+            @quota-checked="refreshOverview(true)" @query="queueBatchedUsage(row, { force: true })" @updated="handleAccountUpdated" @error="appStore.showError($event)"
             @select="toggleSel(row.id)" @schedule="handleToggleSchedulable(row)" @edit="handleEdit(row)"
             @delete="handleDelete(row)" @more="openMenu(row, $event)" @stats="handleViewStats(row)" @details="detailId = row.id" />
         </div>
@@ -405,12 +405,11 @@ const accountToolsDropdownStyle = computed(() => ({
 // Account filter settings
 const ACCOUNT_FILTER_STORAGE_KEY = 'account-filter-values'
 type AccountFilterValues = {
-  type: string
   status: string
   privacy_mode: string
 }
 const loadInitialAccountFilterValues = (): AccountFilterValues => {
-  const fallback: AccountFilterValues = { type: '', status: '', privacy_mode: '' }
+  const fallback: AccountFilterValues = { status: '', privacy_mode: '' }
   try {
     const raw = localStorage.getItem(ACCOUNT_FILTER_STORAGE_KEY)
     if (!raw) return fallback
@@ -419,8 +418,7 @@ const loadInitialAccountFilterValues = (): AccountFilterValues => {
     const values = parsed as Record<string, unknown>
     const option = (value: unknown, allowed: string[]) => typeof value === 'string' && allowed.includes(value) ? value : ''
     return {
-      type: option(values.type, ['oauth', 'apikey']),
-      status: option(values.status, ['active', 'inactive', 'error', 'rate_limited', 'temp_unschedulable', 'unschedulable', ...overviewCategories.map(([key]) => key)]),
+      status: option(values.status, overviewCategories.map(([key]) => key)),
       privacy_mode: option(values.privacy_mode, ['__unset__', 'training_on', 'training_off', 'training_pending', 'training_set_cf_blocked', 'training_set_failed'])
     }
   } catch {
@@ -572,6 +570,9 @@ const loadUsageBatch = async (accountIDs: number[], force: boolean) => {
     usageBatchByAccountId.value = nextUsage
     usageBatchErrorByAccountId.value = nextErrors
     usageBatchLoadingByAccountId.value = nextLoading
+    if (force || Object.values(usageMap).some(item => item?.error_code === 'unauthenticated')) {
+      void refreshOverview(true)
+    }
   } catch (error) {
     const nextErrors = { ...usageBatchErrorByAccountId.value }
     const nextLoading = { ...usageBatchLoadingByAccountId.value }
@@ -789,9 +790,8 @@ function selectCategory(key: string) {
   void reload()
 }
 
-const overviewFilters = () => ({ type: params.type, privacy_mode: params.privacy_mode, search: params.search })
-const isQuickCategory = () => overviewCategories.some(([key]) => key === params.status)
-const canBatchTest = computed(() => !isQuickCategory() || !overviewReady.value ||
+const overviewFilters = () => ({ privacy_mode: params.privacy_mode, search: params.search })
+const canBatchTest = computed(() => !overviewReady.value ||
   Object.values(overview.value).some(row => row.testable && matchesCategory(row, params.status)))
 
 async function refreshOverview(reconcile = false) {
@@ -804,7 +804,7 @@ async function refreshOverview(reconcile = false) {
     if (!reconcile || loading.value) return
     const changed = accounts.value.some(row => rows[row.id] && rows[row.id].schedulable !== row.schedulable)
     const category = params.status
-    if (category && isQuickCategory()) {
+    if (category) {
       const total = counts.value[category] || 0
       const missing = accounts.value.filter(row => !rows[row.id] || !matchesCategory(rows[row.id], category))
       if (total !== pagination.total || missing.length) {
@@ -814,8 +814,12 @@ async function refreshOverview(reconcile = false) {
         return
       }
     }
-    if (changed && category && !isQuickCategory()) await load()
-    else if (changed) accounts.value = accounts.value.map(row => {
+    // A 401 or a successful retry may change the account even on the All tab.
+    if (accounts.value.some(row => rows[row.id] && (rows[row.id].category === 'abnormal') !== (row.status === 'error'))) {
+      await load()
+      return
+    }
+    if (changed) accounts.value = accounts.value.map(row => {
       const info = rows[row.id]
       return info && info.schedulable !== row.schedulable ? { ...row, schedulable: info.schedulable } : row
     })
@@ -853,12 +857,9 @@ async function runAudioBatch() {
   audioBatchRunning.value = true
   audioProgress.value = ''
   const filters = buildAccountQueryFilters()
-  const quick = isQuickCategory()
   try {
     const rows = await accountAudio.overview(overviewFilters())
-    const ids = quick
-      ? Object.keys(rows).map(Number).filter(id => matchesCategory(rows[id], filters.status))
-      : await fetchAllAccountIds((page, size, query) => adminAPI.accounts.list(page, size, query), filters)
+    const ids = Object.keys(rows).map(Number).filter(id => matchesCategory(rows[id], filters.status))
     const eligible = ids.filter(id => rows[id]?.testable && !audioBusy.has(id))
     if (!eligible.length) {
       appStore.showInfo(zh.value ? '当前分类没有可测试的账号' : 'No eligible accounts in this view')
@@ -890,7 +891,7 @@ async function runAudioBatch() {
     if (!audioController.signal.aborted) void refreshOverview(true)
   }
 }
-const filtered = computed(() => !!(params.search || params.type || params.status || params.privacy_mode))
+const filtered = computed(() => !!(params.search || params.status || params.privacy_mode))
 const sortOptions = computed(() => [
   { key: 'name', label: t('admin.accounts.columns.name') },
   { key: 'id', label: 'ID' },
@@ -927,7 +928,6 @@ const reload = async () => {
 const saveAccountFilterValues = () => {
   try {
     localStorage.setItem(ACCOUNT_FILTER_STORAGE_KEY, JSON.stringify({
-      type: params.type,
       status: params.status,
       privacy_mode: params.privacy_mode
     }))
@@ -1468,7 +1468,6 @@ const handleDataImported = () => { showImportData.value = false; reload() }
 const ACCOUNT_PRIVACY_MODE_UNSET_QUERY_VALUE = '__unset__'
 const buildAccountQueryFilters = () => ({
   platform: params.platform || '',
-  type: params.type || '',
   status: params.status || '',
   privacy_mode: params.privacy_mode || '',
   search: params.search || '',
@@ -1478,26 +1477,6 @@ const buildAccountQueryFilters = () => ({
 const accountMatchesCurrentFilters = (account: Account) => {
   const filters = buildAccountQueryFilters()
   if (filters.platform && account.platform !== filters.platform) return false
-  if (filters.type && account.type !== filters.type) return false
-  if (filters.status && !isQuickCategory()) {
-    const now = Date.now()
-    const rateLimitResetAt = account.rate_limit_reset_at ? new Date(account.rate_limit_reset_at).getTime() : Number.NaN
-    const isRateLimited = Number.isFinite(rateLimitResetAt) && rateLimitResetAt > now
-    const tempUnschedUntil = account.temp_unschedulable_until ? new Date(account.temp_unschedulable_until).getTime() : Number.NaN
-    const isTempUnschedulable = Number.isFinite(tempUnschedUntil) && tempUnschedUntil > now
-
-    if (filters.status === 'active') {
-      if (account.status !== 'active' || isRateLimited || isTempUnschedulable || !account.schedulable) return false
-    } else if (filters.status === 'rate_limited') {
-      if (account.status !== 'active' || !isRateLimited || isTempUnschedulable) return false
-    } else if (filters.status === 'temp_unschedulable') {
-      if (account.status !== 'active' || !isTempUnschedulable) return false
-    } else if (filters.status === 'unschedulable') {
-      if (account.status !== 'active' || account.schedulable || isRateLimited || isTempUnschedulable) return false
-    } else if (account.status !== filters.status) {
-      return false
-    }
-  }
   const privacyMode = typeof account.extra?.privacy_mode === 'string' ? account.extra.privacy_mode : ''
   if (filters.privacy_mode) {
     if (filters.privacy_mode === ACCOUNT_PRIVACY_MODE_UNSET_QUERY_VALUE) {

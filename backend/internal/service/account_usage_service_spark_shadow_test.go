@@ -173,7 +173,8 @@ func TestGetOpenAIUsage_SparkShadow_FailedOrEmptyQueryDoesNotRefreshSnapshot(t *
 			t.Parallel()
 			observedAt := time.Now().Add(-24 * time.Hour).UTC().Truncate(time.Second)
 			parentID := int64(100)
-			parent := &Account{ID: parentID, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive}
+			parent := &Account{ID: parentID, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive,
+				Credentials: map[string]any{"chatgpt_account_id": "org-spark-parent"}}
 			shadow := &Account{
 				ID: 200, ParentAccountID: &parentID,
 				Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive,
@@ -200,7 +201,11 @@ func TestGetOpenAIUsage_SparkShadow_FailedOrEmptyQueryDoesNotRefreshSnapshot(t *
 			}
 			usage, err := svc.getOpenAIUsage(context.Background(), shadow, true)
 			require.NoError(t, err)
-			require.Equal(t, "quota_refresh_failed", usage.ErrorCode)
+			if tc.status == http.StatusUnauthorized {
+				require.Equal(t, "unauthenticated", usage.ErrorCode)
+			} else {
+				require.Equal(t, "quota_refresh_failed", usage.ErrorCode)
+			}
 			require.NotEmpty(t, usage.Error)
 			require.Equal(t, "passive", usage.Source)
 			require.NotNil(t, usage.UpdatedAt)

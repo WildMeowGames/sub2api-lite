@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/http"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
@@ -97,7 +98,7 @@ func (r *accountRepository) AudioScanCurrent(ctx context.Context, scan service.A
 
 // Commit the verdict and scheduling change together. A settings change cancels
 // outstanding automatic decisions, including probes already in flight.
-func (r *accountRepository) SaveAudioResult(ctx context.Context, a *service.Account, result service.AudioResult, scan *service.AudioScan) (bool, error) {
+func (r *accountRepository) SaveAudioResult(ctx context.Context, a *service.Account, result service.AudioResult, scan *service.AudioScan, token string) (bool, error) {
 	db, err := r.audioDatabase()
 	if err != nil {
 		return false, err
@@ -137,6 +138,13 @@ func (r *accountRepository) SaveAudioResult(ctx context.Context, a *service.Acco
 	if err != nil || n == 0 {
 		return false, err
 	}
+	authChanged := false
+	if result.HTTPStatus == http.StatusUnauthorized {
+		authChanged, err = recordOpenAIAuth(ctx, tx, a.ID, token, true)
+		if err != nil {
+			return false, err
+		}
+	}
 	if pause {
 		if err := enqueueSchedulerOutbox(ctx, tx, service.SchedulerOutboxEventAccountChanged, &a.ID, nil, nil); err != nil {
 			return false, err
@@ -145,7 +153,7 @@ func (r *accountRepository) SaveAudioResult(ctx context.Context, a *service.Acco
 	if err = tx.Commit(); err != nil {
 		return false, err
 	}
-	if pause {
+	if pause || authChanged {
 		r.syncSchedulerAccountSnapshotDetached(ctx, a.ID)
 	}
 	return true, nil
