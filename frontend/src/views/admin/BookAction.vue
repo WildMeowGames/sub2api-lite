@@ -6,7 +6,9 @@
         <p v-if="order || quote" class="mt-1 break-words text-xs text-gray-500">{{ title }}</p>
         <p v-if="order" class="mt-1">
           已交付 {{ order.delivered }}/{{ order.quantity }}　{{
-            order.net == null ? '报价合计 ' + money(estimate, currency) : '净支出 ' + money(order.net, currency)
+            order.net == null
+              ? '报价合计 ' + money(estimate, currency)
+              : '净支出 ' + money(order.net, currency)
           }}
         </p>
       </div>
@@ -33,26 +35,54 @@
         </template>
         <label
           >支付方式<select v-model="method" class="input">
-            <option value="wechat">微信</option>
-            <option value="alipay">支付宝</option>
-            <option value="other">其他</option>
+            <option v-for="m in methods" :key="m" :value="m">{{ names[m] }}</option>
           </select></label
         >
       </template>
       <label v-if="['order', 'deliver', 'reserve'].includes(action)"
-        >数量<input v-model.number="quantity" class="input" required type="number" min="1" :max="maximum"
+        >数量<input
+          v-model.number="quantity"
+          class="input"
+          required
+          type="number"
+          :min="minimum"
+          :max="maximum"
       /></label>
       <template v-if="action === 'order'">
         <div class="col-span-2 text-xs leading-5 text-gray-500">
           <strong v-if="quote" class="block text-base text-primary-600"
             >预计合计 {{ money(estimate, currency) }}</strong
           >
-          保存后在「我的采购」前往商家结算。以商家实际支付方式和最终金额为准。仅登记本地订单，不会扣款或自动登录。
+          <p v-if="quote">
+            {{
+              checking
+                ? '正在核对商家信息…'
+                : limits?.methods?.length
+                  ? '商家当前支持 ' + methods.map((m) => names[m]).join('、')
+                  : '暂未确认支付方式，请在商家页核对。'
+            }}
+          </p>
+          <p v-if="quoteIssue" class="text-amber-600">{{ quoteIssue }}</p>
+          保存后在「我的采购」前往商家结算。仅登记本地订单，不会扣款或自动登录。
         </div>
       </template>
       <template v-if="action === 'pay'">
-        <label>商家订单号<input v-model.trim="merchantOrder" required class="input" /></label>
+        <label
+          >商家订单号<input
+            v-model.trim="merchantOrder"
+            required
+            class="input"
+            :readonly="!!order?.merchant_order"
+        /></label>
         <label>实际收款方<input v-model.trim="payee" required class="input" /></label>
+        <label
+          >成交数量<input v-model.number="quantity" type="number" min="1" max="10000" required class="input"
+        /></label>
+        <label
+          >实际支付方式<select v-model="actualMethod" class="input">
+            <option v-for="m in ['wechat', 'alipay', 'other']" :key="m" :value="m">{{ names[m] }}</option>
+          </select></label
+        >
         <label
           >付款方<select v-model="payer" class="input">
             <option value="personal">个人垫付</option>
@@ -64,14 +94,23 @@
       </template>
       <template v-if="action === 'pay' || action === 'refund'">
         <label
-          >{{ action === 'pay' ? '付款' : '退款' }}交易号<input v-model.trim="transaction" required class="input"
+          >{{ action === 'pay' ? '付款' : '退款' }}交易号<input
+            v-model.trim="transaction"
+            required
+            class="input"
         /></label>
         <label>交易时间<input v-model="at" required class="input" type="datetime-local" step="1" /></label>
       </template>
       <label v-if="['pay', 'refund', 'allocate', 'correct'].includes(action)"
-        >{{ action === 'correct' ? '更正后实付' : action === 'pay' ? '实付' : action === 'refund' ? '本次退款' : '分摊至目标批次' }}（{{
-          currency
-        }}）<input v-model="amount" required class="input" inputmode="decimal"
+        >{{
+          action === 'correct'
+            ? '更正后实付'
+            : action === 'pay'
+              ? '实付'
+              : action === 'refund'
+                ? '本次退款'
+                : '分摊至目标批次'
+        }}（{{ currency }}）<input v-model="amount" required class="input" inputmode="decimal"
       /></label>
       <label v-if="['pay', 'refund', 'voucher'].includes(action)"
         >凭证引用<input v-model.trim="voucher" class="input" placeholder="票据编号或归档位置"
@@ -90,6 +129,9 @@
         </select></label
       >
       <template v-if="action === 'deliver'">
+        <p v-if="receipt?.delivered != null" class="col-span-2 text-xs text-gray-500">
+          回执累计交付 {{ receipt.delivered }} 份，已入库 {{ order?.delivered }} 份。请核对本次新增数量。
+        </p>
         <label
           >有效期<select v-model="lifetime" class="input">
             <option value="none">未指定</option>
@@ -116,6 +158,33 @@
           ></textarea>
         </label>
       </template>
+      <label v-if="action === 'hold_phone'" class="col-span-2"
+        >任务 #{{ job?.id }} · 接码权益
+        <select v-model="phone" class="input">
+          <option value="">优先预留最早到期的可用权益</option>
+          <option
+            v-for="s in books?.stock.filter((s) => s.product === 'phone' && s.state === 'ready')"
+            :key="s.id"
+            :value="s.id"
+          >
+            #{{ s.id }} · {{ s.shop }} · {{ s.label || '批次 #' + s.order_id }} ·
+            {{ money(s.cost, s.currency) }}
+          </option>
+        </select>
+      </label>
+      <p v-if="action === 'hold_phone'" class="col-span-2 text-xs text-gray-500">
+        只占用已有库存。确认实际扣费后再登记消耗，库存不足不会自动购买。
+      </p>
+      <p v-if="edit.hold" class="col-span-2">
+        任务 #{{ job?.id }} · 权益 #{{ edit.hold.unit_id }}。
+        {{
+          action === 'spent_phone'
+            ? '已确认扣费？记录后将计入本次任务成本。'
+            : action === 'release_phone'
+              ? '已确认未扣费？释放后这份权益可供其他任务使用。'
+              : '结果未知期间保留占用，跳过或完成任务后仍需核对。'
+        }}
+      </p>
       <label v-if="action === 'replace'" class="col-span-2"
         >补发账号邮箱或编号<input v-model.trim="label" class="input" required
       /></label>
@@ -125,7 +194,7 @@
       <p v-if="action === 'reserve'" class="col-span-2 text-xs text-gray-500">
         预留库存并按商家、批次和序号生成建议名。随后可在授权任务中逐个确认身份。
       </p>
-      <label v-if="action === 'bind' || action === 'consume' || action==='rebind'" class="col-span-2"
+      <label v-if="action === 'bind' || action === 'consume' || action === 'rebind'" class="col-span-2"
         >关联账号<select v-model="accountId" class="input" required>
           <option value="">选择已授权账号</option>
           <option v-for="a in books?.accounts.filter((a) => !a.removed_at)" :key="a.id" :value="a.id">
@@ -133,7 +202,9 @@
           </option>
         </select></label
       >
-      <p v-if="action === 'consume'" class="col-span-2">仅登记已实际使用的 1 份接码权益，成本会计入所选账号。</p>
+      <p v-if="action === 'consume'" class="col-span-2">
+        仅登记已实际使用的 1 份接码权益，成本会计入所选账号。
+      </p>
       <p v-if="action === 'claim'" class="col-span-2">
         将选中的 {{ edit.ids?.length }} 笔个人流水列入同一张报销单。到账需另行确认。
       </p>
@@ -142,13 +213,27 @@
         已收到上游明确删除 {{ edit.owner?.name }} 的通知？401 或临时异常不足以确认删除。
       </p>
       <p v-if="action === 'cancel'" class="col-span-2">此操作只取消本地记录，商家端仍需单独处理。</p>
+      <label v-if="changed" class="col-span-2 flex items-center gap-2 text-amber-600">
+        <input
+          required
+          type="checkbox"
+          v-model="acceptChanges"
+        />成交数量、支付方式或金额与原计划不同，已核实差异
+      </label>
+      <label
+        v-if="action === 'pay' && product !== 'fee' && receipt?.payment_state === 'paid' && receipt.delivered"
+        class="col-span-2 flex items-center gap-2"
+      >
+        <input type="checkbox" v-model="confirmDelivery" />已收到
+        {{ receipt.delivered }} 份，同时入库。需逐份标注或设置有效期时，稍后单独确认交付。
+      </label>
       <label v-if="action === 'pay' || action === 'refund'" class="col-span-2 flex items-center gap-2"
-        ><input required type="checkbox" />已核对{{ names[order?.method || ''] }}账单、交易号和实际金额</label
+        ><input required type="checkbox" />已核对{{ names[actualMethod] }}账单、交易号和实际金额</label
       >
       <p v-if="problem" role="alert" class="col-span-2 text-rose-600">{{ problem }}</p>
       <div class="col-span-2 mt-2 flex justify-end gap-2">
         <button type="button" :disabled="saving" class="btn btn-secondary" @click="close">返回</button>
-        <button class="btn btn-primary" :disabled="saving">
+        <button class="btn btn-primary" :disabled="saving || checking || !!quoteIssue">
           {{ saving ? '保存中…' : action === 'order' ? '保存采购单' : names[action] }}
         </button>
       </div>
@@ -157,16 +242,40 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, onMounted } from 'vue'
+import { workspaceAPI, type PurchaseLimits } from '@/api/workspace'
 import { useStorage } from '@vueuse/core'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import { localTime } from './receipt'
 import { bookAPI, minor, money, names, type Books, type Edit, type Product } from '@/api/purchaseBook'
 const props = defineProps<{ edit: Edit; books?: Books }>()
 const emit = defineEmits<{ close: []; saved: [id: number] }>()
 const { action, quote, stock, job, cash, owner, ids } = props.edit
 const order = props.edit.order ?? props.books?.orders.find((o) => o.id === stock?.order_id)
+const receipt = props.books?.receipts?.find((r) => r.order_id === order?.id)
+const phone = ref<number | ''>('')
+const acceptChanges = ref(false)
+const confirmDelivery = ref(false)
+const actualMethod = ref((action === 'pay' && receipt?.method) || order?.method || 'other')
 const offer = quote?.offer
-const method = useStorage('lite.pay.method', 'wechat')
+const preferredMethod = useStorage('lite.pay.method', 'wechat')
+const method = ref(preferredMethod.value)
+const limits = ref<PurchaseLimits>()
+const checking = ref(!!offer?.url)
+const methods = computed(() =>
+  limits.value?.methods?.length ? limits.value.methods : ['wechat', 'alipay', 'other']
+)
+onMounted(async () => {
+  if (!offer?.url) return
+  try {
+    limits.value = await workspaceAPI.purchaseLimits(offer.url, true)
+    if (!methods.value.includes(method.value)) method.value = methods.value[0]
+  } catch {
+    limits.value = { unavailable: true }
+  } finally {
+    checking.value = false
+  }
+})
 const operator = useStorage('lite.pay.operator', '')
 const project = useStorage('lite.pay.project', '')
 const payer = useStorage('lite.pay.payer', 'personal')
@@ -176,14 +285,33 @@ const source = ref(offer?.sourceId || ''),
 const product = ref<Product>(
   order?.product ?? (quote?.product === 'openai-phone-verification' ? 'phone' : 'account')
 )
-const quantity = ref(quote?.quantity ?? (action === 'deliver' && order ? order.quantity - order.delivered : 1))
+const quantity = ref(
+  quote?.quantity ??
+    (action === 'deliver' && order
+      ? Math.max(0, (receipt?.delivered ?? order.quantity) - order.delivered)
+      : action === 'pay'
+        ? (receipt?.quantity ?? order?.quantity ?? 1)
+        : 1)
+)
+const minimum = computed(() => Math.max(1, offer?.minOrderQuantity ?? 1, limits.value?.minimum ?? 1))
 const maximum = computed(() =>
   action === 'deliver' && order
     ? order.quantity - order.delivered
     : action === 'reserve' && stock
       ? 1
-      : (offer?.stockCount ?? 10000)
+      : Math.min(offer?.stockCount ?? 10000, limits.value?.maximum ?? 10000)
 )
+const quoteIssue = computed(() => {
+  if (!offer) return ''
+  if (maximum.value < minimum.value) return '商家可购数量不足，请重新选择。'
+  if (
+    limits.value?.unit_price != null &&
+    offer.price != null &&
+    limits.value.unit_price !== Math.round(offer.price * 100)
+  )
+    return '商家现价 ' + money(limits.value.unit_price, offer.currency) + '，与报价不同，请刷新后重新确认。'
+  return ''
+})
 const currency = ref(order?.currency || offer?.currency || 'CNY')
 const unit = ref(offer?.price?.toFixed(2) ?? '')
 const estimate = computed(() =>
@@ -195,10 +323,10 @@ const estimate = computed(() =>
       ? null
       : Math.round(offer.price * 100) * quantity.value
 )
-const merchantOrder = ref(''),
+const merchantOrder = ref(order?.merchant_order || ''),
   payee = ref(shop.value),
-  transaction = ref(''),
-  amount = ref(''),
+  transaction = ref(action === 'pay' ? receipt?.transaction_no || '' : ''),
+  amount = ref(action === 'pay' && receipt?.amount != null ? (receipt.amount / 100).toFixed(2) : ''),
   voucher = ref(cash?.voucher || '')
 const target = ref<number>(),
   prefix = ref(''),
@@ -208,7 +336,15 @@ const target = ref<number>(),
   hours = ref(24),
   label = ref('')
 const accountId = ref<number | ''>('')
-const at = ref(new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19))
+const at = ref(localTime(action === 'pay' ? receipt?.paid_at : undefined))
+const changed = computed(
+  () =>
+    action === 'pay' &&
+    order &&
+    (quantity.value !== order.quantity ||
+      actualMethod.value !== order.method ||
+      (estimate.value != null && !!amount.value && Math.round(Number(amount.value) * 100) !== estimate.value))
+)
 const problem = ref(''),
   saving = ref(false)
 const request = crypto.randomUUID()
@@ -216,7 +352,7 @@ function close() {
   if (!saving.value) emit('close')
 }
 async function submit() {
-  if (saving.value) return
+  if (saving.value || checking.value || quoteIssue.value) return
   problem.value = ''
   saving.value = true
   try {
@@ -245,6 +381,11 @@ async function submit() {
       })
     if (action === 'pay')
       Object.assign(data, {
+        receipt_id: receipt?.id,
+        quantity: quantity.value,
+        method: actualMethod.value,
+        accept_changes: acceptChanges.value,
+        confirm_delivery: confirmDelivery.value,
         merchant_order: merchantOrder.value,
         payee: payee.value,
         operator_name: operator.value,
@@ -252,12 +393,14 @@ async function submit() {
         project: project.value,
         currency: currency.value
       })
+    if (action === 'hold_phone') data.unit_id = phone.value || undefined
+    if (props.edit.hold) data.hold_id = props.edit.hold.id
     if (['pay', 'refund'].includes(action))
       Object.assign(data, { transaction_no: transaction.value, at: new Date(at.value).toISOString() })
     if (['pay', 'refund', 'voucher'].includes(action)) data.voucher = voucher.value
     if (['pay', 'refund', 'allocate', 'correct'].includes(action)) data.amount = minor(amount.value)
-    if(action==='correct')data.previous=cash?.amount
-    if(action==='rebind')data.previous=stock?.account_id
+    if (action === 'correct') data.previous = cash?.amount
+    if (action === 'rebind') data.previous = stock?.account_id
     if (action === 'allocate') data.target = target.value
     if (action === 'replace') Object.assign(data, { target: stock?.id, label: label.value })
     if (action === 'reserve') Object.assign(data, { quantity: quantity.value, prefix: prefix.value })
@@ -272,6 +415,7 @@ async function submit() {
         validity_hours: lifetime.value === 'hours' ? hours.value : undefined
       })
     const id = await bookAPI.save(action, data, request)
+    if (action === 'order') preferredMethod.value = method.value
     emit('saved', id)
   } catch (e) {
     problem.value = (e as Error).message || '请刷新后核对记录'

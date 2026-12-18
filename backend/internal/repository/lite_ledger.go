@@ -10,7 +10,7 @@ import (
 
 func (r *personalRepository) Books(ctx context.Context) (json.RawMessage, error) {
 	var result json.RawMessage
-	err := r.db.QueryRowContext(ctx, `SELECT lite_books()||jsonb_build_object('week',coalesce((SELECT jsonb_object_agg(unit_id,verdict) FROM lite_week_snapshots),'{}'))`).Scan(&result)
+	err := r.db.QueryRowContext(ctx, "SELECT lite_book_details()").Scan(&result)
 	return result, err
 }
 func (r *personalRepository) BookCommand(ctx context.Context, request, op string, data json.RawMessage) (int64, error) {

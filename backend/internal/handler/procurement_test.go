@@ -146,3 +146,45 @@ func TestProcurementLimits(t *testing.T) {
 	_, err := f.lookupLimits(context.Background(), "https://wzyp.cn.evil.test/item/c9q4z0")
 	require.Error(t, err)
 }
+
+func TestProcurementCheckout(t *testing.T) {
+	t.Setenv("LITE_PRICEAI_PROXY", "")
+	h := NewWorkspaceHandler(nil, nil, nil, nil)
+	var paths []string
+	h.offers.client.Transport = offerTransport(func(r *http.Request) (*http.Response, error) {
+		paths = append(paths, r.URL.Path)
+		require.Equal(t, "https://www.16688.com.cn", r.URL.Scheme+"://"+r.URL.Host)
+		require.Empty(t, r.Header.Get("Cookie"))
+		require.Empty(t, r.Header.Get("Authorization"))
+		payload, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		var body string
+		switch r.URL.Path {
+		case "/shopApi/goods/detail":
+			require.JSONEq(t, `{"goods_no":"G123"}`, string(payload))
+			body = `{"code":1,"data":{"shop_no":"S321","price":3.55,"limit_quantity":2,"stock_available_quantity":9}}`
+		case "/shopApi/payment/list":
+			require.JSONEq(t, `{"shop_no":"S321","goods_no":"G123"}`, string(payload))
+			body = `{"code":1,"data":{"list":[{"paytype":{"code":"alipay"}},{"paytype":{"code":"wxpay"}},{"paytype":{"code":"wxpay"}},{"paytype":{"code":"other"}}]}}`
+		default:
+			t.Fatalf("unexpected call: %s", r.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	get := func(checkout string) string {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest("GET", "/procurement/limits?url=https://www.16688.com.cn/goods/G123&checkout="+checkout, nil)
+		h.ProcurementLimits(c)
+		require.Equal(t, 200, w.Code)
+		return w.Body.String()
+	}
+	require.NotContains(t, get("0"), "methods")
+	require.Len(t, paths, 1)
+	response := get("1")
+	require.Contains(t, response, `"methods":["alipay","wechat"]`)
+	require.Contains(t, response, `"unit_price":355`)
+	require.NotContains(t, response, "S321")
+	require.Equal(t, response, get("1"))
+	require.Len(t, paths, 3)
+}

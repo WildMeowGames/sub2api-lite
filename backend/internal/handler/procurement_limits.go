@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"regexp"
 	"time"
@@ -17,11 +18,15 @@ import (
 var (
 	goods16688 = regexp.MustCompile(`^https://www\.16688\.(?:com\.cn|store)/goods/(G[0-9]{1,24})$`)
 	goodsWZYP  = regexp.MustCompile(`^https://wzyp\.cn/item/([a-zA-Z0-9]{1,32})$`)
+	shop16688  = regexp.MustCompile(`^S[0-9]{1,24}$`)
 )
 
 type purchaseLimits struct {
-	Minimum int  `json:"minimum"`
-	Maximum *int `json:"maximum"`
+	Minimum int      `json:"minimum"`
+	Maximum *int     `json:"maximum"`
+	Price   *int64   `json:"unit_price,omitempty"`
+	Methods []string `json:"methods,omitempty"`
+	shopNo  string
 }
 
 // Only query a public goods detail endpoint. The supplied link is never fetched.
@@ -32,6 +37,10 @@ func (h *WorkspaceHandler) ProcurementLimits(c *gin.Context) {
 		return
 	}
 	f, key := h.offers, "limits:"+link
+	checkout := c.Query("checkout") == "1" && goods16688.MatchString(link)
+	if checkout {
+		key = "checkout:" + link
+	}
 	result, err, _ := f.requests.Do(key, func() (any, error) {
 		if v, ok := f.pages.Get(key); ok {
 			return v, nil
@@ -40,6 +49,9 @@ func (h *WorkspaceHandler) ProcurementLimits(c *gin.Context) {
 		defer cancel()
 		limits, err := f.lookupLimits(ctx, link)
 		if err == nil {
+			if checkout && shop16688.MatchString(limits.shopNo) {
+				limits.Methods = f.paymentMethods(ctx, limits.shopNo, goods16688.FindStringSubmatch(link)[1])
+			}
 			f.pages.Set(key, limits, 30*time.Second)
 		}
 		return limits, err
@@ -63,36 +75,29 @@ func (f *procurementFeed) lookupLimits(ctx context.Context, link string) (purcha
 	} else {
 		return purchaseLimits{}, errors.New("unsupported item")
 	}
-	body, _ := json.Marshal(params)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return purchaseLimits{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "Sub2API-Lite/0.2.30 (personal item viewer)")
-	res, err := f.client.Do(req)
-	if err != nil {
-		return purchaseLimits{}, err
-	}
-	defer res.Body.Close()
 	var item struct {
 		Code int `json:"code"`
 		Data *struct {
-			Min    int    `json:"limit_quantity"`
-			Stock  *int   `json:"stock_available_quantity"`
-			Status string `json:"stock_available_status"`
+			ShopNo string      `json:"shop_no"`
+			Price  json.Number `json:"price"`
+			Min    int         `json:"limit_quantity"`
+			Stock  *int        `json:"stock_available_quantity"`
+			Status string      `json:"stock_available_status"`
 			Extend struct {
 				Min   int  `json:"limit_count"`
 				Stock *int `json:"stock_count"`
 			} `json:"extend"`
 		} `json:"data"`
 	}
-	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&item) != nil || item.Code != 1 || item.Data == nil {
+	if f.publicItemRequest(ctx, endpoint, params, &item) != nil || item.Code != 1 || item.Data == nil {
 		return purchaseLimits{}, errors.New("item details unavailable")
 	}
 	info := item.Data
-	limits := purchaseLimits{Minimum: max(1, info.Min), Maximum: info.Stock}
+	limits := purchaseLimits{Minimum: max(1, info.Min), Maximum: info.Stock, shopNo: info.ShopNo}
+	if price, err := info.Price.Float64(); goods16688.MatchString(link) && err == nil && price > 0 && price < 1e10 {
+		cents := int64(math.Round(price * 100))
+		limits.Price = &cents
+	}
 	if goodsWZYP.MatchString(link) {
 		limits.Minimum, limits.Maximum = max(1, info.Extend.Min), info.Extend.Stock
 	} else if info.Status == "out" {
@@ -102,4 +107,53 @@ func (f *procurementFeed) lookupLimits(ctx context.Context, link string) (purcha
 		limits.Maximum = nil
 	}
 	return limits, nil
+}
+
+func (f *procurementFeed) publicItemRequest(ctx context.Context, endpoint string, params map[string]string, out any) error {
+	body, _ := json.Marshal(params)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "Sub2API-Lite/0.2.30 (personal item viewer)")
+	res, err := f.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return errors.New("public item data unavailable")
+	}
+	return json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(out)
+}
+
+// Only product and shop identifiers go to the merchant. No buyer profile,
+// payment session, login secret or local cookie is needed for this lookup.
+func (f *procurementFeed) paymentMethods(ctx context.Context, shop, goods string) []string {
+	var reply struct {
+		Code int `json:"code"`
+		Data struct {
+			List []struct {
+				Type struct {
+					Code string `json:"code"`
+				} `json:"paytype"`
+			} `json:"list"`
+		} `json:"data"`
+	}
+	params := map[string]string{"shop_no": shop, "goods_no": goods}
+	if f.publicItemRequest(ctx, "https://www.16688.com.cn/shopApi/payment/list", params, &reply) != nil || reply.Code != 1 {
+		return nil
+	}
+	var methods []string
+	seen := map[string]bool{}
+	for _, option := range reply.Data.List {
+		method := map[string]string{"wxpay": "wechat", "alipay": "alipay"}[option.Type.Code]
+		if method != "" && !seen[method] {
+			methods = append(methods, method)
+			seen[method] = true
+		}
+	}
+	return methods
 }

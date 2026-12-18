@@ -31,6 +31,8 @@ export interface ProcurementOffer {
 }
 
 export interface PurchaseLimits {
+  methods?: string[]
+  unit_price?: number
   minimum?: number
   maximum?: number | null
   unavailable?: boolean
@@ -58,8 +60,8 @@ export const workspaceAPI = {
     (await apiClient.put<{ saved: boolean }>('/procurement/profile', profile)).data,
   offers: async (product: ProcurementProduct, offset = 0, refresh = false) =>
     (await apiClient.get<ProcurementPage>('/procurement/offers', { params: { product, offset, refresh: refresh ? 1 : undefined } })).data,
-  purchaseLimits: async (url: string) =>
-    (await apiClient.get<PurchaseLimits>('/procurement/limits', { params: { url } })).data,
+  purchaseLimits: async (url: string, checkout = false) =>
+    (await apiClient.get<PurchaseLimits>('/procurement/limits', { params: { url, checkout: checkout ? 1 : undefined } })).data,
   trend: async (product: ProcurementProduct) =>
     (await apiClient.get<PriceTrend>('/procurement/trend', { params: { product } })).data,
   access: async () => (await apiClient.get<Access>('/access')).data,

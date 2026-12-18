@@ -75,6 +75,28 @@ export interface Job {
   reason: string
   updated_at: string
 }
+export interface Receipt {
+  id: number
+  order_id: number
+  merchant_order: string
+  transaction_no: string | null
+  payment_state: 'unknown' | 'pending' | 'paid' | 'closed' | 'refunded'
+  method: string | null
+  amount: number | null
+  currency: string
+  quantity: number | null
+  delivered: number | null
+  paid_at: string | null
+  recorded_at: string
+}
+export interface Hold {
+  id: number
+  job_id: number
+  unit_id: number
+  state: 'reserved' | 'uncertain' | 'used' | 'released'
+  reserved_at: string
+  resolved_at: string | null
+}
 export interface Owner {
   id: number
   name: string
@@ -86,6 +108,9 @@ export interface Owner {
   created_at: string
 }
 export interface Books {
+  receipts: Receipt[]
+  checkout_changes: Record<number, { quoted_quantity: number; preferred_method: string }>
+  holds: Hold[]
   week: Record<number, string>
   orders: Order[]
   stock: Stock[]
@@ -106,6 +131,7 @@ export interface Edit {
   stock?: Stock
   cash?: Cash
   job?: Job
+  hold?: Hold
   owner?: Owner
   quote?: Quote
   ids?: number[]
@@ -120,6 +146,14 @@ export const names: Record<string, string> = {
   personal: '个人垫付',
   company: '公司支付',
   pending: '待付款',
+  review: '待核对',
+  receipt: '保存回执',
+  hold_phone: '预留接码权益',
+  release_phone: '确认未扣费并释放',
+  uncertain_phone: '标记扣费待核对',
+  spent_phone: '确认已消耗',
+  uncertain: '扣费待核对',
+  released: '已释放',
   cancelled: '已取消',
   paid: '待交付',
   partial: '部分交付',
@@ -181,7 +215,11 @@ export const bookAPI = {
   },
   async pack(ids: number[]) {
     return (
-      await apiClient.post<Blob>('/procurement/voucher-pack', { ids }, { responseType: 'blob', timeout: 120000 })
+      await apiClient.post<Blob>(
+        '/procurement/voucher-pack',
+        { ids },
+        { responseType: 'blob', timeout: 120000 }
+      )
     ).data
   }
 }

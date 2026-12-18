@@ -1,0 +1,155 @@
+<template>
+  <BaseDialog :show="true" title="保存商家回执" @close="close">
+    <form class="receipt grid grid-cols-2 gap-3 text-sm" @submit.prevent="save">
+      <div class="col-span-2 space-y-1">
+        <b>#{{ order.id }} · {{ order.shop }}</b
+        >　{{ names[order.product] }} × {{ order.quantity }}
+        <p class="text-xs text-gray-500">可以先只存商家单号。回执供核对，确认付款和交付后才记账、入库。</p>
+      </div>
+      <input
+        v-if="order.currency === 'CNY'"
+        class="input col-span-2"
+        aria-label="粘贴订单摘要"
+        placeholder="在这里粘贴一笔订单摘要，自动填入可识别的字段"
+        readonly
+        @paste.prevent="paste"
+      />
+      <p v-if="parsed" class="col-span-2 text-xs text-primary-600">{{ parsed }}</p>
+      <label
+        >商家订单号<input
+          v-model.trim="form.merchant_order"
+          class="input"
+          required
+          maxlength="128"
+          :readonly="!!order.merchant_order"
+      /></label>
+      <label
+        >回执中的付款状态<select v-model="form.payment_state" class="input">
+          <option v-for="(text, key) in paymentLabels" :key="key" :value="key">{{ text }}</option>
+        </select></label
+      >
+      <label
+        >实付（{{ order.currency }}）<input
+          v-model.trim="form.amount"
+          class="input"
+          inputmode="decimal"
+          placeholder="未确认可留空"
+      /></label>
+      <label
+        >实际支付方式<select v-model="form.method" class="input">
+          <option value="">未确认</option>
+          <option v-for="m in ['wechat', 'alipay', 'other']" :key="m" :value="m">{{ names[m] }}</option>
+        </select></label
+      >
+      <label>付款交易号<input v-model.trim="form.transaction_no" class="input" maxlength="128" /></label>
+      <label>付款时间<input v-model="form.paid_at" class="input" type="datetime-local" step="1" /></label>
+      <label>成交数量<input v-model="form.quantity" class="input" type="number" min="1" max="10000" /></label>
+      <label v-if="order.product !== 'fee'"
+        >累计已交付<input
+          v-model="form.delivered"
+          class="input"
+          type="number"
+          min="0"
+          :max="form.quantity || order.quantity"
+      /></label>
+      <p v-if="error" class="col-span-2 text-rose-600" role="alert">{{ error }}</p>
+      <details v-if="history.length" class="col-span-2 text-xs text-gray-500">
+        <summary class="cursor-pointer">已存回执 · {{ history.length }} 条</summary>
+        <p v-for="r in history" :key="r.id" class="mt-2">
+          {{ dateTime(r.recorded_at) }} · {{ paymentLabels[r.payment_state] }} ·
+          {{ money(r.amount, r.currency) }} · 交付 {{ r.delivered ?? '—' }}/{{ r.quantity ?? '—' }} ·
+          {{ r.transaction_no || '暂无交易号' }}
+        </p>
+      </details>
+      <div class="col-span-2 mt-2 flex justify-end gap-2">
+        <button type="button" class="btn btn-secondary" :disabled="saving" @click="close">返回</button>
+        <button class="btn btn-primary" :disabled="saving">保存回执</button>
+      </div>
+    </form>
+  </BaseDialog>
+</template>
+
+<script setup lang="ts">
+import { reactive, ref } from 'vue'
+import BaseDialog from '@/components/common/BaseDialog.vue'
+import { bookAPI, dateTime, minor, money, names, type Order, type Receipt } from '@/api/purchaseBook'
+import { localTime, paymentLabels, readReceipt, type ReceiptFields } from './receipt'
+const props = defineProps<{ order: Order; history: Receipt[] }>()
+const emit = defineEmits<{ close: []; saved: [id: number] }>()
+const latest = props.history[0]
+const order = props.order
+const form = reactive<ReceiptFields>({
+  merchant_order: order.merchant_order || '',
+  transaction_no: latest?.transaction_no || '',
+  payment_state: latest?.payment_state || (order.paid_at ? 'paid' : 'unknown'),
+  method: latest?.method || (order.paid_at ? order.method : ''),
+  amount:
+    latest?.amount != null
+      ? (latest.amount / 100).toFixed(2)
+      : order.paid != null
+        ? (order.paid / 100).toFixed(2)
+        : '',
+  quantity: String(latest?.quantity ?? (order.paid_at ? order.quantity : '')),
+  delivered: String(latest?.delivered ?? ''),
+  paid_at: latest?.paid_at || order.paid_at ? localTime(latest?.paid_at || order.paid_at) : ''
+})
+const error = ref(''),
+  parsed = ref(''),
+  saving = ref(false)
+const request = crypto.randomUUID()
+function close() {
+  if (!saving.value) emit('close')
+}
+function paste(event: ClipboardEvent) {
+  error.value = parsed.value = ''
+  try {
+    const fields = readReceipt(event.clipboardData?.getData('text/plain') || '')
+    if (form.merchant_order && fields.merchant_order && form.merchant_order !== fields.merchant_order)
+      throw new Error('商家单号不一致，请核对当前批次')
+    if (form.transaction_no && fields.transaction_no && form.transaction_no !== fields.transaction_no)
+      throw new Error('付款交易号不一致，请核对原单')
+    Object.assign(form, fields)
+    parsed.value = '已识别 ' + Object.keys(fields).length + ' 项，请核对。粘贴的原文不会上传。'
+  } catch (e) {
+    error.value = (e as Error).message
+  }
+}
+async function save() {
+  if (saving.value) return
+  saving.value = true
+  error.value = ''
+  try {
+    const id = await bookAPI.save(
+      'receipt',
+      {
+        order_id: order.id,
+        platform: order.platform,
+        currency: order.currency,
+        previous: latest?.id,
+        merchant_order: form.merchant_order,
+        payment_state: form.payment_state,
+        method: form.method || undefined,
+        transaction_no: form.transaction_no || undefined,
+        amount: form.amount ? minor(form.amount) : undefined,
+        quantity: form.quantity === '' ? undefined : Number(form.quantity),
+        delivered: form.delivered === '' ? undefined : Number(form.delivered),
+        paid_at: form.paid_at ? new Date(form.paid_at).toISOString() : undefined
+      },
+      request
+    )
+    emit('saved', id)
+  } catch (e) {
+    error.value = (e as Error).message
+  } finally {
+    saving.value = false
+  }
+}
+</script>
+
+<style scoped>
+.receipt label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+</style>
