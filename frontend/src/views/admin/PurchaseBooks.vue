@@ -346,7 +346,13 @@
                 <td>
                   {{ names[s.product] }}<small>{{ s.label || '—' }}</small>
                 </td>
-                <td>{{ s.state === 'pending' ? '待交付' : names[s.state] }}</td>
+                <td>
+                  {{ s.state === 'pending' ? '待交付' : names[s.state] }}
+                  <small v-if="s.product === 'phone' && fullyRefunded.has(s.order_id)">整单已退款</small>
+                  <small v-if="chargeJobs.has(s.id) && !s.account_id">
+                    {{ chargeJobs.get(s.id)?.status === 'skipped' ? '未关联账号' : '等待原任务完成' }}
+                  </small>
+                </td>
                 <td>
                   {{ dateTime(s.delivered_at)
                   }}<small>{{
@@ -364,8 +370,9 @@
                   ><small v-if="s.used_at">{{ dateTime(s.used_at) }}</small>
                 </td>
                 <td class="space-x-3">
-                  <button v-if="s.state === 'used'" @click="edit = { action: 'rebind', stock: s }">
-                    更正归属
+                  <button v-if="s.state === 'used' && !s.void_at && (s.account_id || chargeJobs.get(s.id)?.status === 'skipped')"
+                    @click="edit = { action: 'rebind', stock: s }">
+                    {{ s.account_id ? '更正归属' : '补记归属' }}
                   </button>
                   <template v-if="s.state === 'ready'">
                     <template v-if="s.product === 'account'"
@@ -416,6 +423,8 @@
                 <td>
                   <div v-for="h in holds(j.id)" :key="h.id" class="space-x-2">
                     <span>#{{ h.unit_id }} · {{ names[h.state] }}</span>
+                    <span v-if="orderCredited(h)" class="text-xs text-gray-500">整单已退款</span>
+                    <span v-else-if="h.state === 'uncertain' && unit(h.unit_id)?.state === 'expired'">权益已过期</span>
                     <template v-if="h.state === 'reserved' || h.state === 'uncertain'">
                       <button @click="edit = { action: 'spent_phone', job: j, hold: h }">已消耗</button>
                       <button @click="edit = { action: 'release_phone', job: j, hold: h }">未扣费</button>
@@ -637,8 +646,14 @@ function byId<T>(rows: T[], key: (row: T) => number) {
 const reviewsByHold = computed(() => byId(books.value?.phone_reviews ?? [], r => r.hold_id))
 const holdById = computed(() => new Map(books.value?.holds.map(h => [h.id, h])))
 const phoneRefunds = computed(() => byId(books.value?.cash.filter(c => c.refund_hold_id) ?? [], c => c.refund_hold_id!))
+const fullyRefunded = computed(() => new Set(books.value?.orders.filter(o => o.status === 'refunded').map(o => o.id)))
+const orderCredited = (h: Hold) => fullyRefunded.value.has(unit(h.unit_id)?.order_id ?? 0)
+const chargeJobs = computed(() => {
+  const jobsById = new Map(books.value?.jobs.map(j => [j.id, j]))
+  return new Map(books.value?.holds.filter(h => h.state === 'used').map(h => [h.unit_id, jobsById.get(h.job_id)]))
+})
 const pendingDelivery = (h: Hold) => h.state === 'used' && reviewsByHold.value.get(h.id)?.[0].delivery !== 'received' &&
-  !(phoneRefunds.value.has(h.id) && unit(h.unit_id)?.cost === 0)
+  !orderCredited(h) && !(phoneRefunds.value.has(h.id) && unit(h.unit_id)?.cost === 0)
 const receiptsByOrder = computed(() => byId(books.value?.receipts ?? [], (r) => r.order_id))
 const holdsByJob = computed(() => byId(books.value?.holds ?? [], (h) => h.job_id))
 const cashById = computed(() => new Map(books.value?.cash.map(c => [c.id, c])))

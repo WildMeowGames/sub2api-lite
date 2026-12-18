@@ -241,9 +241,9 @@
         任务 #{{ job?.id }} · 权益 #{{ edit.hold.unit_id }}。
         {{
           action === 'spent_phone'
-            ? '已确认扣费？记录后将计入本次任务成本。'
+            ? job?.status === 'skipped' ? '原任务已跳过。扣费保留在原任务下，可以稍后从库存补记归属。' : '确认已扣费后，消耗只计入本次任务。'
             : action === 'release_phone'
-              ? '已确认未扣费？释放后这份权益可供其他任务使用。'
+              ? '确认未扣费后释放预留。已过期或作废的权益不会重新入库。'
               : action === 'review_phone'
                 ? '已扣费。本次只补记交付情况，保留原记录，库存和费用不变。'
                 : '结果未知期间保留占用，跳过或完成任务后仍需核对。'
@@ -252,14 +252,17 @@
       <template v-if="edit.hold && action !== 'refund'">
         <label>实际交付<select v-model="deliveryResult" class="input">
           <option v-for="(value, key) in phoneDelivery" :key="key" :value="key"
-            :disabled="action === 'review_phone' && (lastReview?.delivery === 'received' ? key !== 'received' : key === 'unknown' && lastReview?.delivery !== 'unknown')">{{ value }}</option>
+            :disabled="lastReview?.delivery === 'received' ? key !== 'received' : key === 'unknown' && !!lastReview && lastReview.delivery !== 'unknown'">{{ value }}</option>
         </select></label>
         <label>核对原因<select v-model="reviewReason" class="input">
           <option v-for="(value, key) in phoneReason" :key="key" :value="key">{{ value }}</option>
         </select></label>
         <label>单次服务流水号（选填）<input v-model.trim="serviceRef" class="input" maxlength="128"
           :readonly="action === 'review_phone' && !!lastReview?.service_ref" placeholder="服务方流水号，非验证码" /></label>
-        <label>结果发生时间<input v-model="observedAt" type="datetime-local" step="1" class="input" /></label>
+        <label>{{ action === 'spent_phone' ? '扣费发生时间' : '结果发生时间' }}<input v-model="observedAt" type="datetime-local" step="1" class="input" /></label>
+        <p v-if="action === 'spent_phone' && edit.hold.state === 'uncertain'" class="col-span-2 text-xs text-gray-500">
+          按服务流水填写实际扣费时间，可以早于上次核对。留空时按本次登记时间记录。
+        </p>
         <p v-if="action === 'spent_phone' && ['missing', 'expired'].includes(deliveryResult)"
           class="col-span-2 text-xs text-amber-600">将登记已扣费，交付异常单独保留，便于向服务方核对。</p>
       </template>

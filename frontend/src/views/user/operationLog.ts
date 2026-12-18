@@ -74,6 +74,7 @@ export const fieldLabels: Record<string, string> = {
   email: '邮箱', service_ref: '服务流水号', unit_label: '库存标识',
   observed_at: '结果发生时间', elapsed_ms: '核对用时 (ms)', billing: '扣费状态', delivery_result: '实际交付', review_id: '核对编号',
   previous_review: '上次核对编号', previous_delivery: '上次交付状态',
+  job_status: '原授权任务状态', void_at: '作废时间', expires_at: '到期时间',
   checkout_id: '结算记录编号',
   remaining_minor: '该份剩余成本（最小货币单位）',
   changed: '与原计划有差异', planned_minor: '原计划金额（最小货币单位）', quoted_minor: '复核金额（最小货币单位）', currency: '币种',
@@ -97,13 +98,13 @@ export function displayValue(key: string, value: string | number | string[], ste
     if (step === 'checkout_state' && value === 'paid') return '已核对付款'
     if (step === 'checkout_state' && value === 'unconfirmed') return '结算待核对'
   }
-  if (key === 'observed_at') return new Date(String(value)).toLocaleString('sv-SE')
+  if (['observed_at', 'void_at', 'expires_at'].includes(key)) return new Date(String(value)).toLocaleString('sv-SE')
   if (key === 'delivery_result' || key === 'previous_delivery') return phoneDelivery[String(value) as keyof typeof phoneDelivery] || String(value)
   if (key === 'billing') return ({ used: '已扣费', released: '未扣费', uncertain: '扣费待核对' } as Record<string, string>)[String(value)] || String(value)
   if (key === 'action') return labels[String(value)] || String(value)
   if (key === 'recognized' && Array.isArray(value)) return value.map(v => v === 'amount' ? '实付' : fieldLabels[v] || v).join('、')
   if (Array.isArray(value)) return value.map(v => labels[v] || v).join('、')
-  if (!['source', 'before', 'after', 'method', 'origin'].includes(key)) return String(value)
+  if (!['source', 'before', 'after', 'method', 'origin', 'job_status'].includes(key)) return String(value)
   return labels[value] || String(value)
 }
 
