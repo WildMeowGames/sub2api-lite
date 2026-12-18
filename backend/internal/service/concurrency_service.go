@@ -379,7 +379,12 @@ func (s *ConcurrencyService) AcquireAccountSlot(ctx context.Context, accountID i
 			}
 			return &AcquireResult{Acquired: id != 0, ReleaseFunc: release}, nil
 		}
-		return &AcquireResult{Acquired: true, ReleaseFunc: func() {}}, nil
+		release := func() {}
+		if meter := s.loadMeter.Load(); meter != nil {
+			meter.change(accountID, 1)
+			release = sync.OnceFunc(func() { meter.change(accountID, -1) })
+		}
+		return &AcquireResult{Acquired: true, ReleaseFunc: release}, nil
 	}
 	requestID := generateRequestID()
 	acquired, err := s.cache.AcquireAccountSlot(ctx, accountID, maxConcurrency, requestID)

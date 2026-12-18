@@ -18,6 +18,8 @@ type AccountLoadMinute struct {
 	Starts int           `json:"starts"`
 	BusyMS int64         `json:"busy_ms"`
 	Levels map[int]int64 `json:"levels_ms"`
+	// Compare generation after I/O to keep changes made while the write was in flight.
+	generation, saved uint64
 }
 
 type loadWriter interface {
@@ -49,6 +51,7 @@ func (m *accountLoadMeter) bucket(id int64, t time.Time) *AccountLoadMinute {
 		b = &AccountLoadMinute{ID: id, Minute: k.minute, Levels: make(map[int]int64)}
 		m.pending[k] = b
 	}
+	b.generation++
 	return b
 }
 func (m *accountLoadMeter) advance(id int64, g loadGauge, t time.Time) {
@@ -104,6 +107,12 @@ func (m *accountLoadMeter) flush(w loadWriter) {
 	}
 	records := make([]AccountLoadMinute, 0, len(m.pending))
 	for key, b := range m.pending {
+		if b.saved == b.generation {
+			if key.minute.Before(now.Truncate(time.Minute)) {
+				delete(m.pending, key)
+			}
+			continue
+		}
 		if key.minute.Before(now.Add(-time.Hour)) {
 			delete(m.pending, key)
 			continue
@@ -125,8 +134,14 @@ func (m *accountLoadMeter) flush(w loadWriter) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, r := range records {
+		key := loadKey{r.ID, r.Minute}
+		b := m.pending[key]
+		if b == nil || b.generation != r.generation {
+			continue
+		}
+		b.saved = r.generation
 		if r.Minute.Before(now.Truncate(time.Minute)) {
-			delete(m.pending, loadKey{r.ID, r.Minute})
+			delete(m.pending, key)
 		}
 	}
 }

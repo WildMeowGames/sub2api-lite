@@ -18,6 +18,8 @@ func (r *accountRepository) SaveAccountLoad(ctx context.Context, started time.Ti
  AS v(account_id bigint,minute timestamptz,peak integer,starts integer,busy_ms bigint,levels_ms jsonb)
  ON CONFLICT(account_id,minute,started_at) DO UPDATE SET peak=excluded.peak,starts=excluded.starts,
  busy_ms=excluded.busy_ms,levels_ms=excluded.levels_ms
- WHERE lite_account_load.busy_ms<=excluded.busy_ms AND lite_account_load.starts<=excluded.starts`, started, string(raw))
+ WHERE lite_account_load.busy_ms<=excluded.busy_ms AND lite_account_load.starts<=excluded.starts
+ AND (lite_account_load.busy_ms,lite_account_load.starts,lite_account_load.peak,lite_account_load.levels_ms)
+ IS DISTINCT FROM (excluded.busy_ms,excluded.starts,excluded.peak,excluded.levels_ms)`, started, string(raw))
 	return err
 }
