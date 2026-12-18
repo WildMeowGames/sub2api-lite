@@ -1,12 +1,12 @@
 <template>
   <BaseDialog
     :show="show"
-    :title="jobId ? '本人授权 · 任务 #' + jobId : t('admin.accounts.createAccount')"
+    :title="jobId ? '登录账号 · ' + (queuePosition || 1) + ' / ' + (queueTotal || 1) : t('admin.accounts.createAccount')"
     width="wide"
     @close="handleClose"
   >
     <!-- Step Indicator for OAuth accounts -->
-    <div v-if="isOAuthFlow" class="mb-6 flex items-center justify-center">
+    <div v-if="isOAuthFlow && !jobId" class="mb-6 flex items-center justify-center">
       <div class="flex items-center space-x-4">
         <div class="flex items-center">
           <div
@@ -67,10 +67,7 @@
         <p class="input-hint">{{ t('admin.accounts.notesHint') }}</p>
       </div>
 
-      <p v-if="jobId" class="rounded-lg bg-gray-50 px-3 py-2 text-sm text-gray-600 dark:bg-dark-700 dark:text-gray-300">
-        授权通过后，账号与预留库存一起保存。已有账号请返回任务选择「关联已有」。
-      </p>
-      <div v-else>
+      <div>
         <label class="input-label">{{ t('admin.accounts.accountType') }}</label>
         <div class="mt-2 grid grid-cols-2 gap-3" data-tour="account-form-type">
           <button
@@ -1446,12 +1443,22 @@
 
     <!-- Step 2: OAuth Authorization -->
     <div v-else class="space-y-5">
+      <div v-if="jobId" class="space-y-3">
+        <label class="flex items-center gap-3 text-sm"><span class="shrink-0">账号名称</span>
+          <input v-model.trim="form.name" class="input" :disabled="savingLogin" maxlength="100" />
+        </label>
+        <div class="flex items-center justify-between gap-4 text-sm">
+          <span class="break-all">{{ inventoryEmail || '请核对当前登录身份' }}</span>
+          <a v-if="currentAuthUrl && !savingLogin" class="btn btn-primary shrink-0" :href="currentAuthUrl"
+            target="_blank" rel="noopener noreferrer">打开授权页 ↗</a>
+        </div>
+      </div>
       <OAuthAuthorizationFlow
         ref="oauthFlowRef"
         add-method="oauth"
         :auth-url="currentAuthUrl"
         :session-id="currentSessionId"
-        :loading="currentOAuthLoading"
+        :loading="currentOAuthLoading || savingLogin"
         :error="currentOAuthError"
         :show-help="false"
         :show-proxy-warning="false"
@@ -1519,7 +1526,8 @@
         </button>
       </div>
       <div v-else class="flex justify-between gap-3">
-        <button type="button" class="btn btn-secondary" @click="goBackToBasicInfo">
+        <button v-if="jobId" type="button" class="btn btn-secondary" :disabled="savingLogin" @click="emit('later')">稍后处理</button>
+        <button v-else type="button" class="btn btn-secondary" @click="goBackToBasicInfo">
           {{ t('common.back') }}
         </button>
         <button
@@ -1561,7 +1569,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch } from 'vue'
+import { ref, reactive, computed, watch, onMounted } from 'vue'
+import { lookupWrite, dismissWrite } from '@/api/writeRecovery'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 
@@ -1666,6 +1675,9 @@ const apiKeyValuePlaceholder = 'sk-proj-...'
 
 interface Props {
   jobId?: number
+  queuePosition?: number
+  queueTotal?: number
+  inventoryEmail?: string
   initialName?: string
   show: boolean
 }
@@ -1674,6 +1686,7 @@ const props = defineProps<Props>()
 const emit = defineEmits<{
   close: []
   created: [id?: number]
+  later: []
 }>()
 
 const appStore = useAppStore()
@@ -1705,7 +1718,8 @@ interface TempUnschedRuleForm {
 }
 
 // State
-const step = ref(1)
+const step = ref(props.jobId ? 2 : 1)
+const savingLogin = ref(false)
 const submitting = ref(false)
 const accountCategory = ref<'oauth-based' | 'apikey'>('oauth-based')
 const apiKeyBaseUrl = ref<string>(apiKeyBaseUrlPlaceholder)
@@ -1997,7 +2011,7 @@ const expiresAtInput = computed({
 
 const canExchangeCode = computed(() => {
   const authCode = oauthFlowRef.value?.authCode || ''
-  return authCode.trim() && openaiOAuth.sessionId.value && !openaiOAuth.loading.value
+  return !!form.name.trim() && authCode.trim() && openaiOAuth.sessionId.value && !openaiOAuth.loading.value && !savingLogin.value
 })
 
 watch(() => props.show, (show) => {
@@ -2295,7 +2309,7 @@ const resetForm = () => {
 }
 
 const handleClose = () => {
-  emit('close')
+  if (!savingLogin.value) emit('close')
 }
 
 const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknown> | undefined => {
@@ -2533,13 +2547,17 @@ const goBackToBasicInfo = () => {
 }
 
 const handleGenerateUrl = () => openaiOAuth.generateAuthUrl(form.proxy_id)
+onMounted(() => {
+  if (props.jobId && props.show) void handleGenerateUrl()
+})
 
 const formatDateTimeLocal = formatDateTimeLocalInput
 const parseDateTimeLocal = parseDateTimeLocalInput
 
 const handleOpenAIExchange = async (authCode: string) => {
   const oauthClient = openaiOAuth
-  if (!authCode.trim() || !oauthClient.sessionId.value) return
+  if (savingLogin.value || !form.name.trim() || !authCode.trim() || !oauthClient.sessionId.value) return
+  savingLogin.value = true
 
   oauthClient.loading.value = true
   oauthClient.error.value = ''
@@ -2559,6 +2577,10 @@ const handleOpenAIExchange = async (authCode: string) => {
       form.proxy_id
     )
     if (!tokenInfo) return
+    if (props.inventoryEmail && tokenInfo.email?.trim().toLowerCase() !== props.inventoryEmail.trim().toLowerCase()) {
+      oauthClient.error.value = '授权邮箱与库存不符，未创建账号。请重新生成链接并核对登录身份。'
+      return
+    }
 
     const credentials = oauthClient.buildCredentials(tokenInfo)
     const oauthExtra = oauthClient.buildExtraInfo(tokenInfo) as Record<string, unknown> | undefined
@@ -2602,13 +2624,26 @@ const handleOpenAIExchange = async (authCode: string) => {
       appStore.showSuccess(props.jobId ? '账号已创建并关联库存' : t('admin.accounts.accountCreated'))
       emit('created', account.id)
     }
-    handleClose()
+    emit('close')
   } catch (error: any) {
-    oauthClient.error.value = props.jobId && (error.status === 0 || error.status >= 500)
-      ? '未确认保存结果，请先回到授权任务核对进度。任务已完成时无需再次授权。'
+    const uncertain = props.jobId && (!error.status || error.status === 408 || error.status >= 500)
+    if (uncertain) {
+      const trace = oauthClient.traceContext().id
+      const result = await lookupWrite({ trace, action: 'create_account', job: props.jobId, at: new Date().toISOString() }).catch(() => null)
+      if (result?.committed && result.account_id) {
+        dismissWrite(trace)
+        appStore.showSuccess('已核实账号创建成功并关联库存')
+        emit('created', result.account_id)
+        emit('close')
+        return
+      }
+    }
+    oauthClient.error.value = uncertain
+      ? '未确认保存结果，请先回到登录任务核对进度。任务已完成时无需再次授权。'
       : error.message || error.response?.data?.detail || t('admin.accounts.oauth.authFailed')
     appStore.showError(oauthClient.error.value)
   } finally {
+    savingLogin.value = false
     oauthClient.loading.value = false
   }
 }

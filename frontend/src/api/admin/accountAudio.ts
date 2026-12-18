@@ -17,8 +17,20 @@ export interface AudioCheck {
   automatic: boolean
 }
 
+export interface DeletionSnapshot {
+  confirmed_at: string
+  source: 'login' | 'renew'
+  five_used?: number
+  seven_used?: number
+  five_at?: string
+  seven_at?: string
+  five_reset?: string
+  seven_reset?: string
+}
+
 export interface AccountOverview {
-  category: 'available' | 'paused' | 'exhausted_5h' | 'exhausted_7d' | 'restricted' | 'abnormal' | 'unconfirmed'
+  category: 'available' | 'paused' | 'exhausted_5h' | 'exhausted_7d' | 'restricted' | 'abnormal' | 'deleted' | 'unconfirmed'
+  deletion?: DeletionSnapshot
   five_full: boolean
   seven_full: boolean
   schedulable: boolean
@@ -29,6 +41,14 @@ export interface AccountOverview {
   audio?: AudioCheck
   disabled_at?: string
   disable_reason?: 'manual' | 'degraded'
+}
+
+export interface DeletedInventory {
+  id: number
+  order_id: number
+  name: string
+  email: string
+  confirmed_at: string
 }
 
 export type OverviewRows = Record<number, AccountOverview>
@@ -46,6 +66,11 @@ export const accountAudio = {
   },
   async save(enabled: boolean, interval_minutes: number) {
     return (await apiClient.put<AudioSettings>(base + '/audio-settings', { enabled, interval_minutes })).data
+  },
+  async overviewWithDeletedStock(filters: { search?: string }) {
+    return (await apiClient.get<{ rows: OverviewRows; deleted_stock: DeletedInventory[] }>(base + '/overview', {
+      params: { ...filters, include_deleted_stock: 1 }
+    })).data
   },
   async overview(filters: { search?: string }) {
     return (await apiClient.get<OverviewRows>(base + '/overview', { params: filters })).data

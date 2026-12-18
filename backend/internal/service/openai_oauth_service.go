@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -167,6 +168,11 @@ func (s *OpenAIOAuthService) ExchangeCode(ctx context.Context, input *OpenAIExch
 	// Exchange code for token
 	tokenResp, err := s.oauthClient.ExchangeCode(ctx, input.Code, session.CodeVerifier, redirectURI, proxyURL, clientID)
 	if err != nil {
+		var deleted *OAuthDeletion
+		if errors.As(err, &deleted) {
+			deleted.Started = session.CreatedAt
+			s.sessionStore.Delete(input.SessionID)
+		}
 		return nil, err
 	}
 

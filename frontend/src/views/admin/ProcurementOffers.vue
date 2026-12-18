@@ -78,7 +78,7 @@
           </button>
         </header>
         <RouterLink v-if="summary.has(shop.id)" class="mt-1 block text-xs text-primary-600 hover:underline dark:text-primary-400"
-          :to="{path:'/admin/procurement',query:{view:'stock',merchant:summary.get(shop.id)?.id}}">
+          :to="{path:'/admin/procurement',query:{view:'orders',merchant:summary.get(shop.id)?.id}}">
           已购 {{ summary.get(shop.id)?.paid }} · {{ product === 'chatgpt-plus' ? '已启用' : '已消耗' }} {{ summary.get(shop.id)?.used }}
           <template v-if="product === 'chatgpt-plus'"> · 曾降智 {{ summary.get(shop.id)?.bad }} · 已移除 {{ summary.get(shop.id)?.removed }}</template>
         </RouterLink>
@@ -106,7 +106,7 @@
               class="btn btn-secondary btn-sm flex-1 justify-center">
               前往商品页 <Icon name="externalLink" size="xs" />
             </a>
-            <button type="button" class="btn btn-primary btn-sm flex-1" :disabled="waiting"
+            <button type="button" class="btn btn-primary btn-sm flex-1"
               @click="emit('register', offer)">登记采购</button>
           </div>
           <footer class="mt-2.5 flex items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
@@ -149,7 +149,6 @@ const emit = defineEmits<{ register: [offer: ProcurementOffer] }>()
 const props = defineProps<{
   product: ProcurementProduct
   sourceUrl: string
-  waiting?: boolean
 }>()
 const { t } = useI18n()
 const search = ref('')

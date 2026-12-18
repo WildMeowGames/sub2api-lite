@@ -82,6 +82,10 @@
                           {{ t('admin.accounts.dataActions') }}
                         </div>
                       </div>
+                      <button class="account-tools-menu-item" @click="showAccountToolsDropdown = false; showRemoved = true">
+                        <span class="account-tools-menu-icon bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300"><Icon name="trash" size="sm" /></span>
+                        {{ zh ? '移除记录' : 'Removed accounts' }}
+                      </button>
                       <button class="account-tools-menu-item" @click="openImportData">
                         <span class="account-tools-menu-icon bg-emerald-50 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300">
                           <Icon name="upload" size="sm" />
@@ -152,7 +156,7 @@
               :class="params.status === key ? 'bg-white text-primary-700 shadow-sm ring-1 ring-primary-200 dark:bg-dark-700 dark:text-primary-300 dark:ring-primary-800' : 'hover:bg-white/70 dark:hover:bg-dark-700'"
               @click="selectCategory(key)">
               {{ zh ? cn : en }}
-              <span v-if="overviewReady" class="tabular-nums opacity-75">{{ counts[key] || 0 }}</span>
+              <span v-if="overviewReady" class="tabular-nums opacity-75">{{ (counts[key] || 0) + (key === 'deleted' ? matchingDeletedStock.length : 0) }}</span>
             </button>
           </div>
           <div class="ml-auto flex items-center gap-1">
@@ -182,6 +186,16 @@
           @select-all-results="handleSelectAllResults"
           @toggle-schedulable="handleBulkToggleSchedulable"
         />
+        <div v-if="showDeletedStock" class="account-grid">
+          <article v-for="row in matchingDeletedStock" :key="row.id" class="card space-y-2 p-4 text-sm">
+            <div class="flex items-center justify-between gap-2">
+              <strong class="truncate">{{ row.name }}</strong>
+              <a class="shrink-0 text-xs text-primary-600" :href="'/admin/procurement?view=stock&order=' + row.order_id">采购 #{{ row.order_id }}</a>
+            </div>
+            <p class="truncate text-xs text-gray-500">{{ row.email }}</p>
+            <DeletionSnapshot :snapshot="{ confirmed_at: row.confirmed_at, source: 'login' }" />
+          </article>
+        </div>
         <div v-if="accounts.length" class="account-grid" :aria-busy="loading" :inert="loading">
           <AccountCard v-for="row in accounts" :key="row.id" :account="row" :selected="isSelected(row.id)"
             :overview="overview[row.id]" :audio-busy="audioBusy.has(row.id)" @audio="testOne(row.id)" @review="review = row"
@@ -190,12 +204,12 @@
             :usage-error="usageBatchErrorByAccountId[row.id]" :usage-loading="!!usageBatchLoadingByAccountId[row.id]"
             @quota-checked="refreshOverview(true)" @query="queueBatchedUsage(row, { force: true })" @updated="handleAccountUpdated" @error="appStore.showError($event)"
             @select="toggleSel(row.id)" @schedule="handleToggleSchedulable(row)" @edit="handleEdit(row)"
-            @delete="handleDelete(row)" @more="openMenu(row, $event)" @stats="handleViewStats(row)" @details="detailId = row.id" />
+            @delete="handleDelete(row)" @more="openMenu(row, $event)" @stats="handleViewStats(row)" @details="overview[row.id]?.deletion ? review = row : detailId = row.id" />
         </div>
         <div v-else-if="loading" class="account-grid" aria-busy="true">
           <div v-for="n in 8" :key="n" :class="compactCards ? 'h-40' : 'h-64'" class="animate-pulse rounded-xl bg-gray-100 dark:bg-dark-800"></div>
         </div>
-        <div v-else class="card flex flex-col items-center gap-3 px-4 py-16 text-center">
+        <div v-else-if="!showDeletedStock" class="card flex flex-col items-center gap-3 px-4 py-16 text-center">
           <Icon name="users" size="lg" class="text-primary-500" />
           <h2 class="font-medium text-gray-900 dark:text-white">{{ filtered ? (zh ? '没有匹配的账号' : 'No matching accounts') : (zh ? '添加第一个 OpenAI 账号' : 'Add your first OpenAI account') }}</h2>
           <div v-if="!filtered" class="flex items-center gap-3">
@@ -203,6 +217,7 @@
             <button class="btn btn-primary" @click="showCreate = true">{{ t('admin.accounts.createAccount') }}</button>
           </div>
         </div>
+        <RemovedAccounts v-if="showRemoved" @close="showRemoved = false" />
         <AccountReview v-if="review" :account="review" @close="review = null" />
         <BaseDialog :show="!!detail" :title="detail?.name || ''" @close="detailId = null">
           <div v-if="detail" class="space-y-4 text-sm text-gray-700 dark:text-gray-200">
@@ -272,6 +287,8 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import TrainingSharingDialog from '@/components/admin/account/TrainingSharingDialog.vue'
 import { canSetTraining, trainingStatusKey } from '@/utils/trainingSharing'
 import AccountCard from '@/components/account/AccountCard.vue'
+import DeletionSnapshot from '@/components/account/DeletionSnapshot.vue'
+import RemovedAccounts from '@/components/account/RemovedAccounts.vue'
 import AccountReview from '@/components/account/AccountReview.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
@@ -293,7 +310,7 @@ import Icon from '@/components/icons/Icon.vue'
 import ErrorPassthroughRulesModal from '@/components/admin/ErrorPassthroughRulesModal.vue'
 import TLSFingerprintProfilesModal from '@/components/admin/TLSFingerprintProfilesModal.vue'
 import { overviewCategories, categoryCounts, matchesCategory } from '@/utils/accountOverview'
-import { accountAudio, type OverviewRows, type RefreshSettings } from '@/api/admin/accountAudio'
+import { accountAudio, type OverviewRows, type DeletedInventory, type RefreshSettings } from '@/api/admin/accountAudio'
 import { nameMatcher } from '@/utils/nameSearch'
 import { fetchAllAccountIds } from '@/utils/accountSelection'
 import { buildAccountUsageRefreshKey } from '@/utils/accountUsageRefresh'
@@ -380,6 +397,7 @@ const menu = reactive<{show:boolean, acc:Account|null, anchorRect:DOMRect|null}>
 const exportingData = ref(false)
 
 // Account tools dropdown
+const showRemoved = ref(false)
 const showAccountToolsDropdown = ref(false)
 const accountToolsDropdownRef = ref<HTMLElement | null>(null)
 const accountToolsTriggerRef = ref<HTMLElement | null>(null)
@@ -740,6 +758,12 @@ const clearSelection = () => {
 
 const detail = computed(() => accounts.value.find(a => a.id === detailId.value))
 const overview = ref<OverviewRows>({})
+const deletedStock = ref<DeletedInventory[]>([])
+const matchingDeletedStock = computed(() => {
+  const match = nameMatcher(params.search || '')
+  return deletedStock.value.filter(s => match(s.name, s.email))
+})
+const showDeletedStock = computed(() => params.status === 'deleted' && pagination.page === 1 && matchingDeletedStock.value.length > 0)
 const overviewReady = ref(false)
 const counts = computed(() => categoryCounts(overview.value))
 // Keep the selected filter visible if the final restriction ends mid-search.
@@ -766,8 +790,9 @@ const canBatchTest = computed(() => !overviewReady.value ||
 async function refreshOverview(reconcile = false) {
   const version = ++overviewVersion
   try {
-    const rows = await accountAudio.overview(overviewFilters())
+    const { rows, deleted_stock } = await accountAudio.overviewWithDeletedStock(overviewFilters())
     if (version !== overviewVersion || audioController.signal.aborted) return
+    deletedStock.value = deleted_stock
     overview.value = rows
     overviewReady.value = true
     if (!reconcile || loading.value) return
@@ -784,7 +809,7 @@ async function refreshOverview(reconcile = false) {
       }
     }
     // A 401 or a successful retry may change the account even on the All tab.
-    if (accounts.value.some(row => rows[row.id] && (rows[row.id].category === 'abnormal') !== (row.status === 'error'))) {
+    if (accounts.value.some(row => rows[row.id] && ['abnormal', 'deleted'].includes(rows[row.id].category) !== (row.status === 'error'))) {
       await load()
       return
     }

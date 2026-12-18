@@ -244,7 +244,11 @@ func (api *OAuthRefreshAPI) RefreshIfNeeded(
 	if freshAccount.ID != account.ID {
 		return nil, fmt.Errorf("%w: account identity mismatch", errOAuthRefreshAccountRereadFailed)
 	}
-	if !freshAccount.IsActive() {
+	// Only the background 401 recovery task can renew an account marked
+	// unavailable by the matching credential rejection. Recheck under the lock.
+	forced, recovering := executor.(liteForcedRenewal)
+	recovering = recovering && !requestPath && forced.NeedsRefresh(freshAccount, 0)
+	if !freshAccount.IsActive() && !recovering {
 		if requestPath {
 			return nil, fmt.Errorf("%w: account is not active", errOAuthRefreshAccountStateChanged)
 		}

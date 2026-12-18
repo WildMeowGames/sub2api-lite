@@ -51,7 +51,7 @@ func TestPurchaseManual(t *testing.T) {
 	require.Equal(t, "manual", manual["platform"])
 	require.Len(t, manual["sealed"], 1)
 	_, err = h.preparePurchase(map[string]any{"shop": "测试", "product": "fee", "quantity": 1, "amount": 100})
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "类别")
 	for _, bad := range []string{"", "a--b--c", "a----b----", "a----b----c----d", "a-----b----c", "发货格式是：a----b----c", line} {
 		require.False(t, validPurchaseLine("account", bad))
 	}

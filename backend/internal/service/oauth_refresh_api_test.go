@@ -1372,3 +1372,35 @@ func TestAntigravityProviderRefreshPolicy(t *testing.T) {
 	require.Equal(t, ProviderLockHeldUseExistingToken, p.OnLockHeld)
 	require.Equal(t, time.Duration(0), p.FailureTTL)
 }
+
+func TestLite401RefreshOnlyForRejectedIdentity(t *testing.T) {
+	account := &Account{ID: 8, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusError,
+		ErrorMessage: OpenAIAuthFailureMessage, Credentials: map[string]any{
+			"access_token": "rejected", "refresh_token": "demo", "chatgpt_account_id": "expected",
+		}}
+	repo := &refreshAPIAccountRepo{account: account}
+	api := NewOAuthRefreshAPI(repo, nil)
+	executor := &refreshAPIExecutorStub{needsRefresh: true, credentials: map[string]any{
+		"access_token": "fresh", "refresh_token": "rotated", "chatgpt_account_id": "expected",
+	}}
+	forced := liteForcedRenewal{executor, "rejected"}
+	ctx := context.Background()
+	_, err := api.RefreshIfNeeded(ctx, account, executor, 0)
+	require.NoError(t, err)
+	_, err = api.RefreshIfNeeded(withOAuthRefreshRequestPath(ctx), account, forced, 0)
+	require.Error(t, err)
+	account.ErrorMessage = UpstreamDeletedMessage
+	_, err = api.RefreshIfNeeded(ctx, account, forced, 0)
+	require.NoError(t, err)
+	require.Zero(t, executor.refreshCalls)
+	account.ErrorMessage = OpenAIAuthFailureMessage
+	result, err := api.RefreshIfNeeded(ctx, account, forced, 0)
+	require.NoError(t, err)
+	require.True(t, result.Refreshed)
+	require.Equal(t, StatusError, result.Account.Status)
+	require.Equal(t, "fresh", result.Account.GetOpenAIAccessToken())
+	_, err = api.RefreshIfNeeded(ctx, account, forced, 0)
+	require.NoError(t, err)
+	require.Equal(t, 1, executor.refreshCalls)
+	require.Equal(t, 1, repo.openAISuccessCASCalls)
+}

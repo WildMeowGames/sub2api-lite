@@ -5,7 +5,7 @@ DECLARE
  p jsonb := jsonb_build_object('shop','Demo','product','account','currency','CNY','source_id','local-test','title','Test',
    'quantity',2,'amount',101,'platform','manual','fingerprints',jsonb_build_array(repeat('a',64),repeat('b',64)),
    'sealed',jsonb_build_array('sealedA','sealedB'),'at','1999-01-01');
- a bigint; b bigint; c bigint; f bigint; pay bigint; pay_b bigint; uid bigint; j bigint; h bigint;
+ a bigint; b bigint; c bigint; pay bigint; pay_b bigint; uid bigint; j bigint; h bigint;
  req uuid:=gen_random_uuid(); trash uuid:=gen_random_uuid(); stale uuid; purge uuid:=gen_random_uuid();
  data jsonb; books jsonb; task jsonb;
 BEGIN
@@ -19,13 +19,17 @@ BEGIN
    PERFORM lite_record_purchase(gen_random_uuid(),p||'{"sealed":[],"fingerprints":[]}');
    RAISE EXCEPTION USING ERRCODE='XX000',MESSAGE='quantity-only entry allowed';
  EXCEPTION WHEN raise_exception THEN NULL; END;
- b:=lite_record_purchase(gen_random_uuid(),p||jsonb_build_object('product','phone','with_order',a,'expected_members',1,
+ b:=lite_record_purchase(gen_random_uuid(),p||jsonb_build_object('product','phone',
    'fingerprints',jsonb_build_array(repeat('c',64),repeat('d',64))));
  SELECT id INTO STRICT pay_b FROM lite_cash WHERE order_id=b;
- f:=lite_record_purchase(gen_random_uuid(),p||'{"product":"fee","quantity":1,"fingerprints":[],"sealed":[]}');
- PERFORM lite_buy('allocate',jsonb_build_object('order_id',f,'target',a,'amount',50));
+ BEGIN
+   PERFORM lite_record_purchase(gen_random_uuid(),p||'{"product":"fee","quantity":1,"fingerprints":[],"sealed":[]}');
+   RAISE EXCEPTION USING ERRCODE='XX000',MESSAGE='fee entry allowed';
+ EXCEPTION WHEN raise_exception THEN NULL; END;
+ UPDATE lite_units SET suggested_name='Inventory example',phone_verified=true WHERE id=uid;
  PERFORM lite_inventory('reserve',jsonb_build_object('order_id',a,'quantity',1,'unit_id',uid));
- SELECT id INTO STRICT j FROM lite_authorizations WHERE unit_id=uid;
+ SELECT id INTO STRICT j FROM lite_authorizations WHERE unit_id=uid AND proposed_name='Inventory example';
+ ASSERT (SELECT phone_verified FROM lite_stock WHERE id=uid);
  h:=lite_entitlement('hold_phone',jsonb_build_object('job_id',j,'unit_id',(SELECT id FROM lite_units WHERE order_id=b AND ordinal=1)));
  data:=jsonb_build_object('order_id',a);
  BEGIN
@@ -39,9 +43,9 @@ BEGIN
  ASSERT NOT EXISTS(SELECT FROM lite_stock WHERE order_id=a);
  ASSERT EXISTS(SELECT FROM lite_delivery_items WHERE unit_id=uid);
  ASSERT NOT (books->'delivery_units' ? uid::text);
- ASSERT jsonb_array_length(books->'deleted_orders')=1 AND jsonb_array_length(books->'orders')=2;
- ASSERT jsonb_array_length(books->'cash')=2 AND jsonb_array_length(books->'stock')=2;
- ASSERT books->'purchase_sets'='{}' AND books->'allocations'='[]' AND books->'jobs'='[]';
+ ASSERT jsonb_array_length(books->'deleted_orders')=1 AND jsonb_array_length(books->'orders')=1;
+ ASSERT jsonb_array_length(books->'cash')=1 AND jsonb_array_length(books->'stock')=2;
+ ASSERT NOT (books ?| ARRAY['purchase_sets','allocations']) AND books->'jobs'='[]';
  BEGIN
    PERFORM lite_inventory('reserve',jsonb_build_object('order_id',a,'quantity',1));
    RAISE EXCEPTION USING ERRCODE='XX000',MESSAGE='deleted order could be reserved';
@@ -56,12 +60,10 @@ BEGIN
  EXCEPTION WHEN raise_exception THEN NULL; END;
  ASSERT (SELECT amount=101 FROM lite_cash WHERE id=pay);
  ASSERT (SELECT status='waiting' FROM lite_authorizations WHERE id=j);
- c:=lite_record_purchase(gen_random_uuid(),p||jsonb_build_object('with_order',b,'expected_members',1,
+ c:=lite_record_purchase(gen_random_uuid(),p||jsonb_build_object(
     'fingerprints',jsonb_build_array(repeat('e',64),repeat('f',64))));
- ASSERT (lite_book_details()->'purchase_sets'->>c::text)::bigint=b;
  ASSERT lite_change_purchase(gen_random_uuid(),'restore_purchase',data||jsonb_build_object('deletion_id',trash))=a;
  ASSERT (SELECT id=uid AND state='reserved' FROM lite_stock WHERE order_id=a AND ordinal=1);
- ASSERT (lite_book_details()->'purchase_sets'->>c::text)::bigint=a;
  ASSERT EXISTS(SELECT FROM lite_cash WHERE id=pay AND amount=101);
  ASSERT (lite_book_details()->'delivery_units' ? uid::text);
  stale:=trash;
@@ -78,12 +80,10 @@ BEGIN
  ASSERT NOT EXISTS(SELECT FROM lite_purchase_trash WHERE order_id=a);
  ASSERT NOT EXISTS(SELECT FROM lite_delivery_items WHERE unit_id=uid);
  ASSERT NOT EXISTS(SELECT FROM lite_cash WHERE id=pay);
- ASSERT NOT EXISTS(SELECT FROM lite_allocations WHERE target_order=a);
  ASSERT EXISTS(SELECT FROM lite_cash WHERE id=pay_b AND amount=101);
  ASSERT NOT EXISTS(SELECT FROM lite_entitlements WHERE id=h);
  ASSERT NOT EXISTS(SELECT FROM lite_authorizations WHERE id=j);
  ASSERT (SELECT state='ready' FROM lite_stock WHERE order_id=b AND ordinal=1);
- ASSERT (lite_book_details()->'purchase_sets'->>c::text)::bigint=b;
  ASSERT lite_record_purchase(gen_random_uuid(),p)<>a;
  PERFORM lite_inventory('reserve',jsonb_build_object('order_id',c,'quantity',1));
  SELECT id INTO STRICT j FROM lite_authorizations WHERE unit_id IN (SELECT id FROM lite_units WHERE order_id=c);
@@ -101,7 +101,6 @@ BEGIN
  PERFORM lite_change_purchase(gen_random_uuid(),'purge_purchase',jsonb_build_object('order_id',b,'deletion_id',trash));
  ASSERT NOT EXISTS(SELECT FROM lite_authorizations WHERE id=j);
  ASSERT NOT EXISTS(SELECT FROM lite_cash WHERE id=pay_b);
- ASSERT NOT EXISTS(SELECT FROM lite_purchase_sets);
  ASSERT NOT EXISTS(SELECT FROM lite_entitlements WHERE id=h);
  RAISE NOTICE 'purchase, conceal, restore, purge, cross-order billing and replay checks passed';
 END;

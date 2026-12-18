@@ -43,7 +43,7 @@ func (r *accountRepository) ClaimQuotaRefresh(ctx context.Context) (int64, time.
         greatest(greatest(a.auth_checked_at,a.last_used_at)+c.period,a.quota_retry_at,'epoch'::timestamptz) AS due_at,
         count(*) OVER () AS n
  FROM cfg c JOIN accounts a ON a.deleted_at IS NULL AND a.platform='openai' AND a.type='oauth'
- WHERE a.parent_account_id IS NULL AND (a.extra->>'synthetic_ui_test') IS DISTINCT FROM 'true'
+ WHERE a.parent_account_id IS NULL AND NOT EXISTS(SELECT FROM lite_upstream_deletions d WHERE d.account_id=a.id) AND (a.extra->>'synthetic_ui_test') IS DISTINCT FROM 'true'
 ), candidate AS (
  SELECT *, greatest(due_at,last_started_at+period/n::double precision) AS ready_at
  FROM pool ORDER BY due_at,id LIMIT 1

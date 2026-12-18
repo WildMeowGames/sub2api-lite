@@ -24,7 +24,8 @@ export function sourceCounts(b: Books, units: Stock[]) {
     if (history?.removed_at) removed.add(s.account_id)
     if (history?.upstream_at) upstream.add(s.account_id)
   }
-  return { degraded: degraded.size, removed: removed.size, upstream: upstream.size }
+  const deletedUnits = new Set(b.jobs.filter(j => j.unit_id && j.reason === 'account_deleted').map(j => j.unit_id))
+  return { degraded: degraded.size, removed: removed.size, upstream: upstream.size + units.filter(s => !s.account_id && deletedUnits.has(s.id)).length }
 }
 
 export function phoneCosts(b: Books) {
@@ -41,17 +42,19 @@ export function phoneCosts(b: Books) {
       unassigned.set(phone.currency, row)
     }
   }
+  // The priced stock view includes historical charges and live consumption.
+  for (const account of b.stock) {
+    if (account.product === 'account' && account.phone_cost != null) allocated.set(account.id, account.phone_cost)
+  }
   return { allocated, unassigned }
 }
 
 export function merchantQuality(b: Books, search: string, live?: OverviewRows, now = Date.now(), phone = phoneCosts(b).allocated) {
-  const orders = b.orders.filter(o => (o.paid_at || o.status === 'recorded') && o.product === 'account')
+  const orders = b.orders.filter(o => (o.paid_at || o.status === 'recorded') && o.paid != null && o.status !== 'cancelled')
   const byOrder = new Map(orders.map(o => [o.id, o]))
   const accountUnits = b.stock.filter(s => s.product === 'account' && byOrder.has(s.order_id))
   const stocks = group(accountUnits, key)
   const owners = new Map(b.accounts.map(a => [a.id, a]))
-  const shared = new Map<number, number>()
-  for (const a of b.allocations) shared.set(a.target_order, (shared.get(a.target_order) ?? 0) + a.amount)
   const match = nameMatcher(search)
   const replacement = new Map(accountUnits.filter(s => s.replacement_for).map(s => [s.replacement_for, s]))
   // A replacement made before first use inherits the original paid share.
@@ -59,11 +62,9 @@ export function merchantQuality(b: Books, search: string, live?: OverviewRows, n
   const shares = new Map<number, number>()
   for (const s of accountUnits) {
     if (s.replacement_for) continue
-    const fee = shared.get(s.order_id) ?? 0
-    const qty = byOrder.get(s.order_id)!.quantity
     let target = s
     while (!target.used_at && replacement.has(target.id)) target = replacement.get(target.id)!
-    shares.set(target.id, s.cost + Math.floor(fee / qty) + Number(s.ordinal <= fee % qty))
+    shares.set(target.id, s.cost)
   }
   return [...group(orders, key)].filter(([, batches]) => batches.some(o => match(o.shop))).map(([k, batches]) => {
     const base = batches[0]
@@ -71,7 +72,11 @@ export function merchantQuality(b: Books, search: string, live?: OverviewRows, n
     const history = sourceCounts(b, units)
     const ids = new Set(units.flatMap(s => s.account_id ? [s.account_id] : []))
     const accounts = [...ids].flatMap(id => owners.get(id) ?? [])
-    const cost = batches.reduce((sum, o) => sum + (o.paid ?? 0) + (shared.get(o.id) ?? 0), 0)
+    const accountBatches = batches.filter(o => o.product === 'account')
+    const paid = batches.reduce((sum, o) => sum + (o.paid ?? 0), 0)
+    const accountUnits = accountBatches.reduce((sum, o) => sum + o.quantity, 0)
+    const phoneUnits = batches.filter(o => o.product === 'phone').reduce((sum, o) => sum + o.quantity, 0)
+    const cost = accountBatches.reduce((sum, o) => sum + (o.paid ?? 0), 0)
       + units.reduce((sum, s) => sum + (phone.get(s.id) ?? 0), 0)
     const mature = units.filter(s => !s.replacement_for && day7(s.paid_at) <= now)
     let activated = 0, stored = 0, undelivered = 0, inactive = 0
@@ -96,14 +101,14 @@ export function merchantQuality(b: Books, search: string, live?: OverviewRows, n
           verdict: b.week[s.id] ?? 'pending', evidence: b.week_details?.[s.id] }
       })
     return {
-      key: k, id: base.merchant_id, currency: base.currency, shop: base.shop, cost, week,
+      key: k, id: base.merchant_id, currency: base.currency, shop: base.shop, cost, week, paid, accountUnits, phoneUnits, orders: batches.length,
       weekCost: week.reduce((n, s) => n + s.cost, 0),
       healthy: week.filter(s => s.verdict === 'healthy').length,
       abnormal: week.filter(s => s.verdict === 'abnormal').length,
       pending: week.filter(s => s.verdict === 'pending').length,
       mature: mature.length, activated, stored, undelivered, inactive,
       counts: [
-        ['已购', batches.reduce((n, o) => n + o.quantity, 0)],
+        ['已购', accountUnits],
         ['未启用库存', units.filter(s => ['ready', 'reserved'].includes(s.state)).length],
         ['当前可用', live ? accounts.filter(a => live[a.id]?.category === 'available' &&
           enabled.some(s => s.account_id === a.id && !s.void_at)).length : '—'],

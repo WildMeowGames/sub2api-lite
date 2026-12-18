@@ -2,18 +2,23 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
-	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"log/slog"
 	"strings"
 	"time"
+
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
 
 type LiteRenewal struct {
 	ID, AccountID int64
 	Trace         string
+	Version       string
 	Recovered     bool
 	Attempt       int
+	Retries       int
 	Renew         bool
 }
 type liteRenewalStore interface {
@@ -47,7 +52,9 @@ type liteForcedRenewal struct {
 }
 
 func (r liteForcedRenewal) NeedsRefresh(a *Account, _ time.Duration) bool {
-	return a.GetOpenAIAccessToken() == r.rejected && a.Status == StatusError && strings.HasPrefix(a.ErrorMessage, "HTTP 401") && a.GetOpenAIRefreshToken() != ""
+	return a != nil && a.IsOpenAIOAuth() && !a.IsShadow() && !a.IsOpenAIPersonalAccessToken() &&
+		!a.IsSyntheticUITest() && a.Status == StatusError && a.ErrorMessage == OpenAIAuthFailureMessage &&
+		r.rejected != "" && a.GetOpenAIAccessToken() == r.rejected && strings.TrimSpace(a.GetOpenAIRefreshToken()) != ""
 }
 func (r liteForcedRenewal) Refresh(ctx context.Context, a *Account) (map[string]any, error) {
 	cred, err := r.OAuthRefreshExecutor.Refresh(ctx, a)
@@ -129,9 +136,18 @@ func (s *AccountUsageService) handleRenewal(parent context.Context, j LiteRenewa
 		return "skipped", "unconfirmed"
 	}
 	record("load_identity", "ok", "", nil)
-	if j.Renew && account.Status == StatusError && strings.HasPrefix(account.ErrorMessage, "HTTP 401") {
+	if account.Status != StatusActive && (account.Status != StatusError || account.ErrorMessage != OpenAIAuthFailureMessage) {
+		record("verify_identity", "attention", "changed", nil)
+		return "skipped", "changed"
+	}
+	if j.Renew && account.Status == StatusError {
+		digest := sha256.Sum256([]byte(account.GetOpenAIAccessToken()))
+		if j.Version != "" && hex.EncodeToString(digest[:]) != j.Version {
+			record("renew_identity", "attention", "changed", nil)
+			return "verify", "changed"
+		}
 		p := s.openAIQuotaService.tokenProvider
-		if account.GetOpenAIRefreshToken() == "" || account.IsOpenAIPersonalAccessToken() {
+		if strings.TrimSpace(account.GetOpenAIRefreshToken()) == "" || account.GetOpenAIAccessToken() == "" || account.IsOpenAIPersonalAccessToken() {
 			record("renew_identity", "attention", "manual_authorization", nil)
 			return "waiting", "authorization"
 		}
@@ -141,6 +157,10 @@ func (s *AccountUsageService) handleRenewal(parent context.Context, j LiteRenewa
 		}
 		record("renew_identity", "started", "", nil)
 		res, e := p.refreshAPI.RefreshIfNeeded(ctx, account, liteForcedRenewal{p.executor, account.GetOpenAIAccessToken()}, 0)
+		if infraerrors.Reason(e) == "OPENAI_ACCOUNT_DELETED" {
+			record("renew_identity", "attention", "account_deleted", nil)
+			return "skipped", "account_deleted"
+		}
 		if errors.Is(e, errLiteIdentity) {
 			record("renew_identity", "failed", "identity", e)
 			return "waiting", "identity"
@@ -151,6 +171,9 @@ func (s *AccountUsageService) handleRenewal(parent context.Context, j LiteRenewa
 		}
 		if e != nil || res == nil || res.Account == nil {
 			a := record("renew_identity", "failed", "authorization", e)
+			if isNonRetryableRefreshError(e) {
+				return "waiting", "authorization"
+			}
 			switch a.Reason {
 			case "network", "dns", "timeout", "transport", "tls", "interrupted", "throttled", "proxy", "upstream":
 				return "failed", a.Reason
@@ -189,4 +212,47 @@ func (s *AccountUsageService) handleRenewal(parent context.Context, j LiteRenewa
 	}
 	record("verify_identity", "ok", "verified", nil)
 	return "done", "verified"
+}
+
+// Keep a bounded retry budget per manual attempt. Only lock contention is
+// known to precede credential rotation. After an ambiguous network failure,
+// verify the durable credentials before asking the user to sign in again.
+func (j LiteRenewal) NextAttempt(status, reason string) (string, int) {
+	if status != "failed" || j.Retries < 0 || j.Retries >= 3 {
+		return status, 0
+	}
+	delay := [...]int{30, 120, 600}[j.Retries]
+	switch reason {
+	case "busy":
+		if j.Renew {
+			return "renew", delay
+		}
+	case "dns", "timeout", "network", "upstream", "throttled", "transport", "interrupted", "proxy", "no_data", "changed":
+	default:
+		return status, 0
+	}
+	return "verify", delay
+}
+
+// OAuthDeletion is constructed only from a structured provider error.
+// No part of an authorization request is accepted as proof of identity.
+type OAuthDeletion struct {
+	Email, AccountID string
+	Started          time.Time
+}
+
+func (*OAuthDeletion) Error() string { return UpstreamDeletedMessage }
+
+type LoginDeletionRecorder interface {
+	ConfirmLoginDeletion(context.Context, OAuthDeletion, string) (bool, error)
+}
+
+func (s *adminServiceImpl) ConfirmLoginDeletion(ctx context.Context, d OAuthDeletion, trace string) (bool, error) {
+	if d.Started.IsZero() || (d.Email == "" && d.AccountID == "") {
+		return false, nil
+	}
+	if store, ok := s.accountRepo.(LoginDeletionRecorder); ok {
+		return store.ConfirmLoginDeletion(ctx, d, trace)
+	}
+	return false, errors.New("login deletion store unavailable")
 }

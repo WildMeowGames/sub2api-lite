@@ -16,8 +16,7 @@ describe('购后登记', () => {
   it('按粘贴行数记账，已下架商品也可按实付入库，不再询价', async () => {
     const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(12)
     const open = vi.spyOn(window, 'open')
-    const w = mount(PurchaseRecord, { props: { offer, product: 'openai-phone-verification',
-      linked: { with_order: 9, expected_members: 1 } } })
+    const w = mount(PurchaseRecord, { props: { offer, product: 'openai-phone-verification' } })
     await w.get('textarea').setValue(' first \r\n\r\nsecond\n')
     await w.get('input[placeholder*="按账单"]').setValue('12.93')
     expect(w.find('details').exists()).toBe(false)
@@ -25,10 +24,10 @@ describe('购后登记', () => {
     await flushPromises()
     expect(save).toHaveBeenCalledWith('record_purchase', expect.objectContaining({
       shop: '测试店', source_id: 'ldxp-demo', product: 'phone', quantity: 2, amount: 1293,
-      unit_price: 670, items: ['first', 'second'], with_order: 9, expected_members: 1
+      unit_price: 670, items: ['first', 'second']
     }), expect.any(String))
     expect(open).not.toHaveBeenCalled()
-    expect(w.emitted('saved')).toEqual([[12, 'phone']])
+    expect(w.emitted('saved')).toEqual([[12]])
     for (const field of ['merchant_order', 'transaction_no', 'method', 'at', 'operator_name', 'payment_fee', 'project', 'payer']) {
       expect(save.mock.calls[0][1]).not.toHaveProperty(field)
     }

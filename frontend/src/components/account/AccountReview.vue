@@ -17,6 +17,7 @@
       <p v-if="error" role="alert" class="text-rose-600">回看读取失败，请重试。</p>
       <p v-else-if="busy" class="text-gray-500">读取记录中…</p>
       <template v-else-if="data">
+        <DeletionSnapshot v-if="data.deletion" :snapshot="data.deletion" />
         <div class="space-y-1 text-xs">
           <div v-if="!data.sources?.length" class="text-gray-500">未关联采购来源 · 成本未记录</div>
           <div v-for="s in data.sources" :key="s.id" class="flex flex-wrap items-center gap-3">
@@ -28,7 +29,10 @@
             <span>{{ s.merchant_order }}</span
             ><span>购入 {{ dateTime(s.paid_at) }}</span
             ><span>启用 {{ dateTime(s.used_at) }}</span
-            ><span>{{ money(s.cost, s.currency) }}</span>
+            ><strong>合计 {{ money(s.total_cost ?? s.cost, s.currency) }}</strong>
+            <span v-if="s.phone_cost">购号 {{ money(s.cost, s.currency) }} ＋ 接码 {{ money(s.phone_cost, s.currency) }}</span>
+            <RouterLink v-for="id in s.phone_orders" :key="id" class="text-primary-600 hover:underline"
+              :to="{ path: '/admin/procurement', query: { view: 'orders', order: id } }">接码单 #{{ id }}</RouterLink>
           </div>
         </div>
         <div
@@ -175,6 +179,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch, onUnmounted } from 'vue'
+import DeletionSnapshot from './DeletionSnapshot.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { apiClient } from '@/api/client'
 import { money, names, dateTime, type Stock } from '@/api/purchaseBook'
@@ -212,6 +217,7 @@ type Sample = {
   seven_reset: string
 }
 interface Review {
+  deletion?: import('@/api/admin/accountAudio').DeletionSnapshot
   sources: (Stock & { merchant_order: string })[]
   id: number | null
   prior: string | null

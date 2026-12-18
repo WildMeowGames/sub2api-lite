@@ -2,9 +2,12 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"time"
 )
+
+const UpstreamDeletedMessage = "上游账号已删除"
 
 const (
 	AudioModel    = "gpt-6.3-astra"
@@ -33,22 +36,23 @@ type AudioResult struct {
 
 type AccountOverview struct {
 	five, seven   *UsageProgress
-	Category      string       `json:"category"`
-	FiveFull      bool         `json:"five_full"`
-	SevenFull     bool         `json:"seven_full"`
-	Schedulable   bool         `json:"schedulable"`
-	Refreshable   bool         `json:"refreshable"`
-	QuotaError    string       `json:"quota_error,omitempty"`
-	QuotaUpdated  string       `json:"quota_updated,omitempty"`
-	Testable      bool         `json:"testable"`
-	Audio         *AudioResult `json:"audio,omitempty"`
-	DisabledAt    *time.Time   `json:"disabled_at,omitempty"`
-	DisableReason string       `json:"disable_reason,omitempty"`
+	Deletion      json.RawMessage `json:"deletion,omitempty"`
+	Category      string          `json:"category"`
+	FiveFull      bool            `json:"five_full"`
+	SevenFull     bool            `json:"seven_full"`
+	Schedulable   bool            `json:"schedulable"`
+	Refreshable   bool            `json:"refreshable"`
+	QuotaError    string          `json:"quota_error,omitempty"`
+	QuotaUpdated  string          `json:"quota_updated,omitempty"`
+	Testable      bool            `json:"testable"`
+	Audio         *AudioResult    `json:"audio,omitempty"`
+	DisabledAt    *time.Time      `json:"disabled_at,omitempty"`
+	DisableReason string          `json:"disable_reason,omitempty"`
 }
 
 func IsOverviewCategory(status string) bool {
 	switch status {
-	case "available", "paused", "restricted", "abnormal", "unconfirmed", "exhausted_5h", "exhausted_7d":
+	case "available", "paused", "restricted", "abnormal", "deleted", "unconfirmed", "exhausted_5h", "exhausted_7d":
 		return true
 	}
 	return false

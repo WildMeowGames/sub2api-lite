@@ -2,7 +2,7 @@ import { apiClient } from './client'
 import { observeRequestFailure } from './clientObservations'
 import { trackWrite } from './writeRecovery'
 
-export type Product = 'account' | 'phone' | 'fee'
+export type Product = 'account' | 'phone'
 export interface Order {
   id: number
   merchant_id: number
@@ -37,6 +37,8 @@ export interface Stock {
   shop: string
   merchant_id: number
   label: string
+  suggested_name?: string | null
+  phone_verified?: boolean
   account_id: number | null
   state: string
   void_at: string
@@ -47,6 +49,9 @@ export interface Stock {
   used_at: string
   currency: string
   cost: number
+  phone_cost?: number
+  total_cost?: number
+  phone_orders?: number[] | null
   replacement_for: number | null
 }
 export interface Cash {
@@ -62,6 +67,9 @@ export interface Cash {
   occurred_at: string
 }
 export interface Job {
+  batch_id?: string | null
+  retry_at?: string | null
+  attempts?: number
   id: number
   unit_id: number
   account_id: number
@@ -102,6 +110,7 @@ export interface Owner {
   status: string
   removed_at: string
   upstream_at: string
+  deletion?: import('./admin/accountAudio').DeletionSnapshot | null
   ever_degraded: boolean
   created_at: string
 }
@@ -113,7 +122,6 @@ export interface Books {
     charged_at: string
     reason: 'task' | 'time' | 'no_owner' | 'no_source' | 'currency'
   }>
-  purchase_sets?: Record<number, number>
   receipts: { id: number; order_id: number; delivered: number | null }[]
   holds: Hold[]
   phone_reviews?: PhoneReview[]
@@ -125,7 +133,6 @@ export interface Books {
   cash: Cash[]
   jobs: Job[]
   accounts: Owner[]
-  allocations: { payment_id: number; target_order: number; amount: number }[]
 }
 export interface Edit {
   action: string
@@ -139,7 +146,6 @@ export interface Edit {
 export const names: Record<string, string> = {
   account: '账号',
   phone: '接码权益',
-  fee: '共用费用',
   wechat: '微信',
   alipay: '支付宝',
   other: '其他',
@@ -157,13 +163,15 @@ export const names: Record<string, string> = {
   paid: '待交付',
   partial: '部分交付',
   recorded: '已记账',
-  delivered: '已交付',
+  delivered: '已入库',
   ready: '可用',
   used: '已使用',
   reserved: '已预留',
   expired: '已过期',
   void: '已作废',
   waiting: '待本人授权',
+  account_deleted: '已删除',
+  '401': '认证失败（401）',
   done: '已完成',
   skipped: '已跳过',
   paused: '已暂停',
@@ -179,16 +187,15 @@ export const names: Record<string, string> = {
   purge_purchase: '彻底删除采购',
   purchase_deleted: '原采购已删除',
   deliver: '确认交付',
-  reserve: '发起授权',
+  reserve: '创建登录任务',
   bind: '关联本人账号',
   rebind: '更正归属',
   unbind: '解除错误归属',
   correct: '更正实付金额',
   consume: '登记实际消耗',
-  allocate: '分摊共用费用',
   replace: '登记免费补发',
   cancel: '取消本地订单',
-  upstream_removed: '确认上游已删除',
+  upstream_removed: '上游已删除',
   pause: '暂停',
   skip: '跳过并释放',
   resume: '继续',

@@ -459,6 +459,20 @@ func (s *RateLimitService) HandleUpstreamError(ctx context.Context, account *Acc
 		if resolved, rerr := resolveCredentialAccount(ctx, s.accountRepo, account); rerr == nil && resolved != nil {
 			authAccount = resolved
 		}
+		// The personal gateway, audio checks and quota reads share the same
+		// credential-version check and durable, deduplicated recovery queue.
+		if authAccount.IsOpenAIOAuth() && !authAccount.IsShadow() && !authAccount.IsSyntheticUITest() {
+			if recorder, ok := s.accountRepo.(openAIQuotaAuthRecorder); ok && authAccount.GetOpenAIAccessToken() != "" {
+				if err := recorder.RecordOpenAIQuotaAuth(ctx, authAccount.ID, authAccount.GetOpenAIAccessToken(), true); err == nil {
+					if s.tokenCacheInvalidator != nil {
+						_ = s.tokenCacheInvalidator.InvalidateToken(ctx, authAccount)
+					}
+					return true
+				} else {
+					slog.Warn("lite_gateway_401_record_failed", "account_id", authAccount.ID, "error", err)
+				}
+			}
+		}
 		// OpenAI: token_invalidated / token_revoked 表示 token 被永久作废（非过期），直接标记 error
 		openai401Code := extractUpstreamErrorCode(responseBody)
 		if authAccount.Platform == PlatformOpenAI && (openai401Code == "token_invalidated" || openai401Code == "token_revoked") {

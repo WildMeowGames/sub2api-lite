@@ -7,7 +7,6 @@ const instruction = /^(?:使用说明|发货格式|交付格式|卡密格式|格
 export function parseDelivery(text: string, kind: Product) {
   const items: string[] = []
   const invalidLines: number[] = []
-  if (kind === 'fee') return { items, invalidLines }
   const lines = text.trim().replace(/^"([\s\S]*)"$/, '$1').split(/\r\n?|\n/).map(line => line.trim())
   const start = lines.findIndex(line => header.test(line)) + 1
   for (let i = start; i < lines.length; i++) {
@@ -26,6 +25,6 @@ export function parseDelivery(text: string, kind: Product) {
   return { items, invalidLines }
 }
 
-export function purchaseDestination(id: number, product: Product) {
-  return { view: product === 'fee' ? 'orders' : 'stock', order: id }
+export function purchaseDestination(id: number) {
+  return { view: 'stock', order: id }
 }

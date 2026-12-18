@@ -9,23 +9,10 @@
       <label v-if="action === 'deliver' || action === 'reserve'">数量
         <input v-model.number="quantity" class="input" required type="number" min="1" :max="maximum" />
       </label>
-      <label v-if="['allocate', 'correct'].includes(action)">
-        {{ action === 'correct' ? '更正后实付' : '分摊至目标批次' }}（{{ currency }}）
+      <label v-if="action === 'correct'">
+        更正后实付（{{ currency }}）
         <input v-model="amount" required class="input" inputmode="decimal" />
       </label>
-      <label v-if="action === 'allocate'"
-        >目标账号批次<select v-model="target" class="input" required>
-          <option
-            v-for="o in books?.orders.filter(
-              (o) => o.product === 'account' && o.paid_at && o.currency === currency
-            )"
-            :key="o.id"
-            :value="o.id"
-          >
-            #{{ o.id }} {{ o.shop }}
-          </option>
-        </select></label
-      >
       <template v-if="action === 'deliver'">
         <p v-if="receipt?.delivered != null" class="col-span-2 text-xs text-gray-500">
           回执累计交付 {{ receipt.delivered }} 份，已入库 {{ order?.delivered }} 份。请核对本次新增数量。
@@ -96,7 +83,7 @@
         >命名前缀<input v-model.trim="prefix" class="input" :placeholder="shop"
       /></label>
       <p v-if="action === 'reserve'" class="col-span-2 text-xs text-gray-500">
-        预留库存并按商家、批次和序号生成建议名。随后可在授权任务中逐个确认身份。
+        留空优先沿用库存名称，否则按商家、批次和序号命名。可在登录任务中继续本批。
       </p>
       <label v-if="action === 'bind' || action === 'consume' || action === 'rebind'" class="col-span-2"
         >关联账号<select v-model="accountId" class="input" required>
@@ -108,9 +95,6 @@
       >
       <p v-if="action === 'consume'" class="col-span-2">
         仅登记已实际使用的 1 份接码权益，成本会计入所选账号。
-      </p>
-      <p v-if="action === 'upstream_removed'" class="col-span-2">
-        已收到上游明确删除 {{ edit.owner?.name }} 的通知？401 或临时异常不足以确认删除。
       </p>
       <p v-if="problem" role="alert" class="col-span-2 text-rose-600">{{ problem }}
         <a :href="'/usage?view=activity&trace=' + request" class="ml-2 underline" target="_blank" rel="noopener">查看操作日志</a>
@@ -147,10 +131,9 @@ const title = order?.title || ''
 const product = order?.product ?? stock?.product ?? 'account'
 const currency = order?.currency || 'CNY'
 const quantity = ref(action === 'deliver' && order ? order.quantity - order.delivered : 1)
-const maximum = action === 'deliver' && order ? order.quantity - order.delivered : stock ? 1 : 10000
+const maximum = action === 'deliver' && order ? order.quantity - order.delivered : action === 'reserve' ? props.books?.stock.filter(s => s.order_id === order?.id && s.state === 'ready').length : 1
 const amount = ref(action === 'correct' && cash ? (cash.amount / 100).toFixed(2) : '')
-const target = ref<number>(),
-  prefix = ref(''),
+const prefix = ref(''),
   labels = ref(''),
   label = ref('')
 const accountId = ref<number | ''>('')
@@ -181,10 +164,8 @@ async function submit() {
       service_ref: serviceRef.value || undefined,
       observed_at: observedAt.value ? new Date(observedAt.value).toISOString() : undefined
     })
-    if (['allocate', 'correct'].includes(action)) data.amount = minor(amount.value)
-    if (action === 'correct') data.previous = cash?.amount
+    if (action === 'correct') Object.assign(data, { amount: minor(amount.value), previous: cash?.amount })
     if (action === 'rebind') data.previous = stock?.account_id
-    if (action === 'allocate') data.target = target.value
     if (action === 'replace') Object.assign(data, { target: stock?.id, label: label.value })
     if (action === 'reserve') Object.assign(data, { quantity: quantity.value, prefix: prefix.value })
     if (action === 'deliver')

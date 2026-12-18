@@ -5,18 +5,16 @@
         <div class="flex items-center gap-2">
           <b>{{ shop }}</b>
           <span class="text-xs text-gray-500">{{ names[kind] }}</span>
-          <span v-if="linked" class="ml-auto text-xs text-primary-600">同次采购 #{{ linked.with_order }}</span>
         </div>
         <p class="break-words text-xs leading-5 text-gray-500">{{ offer.sourceTitle }}</p>
       </div>
       <div v-else class="grid grid-cols-2 gap-3">
         <label>商家名称<input v-model.trim="shop" class="input" required placeholder="输入店主或商家名" /></label>
         <label>类别<select v-model="kind" class="input">
-          <option value="account">账号</option><option value="phone">接码权益</option><option value="fee">共用费用</option>
+          <option value="account">账号</option><option value="phone">接码权益</option>
         </select></label>
-        <label v-if="kind === 'fee'" class="col-span-2">用途<input v-model.trim="title" class="input" required /></label>
       </div>
-      <div v-if="kind !== 'fee'" class="space-y-2">
+      <div class="space-y-2">
         <div class="flex items-center justify-between gap-3">
           <label for="purchase-delivery">交付内容</label>
           <b class="text-xs tabular-nums text-primary-600 dark:text-primary-400" aria-live="polite">已识别 {{ quantity }} 份</b>
@@ -32,7 +30,7 @@
       <label>实付总额（{{ currency }}）
         <input v-model.trim="amount" required class="input" inputmode="decimal" placeholder="按账单填写，含手续费" />
       </label>
-      <div v-if="kind !== 'fee' && total && quantity > 0" class="flex justify-between text-xs text-gray-500" aria-live="polite">
+      <div v-if="total && quantity > 0" class="flex justify-between text-xs text-gray-500" aria-live="polite">
         <span>共 {{ quantity }} 份 · 实付 {{ money(total, currency) }}</span>
         <span>平均每份 {{ money(Math.round(total / quantity), currency) }}</span>
       </div>
@@ -41,7 +39,7 @@
     <template #footer>
       <button type="button" class="btn btn-secondary" :disabled="saving" @click="close">取消</button>
       <button type="submit" form="purchase-record" class="btn btn-primary" :disabled="saving">
-        {{ saving ? '保存中…' : kind === 'fee' ? '确认记账' : '记账并入库' }}
+        {{ saving ? '保存中…' : '记账并入库' }}
       </button>
     </template>
   </BaseDialog>
@@ -57,13 +55,11 @@ import type { ProcurementOffer, ProcurementProduct } from '@/api/workspace'
 const props = defineProps<{
   offer?: ProcurementOffer
   product?: ProcurementProduct
-  linked?: { with_order: number; expected_members: number }
 }>()
-const emit = defineEmits<{ close: []; saved: [id: number, product: Product] }>()
+const emit = defineEmits<{ close: []; saved: [id: number] }>()
 const { offer } = props
 const kind = ref<Product>(props.product === 'openai-phone-verification' ? 'phone' : 'account')
 const shop = ref(offer?.sourceStoreName?.trim() || offer?.sourceName?.trim() || offer?.sourceId || '')
-const title = ref(offer?.sourceTitle ?? '')
 const text = ref('')
 const amount = ref('')
 const currency = offer?.currency || 'CNY'
@@ -73,7 +69,7 @@ const formatHint = computed(() => kind.value === 'phone'
 const parsed = computed(() => parseDelivery(text.value, kind.value))
 const items = computed(() => parsed.value.items)
 const invalidLines = computed(() => parsed.value.invalidLines)
-const quantity = computed(() => kind.value === 'fee' ? 1 : items.value.length)
+const quantity = computed(() => items.value.length)
 const total = computed(() => {
   try { return minor(amount.value) } catch { return 0 }
 })
@@ -101,12 +97,12 @@ async function save() {
       seen.set(line, i + 1)
     }
     const id = await bookAPI.save('record_purchase', {
-      ...props.linked, shop: shop.value, source_id: offer?.sourceId, url: offer?.url,
-      product: kind.value, title: offer || kind.value === 'fee' ? title.value : undefined,
+      shop: shop.value, source_id: offer?.sourceId, url: offer?.url,
+      product: kind.value, title: offer?.sourceTitle,
       unit_price: offer?.price != null && offer.currency === currency ? Math.round(offer.price * 100) : undefined,
       quantity: quantity.value, items: items.value, currency, amount: paid
     }, request)
-    emit('saved', id, kind.value)
+    emit('saved', id)
   } catch (e) {
     problem.value = (e as Error).message || '保存结果待核对，请先查看我的采购'
   } finally {

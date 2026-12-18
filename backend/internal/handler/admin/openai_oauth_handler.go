@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -189,6 +190,7 @@ func (h *OpenAIOAuthHandler) ExchangeCode(c *gin.Context) {
 		ProxyID:     proxyID,
 	})
 	if err != nil {
+		h.captureLoginDeletion(c, err)
 		writeAuthFailure(c, err)
 		return
 	}
@@ -373,6 +375,7 @@ func (h *OpenAIOAuthHandler) CreateAccountFromOAuth(c *gin.Context) {
 		ProxyID:     proxyID,
 	})
 	if err != nil {
+		h.captureLoginDeletion(c, err)
 		writeAuthFailure(c, err)
 		return
 	}
@@ -685,4 +688,23 @@ func (h *OpenAIOAuthHandler) ResetQuota(c *gin.Context) {
 		resetResponse.Account = nil
 	}
 	response.Success(c, resetResponse)
+}
+
+func (h *OpenAIOAuthHandler) captureLoginDeletion(c *gin.Context, err error) {
+	var d *service.OAuthDeletion
+	recorder, ok := h.adminService.(service.LoginDeletionRecorder)
+	if !ok || !errors.As(err, &d) {
+		return
+	}
+	// Completing the record should not depend on the browser staying connected.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Second)
+	defer cancel()
+	trace := c.Writer.Header().Get("X-Lite-Trace")
+	saved, saveErr := recorder.ConfirmLoginDeletion(ctx, *d, trace)
+	if saveErr != nil {
+		slog.Warn("login deletion recording failed", "trace", trace)
+	}
+	if !saved {
+		slog.Info("login deletion unconfirmed", "trace", trace)
+	}
 }

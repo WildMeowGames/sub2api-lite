@@ -12,6 +12,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/imroc/req/v3"
+	"github.com/tidwall/gjson"
 )
 
 // NewOpenAIOAuthClient creates a new OpenAI OAuth client
@@ -63,6 +64,9 @@ func (s *openaiOAuthService) ExchangeCode(ctx context.Context, code, codeVerifie
 	}
 
 	if !resp.IsSuccessState() {
+		if deleted := oauthAccountDeleted(resp.StatusCode, resp.String()); deleted != nil {
+			return nil, infraerrors.New(http.StatusGone, "OPENAI_ACCOUNT_DELETED", service.UpstreamDeletedMessage).WithCause(deleted)
+		}
 		return nil, infraerrors.Newf(http.StatusBadGateway, "OPENAI_OAUTH_TOKEN_EXCHANGE_FAILED", "token exchange failed: status %d, body: %s", resp.StatusCode, resp.String())
 	}
 
@@ -113,6 +117,9 @@ func (s *openaiOAuthService) refreshTokenWithClientID(ctx context.Context, refre
 	}
 
 	if !resp.IsSuccessState() {
+		if deleted := oauthAccountDeleted(resp.StatusCode, resp.String()); deleted != nil {
+			return nil, infraerrors.New(http.StatusGone, "OPENAI_ACCOUNT_DELETED", service.UpstreamDeletedMessage).WithCause(deleted)
+		}
 		return nil, infraerrors.Newf(http.StatusBadGateway, "OPENAI_OAUTH_TOKEN_REFRESH_FAILED", "token refresh failed: status %d, body: %s", resp.StatusCode, resp.String())
 	}
 
@@ -142,4 +149,68 @@ func newOpenAINoProxyHintError(cause error) error {
 		"OPENAI_OAUTH_PROXY_REQUIRED",
 		"OpenAI OAuth request failed: no proxy is configured and this server could not reach OpenAI directly. Select a proxy that can access OpenAI, then retry; if the authorization code has expired, regenerate the authorization URL.",
 	).WithCause(cause)
+}
+
+// Match the provider's structured OAuth error only. Revoked grants, disabled
+// workspaces and ambiguous "deleted or deactivated" messages are not proof.
+func oauthAccountDeleted(status int, body string) *service.OAuthDeletion {
+	if status < 400 || status >= 500 || len(body) > 65536 || !gjson.Valid(body) {
+		return nil
+	}
+	root := gjson.Parse(body)
+	// Reject ambiguous duplicate keys, including escaped versions.
+	unique := func(obj gjson.Result) bool {
+		if !obj.IsObject() {
+			return false
+		}
+		seen := map[string]bool{}
+		ok := true
+		obj.ForEach(func(k, v gjson.Result) bool {
+			if seen[k.String()] {
+				ok = false
+				return false
+			}
+			seen[k.String()] = true
+			return true
+		})
+		return ok
+	}
+	nested := root.Get("error")
+	if !unique(root) || (nested.IsObject() && !unique(nested)) {
+		return nil
+	}
+	explicit := false
+	for _, path := range []string{"error.code", "code", "error"} {
+		v := root.Get(path)
+		if v.Type != gjson.String {
+			continue
+		}
+		switch v.Str {
+		case "account_deleted":
+			explicit = true
+		case "account_deactivated", "account_retired", "account_disabled":
+			return nil
+		}
+	}
+	for _, path := range []string{"error.message", "error_description", "message"} {
+		if root.Get(path).Str == "Your account has been deleted." {
+			explicit = true
+		}
+	}
+	if !explicit {
+		return nil
+	}
+	d := &service.OAuthDeletion{}
+	for key, target := range map[string]*string{"email": &d.Email, "chatgpt_account_id": &d.AccountID} {
+		for _, v := range []gjson.Result{root.Get(key), nested.Get(key)} {
+			if v.Type != gjson.String || v.Str == "" {
+				continue
+			}
+			if *target != "" && *target != v.Str {
+				return nil
+			}
+			*target = strings.TrimSpace(v.Str)
+		}
+	}
+	return d
 }

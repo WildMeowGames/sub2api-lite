@@ -32,7 +32,7 @@ func (r *accountRepository) accountOverviewQuery(ctx context.Context, platform, 
 	if category == "" && !sortOverview {
 		return q, nil, nil
 	}
-	items, err := overviewRows(ctx, q)
+	items, err := r.overviewRows(ctx, q)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -103,7 +103,7 @@ func (r *accountRepository) overviewPage(ctx context.Context, q *dbent.AccountQu
 	return accounts, result, err
 }
 
-func overviewRows(ctx context.Context, q *dbent.AccountQuery) (map[int64]service.AccountOverview, error) {
+func (r *accountRepository) overviewRows(ctx context.Context, q *dbent.AccountQuery) (map[int64]service.AccountOverview, error) {
 	rows, err := q.Clone().Select(dbaccount.FieldID, dbaccount.FieldPlatform, dbaccount.FieldType, dbaccount.FieldStatus,
 		dbaccount.FieldSchedulable, dbaccount.FieldExpiresAt, dbaccount.FieldRateLimitResetAt, dbaccount.FieldOverloadUntil,
 		dbaccount.FieldTempUnschedulableUntil, dbaccount.FieldParentAccountID, dbaccount.FieldExtra, dbaccount.FieldCredentials).All(ctx)
@@ -115,7 +115,25 @@ func overviewRows(ctx context.Context, q *dbent.AccountQuery) (map[int64]service
 	for _, row := range rows {
 		data[row.ID] = service.AccountOverviewAt(accountEntityToService(row), now)
 	}
-	return data, nil
+	if len(data) == 0 {
+		return data, nil
+	}
+	deleted, err := r.sql.QueryContext(ctx, `SELECT account_id,snapshot FROM lite_upstream_deletions`)
+	if err != nil {
+		return nil, err
+	}
+	defer deleted.Close()
+	for deleted.Next() {
+		var id int64
+		var snapshot []byte
+		if err := deleted.Scan(&id, &snapshot); err != nil {
+			return nil, err
+		}
+		if _, ok := data[id]; ok {
+			data[id] = service.AccountOverview{Category: "deleted", Deletion: json.RawMessage(snapshot)}
+		}
+	}
+	return data, deleted.Err()
 }
 
 func (r *accountRepository) AccountOverview(ctx context.Context, kind, search, privacy string) (map[int64]service.AccountOverview, error) {
@@ -123,7 +141,7 @@ func (r *accountRepository) AccountOverview(ctx context.Context, kind, search, p
 	if err := filterAccountNames(ctx, q, search); err != nil {
 		return nil, err
 	}
-	data, err := overviewRows(ctx, q)
+	data, err := r.overviewRows(ctx, q)
 	if err != nil {
 		return nil, err
 	}
@@ -164,4 +182,21 @@ func (r *accountRepository) addAudioInfo(ctx context.Context, data map[int64]ser
 		data[id] = entry
 	}
 	return data, rows.Err()
+}
+
+// A deletion at first sign-in has no gateway account to return from the list.
+// Keep these read-only entries outside account IDs and all bulk operations.
+func (r *accountRepository) DeletedInventory(ctx context.Context) (json.RawMessage, error) {
+	db, err := r.audioDatabase()
+	if err != nil {
+		return nil, err
+	}
+	var result json.RawMessage
+	err = db.QueryRowContext(ctx, `SELECT coalesce(jsonb_agg(jsonb_build_object(
+	  'id',u.id,'order_id',u.order_id,'name',j.proposed_name,'email',u.label,
+	  'confirmed_at',j.updated_at) ORDER BY j.updated_at DESC),'[]')
+	  FROM lite_authorizations j JOIN lite_units u ON u.id=j.unit_id JOIN lite_orders o ON o.id=u.order_id
+	  WHERE j.reason='account_deleted' AND j.status='skipped' AND j.account_id IS NULL
+	    AND u.account_id IS NULL AND u.void_at IS NOT NULL AND o.product='account' `).Scan(&result)
+	return result, err
 }

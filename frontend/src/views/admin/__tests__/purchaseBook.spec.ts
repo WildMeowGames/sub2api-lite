@@ -4,15 +4,14 @@ import { purchaseSummary } from '../checkout'
 
 vi.mock('@/api/client', () => ({ apiClient: {} }))
 describe('个人采购账本', () => {
-  it('按成交数量统计账号和接码，分币种累计实付，费用单不算账号', () => {
+  it('按成交数量统计账号和接码，分币种累计实付', () => {
     const base = { product: 'account', quantity: 4, paid: 2300, currency: 'CNY', status: 'recorded', paid_at: null } as Order
     const orders: Order[] = [base,
       { ...base, product: 'phone', quantity: 9, paid: 700 },
-      { ...base, status: 'delivered', quantity: 3, currency: 'USD', paid: 204 },
-      { ...base, product: 'fee', quantity: 1, paid: 33 }]
+      { ...base, status: 'delivered', quantity: 3, currency: 'USD', paid: 204 }]
     const summary = purchaseSummary(orders)
-    expect(summary).toMatchObject({ count: 4, accounts: 7, phones: 9 })
-    expect(Object.fromEntries(summary.totals)).toEqual({ CNY: 3033, USD: 204 })
+    expect(summary).toMatchObject({ count: 3, accounts: 7, phones: 9 })
+    expect(Object.fromEntries(summary.totals)).toEqual({ CNY: 3000, USD: 204 })
     expect(purchaseSummary(orders.slice(1, 2))).toMatchObject({ count: 1, accounts: 0, phones: 9 })
   })
   it('未支付或取消的采购不计入已购数量和实付', () => {

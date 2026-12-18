@@ -5,8 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/Wei-Shaw/sub2api/internal/service"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
 func (r *personalRepository) Analysis(ctx context.Context, start, end time.Time, aid, merchant, batch, before int64) (json.RawMessage, error) {
@@ -21,23 +22,31 @@ func (r *accountRepository) ClaimRenewal(ctx context.Context) (j service.LiteRen
 	}
 	err = db.QueryRowContext(ctx, `WITH next AS (
  SELECT id,status,gen_random_uuid()::text AS trace FROM lite_authorizations WHERE unit_id IS NULL AND
- (status IN ('renew','verify') OR (status='checking' AND lease_until<now()))
- ORDER BY updated_at LIMIT 1 FOR UPDATE SKIP LOCKED
+ ((status IN ('renew','verify') AND (retry_at IS NULL OR retry_at<=now())) OR (status='checking' AND lease_until<now()))
+ ORDER BY updated_at,id LIMIT 1 FOR UPDATE SKIP LOCKED
  )
- UPDATE lite_authorizations a SET status='checking',attempts=attempts+1,updated_at=now(),lease_until=now()+interval '3 minutes'
+ UPDATE lite_authorizations a SET status='checking',attempts=attempts+1,updated_at=now(),retry_at=NULL,lease_until=now()+interval '3 minutes'
  FROM next n WHERE n.id=a.id AND set_config('lite.trace_id',n.trace,true) IS NOT NULL
- RETURNING a.id,a.account_id,a.attempts,n.status='renew',n.status='checking',n.trace`).Scan(&j.ID, &j.AccountID, &j.Attempt, &j.Renew, &j.Recovered, &j.Trace)
+ RETURNING a.id,a.account_id,a.attempts,a.retry_count,n.status='renew',n.status='checking',n.trace,
+ coalesce((SELECT encode(sha256(convert_to(credentials->>'access_token','UTF8')),'hex') FROM accounts WHERE id=a.account_id),'')`).Scan(&j.ID, &j.AccountID, &j.Attempt, &j.Retries, &j.Renew, &j.Recovered, &j.Trace, &j.Version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return j, nil
 	}
 	return j, err
 }
 func (r *accountRepository) FinishRenewal(ctx context.Context, j service.LiteRenewal, status, reason string) error {
+	if reason == "account_deleted" {
+		_, err := r.sql.ExecContext(ctx, `SELECT lite_confirm_upstream_deletion($1,$2,$3,$4)`, j.ID, j.Attempt, j.Version, j.Trace)
+		return err
+	}
+	status, delay := j.NextAttempt(status, reason)
 	result, err := r.sql.ExecContext(ctx, `WITH change AS (
-   UPDATE lite_authorizations SET status=$3,reason=$4,updated_at=now(),lease_until=NULL
+   UPDATE lite_authorizations SET status=$3,reason=$4,updated_at=now(),lease_until=NULL,
+   retry_at=CASE WHEN $6::int>0 THEN now()+make_interval(secs=>$6::int) END,
+   retry_count=CASE WHEN $6::int>0 THEN retry_count+1 ELSE 0 END
    WHERE id=$1 AND attempts=$2 AND status='checking' AND set_config('lite.trace_id',$5,true) IS NOT NULL RETURNING account_id)
    INSERT INTO lite_account_events(account_id,kind,source,after_value,detail)
-   SELECT account_id,'reauth','system',$3,jsonb_build_object('reason',$4::text,'job_id',$1::bigint) FROM change`, j.ID, j.Attempt, status, reason, j.Trace)
+   SELECT account_id,'reauth','system',$3,jsonb_build_object('reason',$4::text,'job_id',$1::bigint) FROM change`, j.ID, j.Attempt, status, reason, j.Trace, delay)
 	if err != nil {
 		return err
 	}
@@ -51,4 +60,14 @@ func (r *accountRepository) FinishRenewal(ctx context.Context, j service.LiteRen
 func (r *accountRepository) CaptureWeek(ctx context.Context) error {
 	_, err := r.sql.ExecContext(ctx, "SELECT lite_capture_week(),lite_release_inactive_jobs()")
 	return err
+}
+
+func (r *accountRepository) ConfirmLoginDeletion(ctx context.Context, d service.OAuthDeletion, trace string) (bool, error) {
+	db, err := r.audioDatabase()
+	if err != nil {
+		return false, err
+	}
+	var saved bool
+	err = db.QueryRowContext(ctx, `SELECT lite_confirm_login_deletion($1,$2,$3,$4)`, d.Email, d.AccountID, d.Started, trace).Scan(&saved)
+	return saved, err
 }

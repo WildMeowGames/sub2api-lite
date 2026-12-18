@@ -239,8 +239,11 @@ func (s *OpenAIQuotaService) queryUsage(ctx context.Context, accountID int64, in
 		break
 	}
 
-	recordOpenAIAuthCheck(ctx, s.accountRepo, accountID, accessToken, false)
 	payload.FetchedAt = time.Now().Unix()
+	// A successful but empty response is not enough to release a 401 block.
+	if hasOpenAIQuotaObservation(buildOpenAIAutoResetUsageUpdates(&payload, time.Now())) {
+		recordOpenAIAuthCheck(ctx, s.accountRepo, accountID, accessToken, false)
+	}
 	if !includeCredits {
 		return &payload, nil
 	}

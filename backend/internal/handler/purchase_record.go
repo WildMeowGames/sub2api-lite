@@ -54,8 +54,6 @@ func (h *WorkspaceHandler) preparePurchase(data map[string]any) (map[string]any,
 		Unit     *int64   `json:"unit_price"`
 		Quantity int      `json:"quantity"`
 		Amount   int64    `json:"amount"`
-		With     int64    `json:"with_order"`
-		Members  int      `json:"expected_members"`
 		Items    []string `json:"items"`
 	}
 	raw, err := json.Marshal(data)
@@ -68,11 +66,11 @@ func (h *WorkspaceHandler) preparePurchase(data map[string]any) (map[string]any,
 			return nil, errors.New("请核对商家和商品，交付内容请单独粘贴")
 		}
 	}
-	if p.Shop == "" || (p.Product != "account" && p.Product != "phone" && p.Product != "fee") {
+	if p.Shop == "" || (p.Product != "account" && p.Product != "phone") {
 		return nil, errors.New("请填写商家名称并选择类别")
 	}
 	if p.Title == "" {
-		p.Title = map[string]string{"phone": "接码权益", "account": "账号", "fee": "共用费用"}[p.Product]
+		p.Title = map[string]string{"phone": "接码权益", "account": "账号"}[p.Product]
 	}
 	platform := "manual"
 	switch {
@@ -94,17 +92,14 @@ func (h *WorkspaceHandler) preparePurchase(data map[string]any) (map[string]any,
 	if p.Amount <= 0 || p.Amount > 999999999999 || p.Unit != nil && (*p.Unit < 0 || *p.Unit > 999999999999) {
 		return nil, errors.New("请填写实际支付的整单总额")
 	}
-	if p.Product != "fee" && len(p.Items) == 0 {
+	if len(p.Items) == 0 {
 		return nil, errors.New("请粘贴商家交付的内容")
 	}
-	if p.Quantity < 1 || p.Quantity > 10000 || p.Product != "fee" && p.Quantity != len(p.Items) || p.Product == "fee" && (p.Quantity != 1 || len(p.Items) > 0) {
+	if p.Quantity < 1 || p.Quantity > 10000 || p.Quantity != len(p.Items) {
 		return nil, errors.New("请核对交付内容和份数")
 	}
 	out := map[string]any{"shop": p.Shop, "source_id": p.Source, "product": p.Product, "title": p.Title, "url": p.URL,
 		"platform": platform, "unit_price": p.Unit, "quantity": p.Quantity, "amount": p.Amount, "currency": p.Currency}
-	if p.With > 0 {
-		out["with_order"], out["expected_members"] = p.With, p.Members
-	}
 	seen := make(map[[32]byte]int)
 	sealed := make([]string, len(p.Items))
 	fingerprints := make([]string, len(p.Items))

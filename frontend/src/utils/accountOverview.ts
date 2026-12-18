@@ -8,6 +8,7 @@ export const overviewCategories = [
   ['restricted', '其他受限', 'Other limits'],
   ['paused', '暂停', 'Paused'],
   ['abnormal', '异常', 'Error'],
+  ['deleted', '已删除', 'Deleted'],
   ['unconfirmed', '待确认', 'Unknown']
 ] as const
 

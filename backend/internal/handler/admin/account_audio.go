@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"context"
+	"encoding/json"
 	"strconv"
 	"strings"
 
@@ -21,6 +23,20 @@ func (h *AccountHandler) Overview(c *gin.Context) {
 	result, err := repo.AccountOverview(c.Request.Context(), c.Query("type"), search, strings.TrimSpace(c.Query("privacy_mode")))
 	if err != nil {
 		response.ErrorFrom(c, err)
+		return
+	}
+	if c.Query("include_deleted_stock") == "1" {
+		stock := json.RawMessage("[]")
+		if reader, ok := repo.(interface {
+			DeletedInventory(context.Context) (json.RawMessage, error)
+		}); ok {
+			stock, err = reader.DeletedInventory(c.Request.Context())
+			if err != nil {
+				response.ErrorFrom(c, err)
+				return
+			}
+		}
+		response.Success(c, gin.H{"rows": result, "deleted_stock": stock})
 		return
 	}
 	response.Success(c, result)

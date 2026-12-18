@@ -25,7 +25,7 @@ BEGIN
  ASSERT jsonb_array_length(books->'orders')=jsonb_array_length(prior->'orders')+1;
  ASSERT NOT EXISTS(SELECT FROM jsonb_array_elements(books->'cash') AS entry
    WHERE entry ?| ARRAY['claim_id','payer','payee','project','operator_name','files','voucher','issued_at','settled_at']);
- FOREACH obsolete IN ARRAY ARRAY['refund','claim','settle','voucher'] LOOP
+ FOREACH obsolete IN ARRAY ARRAY['refund','claim','settle','voucher','allocate'] LOOP
    BEGIN
      PERFORM lite_run_command(gen_random_uuid(),obsolete,jsonb_build_object('order_id',oid,'amount',1),'finance');
      RAISE EXCEPTION USING ERRCODE='XX000',MESSAGE='obsolete command accepted';

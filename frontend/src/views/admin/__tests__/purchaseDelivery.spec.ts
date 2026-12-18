@@ -19,11 +19,9 @@ describe('整段交付内容', () => {
     expect(parseDelivery(' short \n\n other code\nhttps://example.invalid/1', 'phone').items)
       .toEqual(['short', 'other code', 'https://example.invalid/1'])
     expect(parseDelivery('=== 卡密内容 ===\n\n', 'phone').items).toEqual([])
-    expect(parseDelivery('text', 'fee').items).toEqual([])
   })
-  it('登记成功打开当前批次的库存，共用费用返回采购单', () => {
-    expect(purchaseDestination(8, 'account')).toEqual({ view: 'stock', order: 8 })
-    expect(purchaseDestination(5, 'phone')).toEqual({ view: 'stock', order: 5 })
-    expect(purchaseDestination(3, 'fee')).toEqual({ view: 'orders', order: 3 })
+  it('登记成功打开当前批次的库存', () => {
+    expect(purchaseDestination(8)).toEqual({ view: 'stock', order: 8 })
+    expect(purchaseDestination(5)).toEqual({ view: 'stock', order: 5 })
   })
 })

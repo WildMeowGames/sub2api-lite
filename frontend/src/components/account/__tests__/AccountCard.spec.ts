@@ -19,6 +19,24 @@ function mountCard() {
 }
 
 describe('personal account card', () => {
+  it('保留删除时最后读数，过了重置时间也不清零，不显示操作开关', async () => {
+    const card = mountCard()
+    const confirmed = '2026-01-10T01:02:03Z'
+    await card.setProps({ overview: {
+      category: 'deleted', testable: false, refreshable: false, schedulable: false, five_full: false, seven_full: false,
+      deletion: { confirmed_at: confirmed, source: 'renew', five_used: 0, seven_used: 93, seven_reset: '2026-01-11T00:00:00Z' }
+    }, now: Date.parse('2026-02-01T12:00:00Z') })
+    for (const compact of [true, false]) {
+      await card.setProps({ compact })
+      expect(card.text()).toContain('已删除')
+      const snap = card.get('[data-testid="deletion-snapshot"]')
+      expect(snap.text()).toContain(confirmed)
+      expect(snap.text()).toContain('5h 已用0%')
+      expect(snap.text()).toContain('7d 已用93%')
+      expect(card.find('[role=switch], [data-testid=query-usage], .quota-recovery').exists()).toBe(false)
+    }
+  })
+
   it('shows actual automatic concurrency and only shows a limit for fixed mode', async () => {
     const card = mountCard()
     const account = { ...card.props('account'), current_concurrency: 6, concurrency: 10 }

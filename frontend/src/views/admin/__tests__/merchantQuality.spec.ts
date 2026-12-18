@@ -14,15 +14,25 @@ function sample() {
     { ...stock, id: 3, ordinal: 3, cost: 333, used_at: null, account_id: null, state: 'ready' }],
     accounts: [{ id: 101, ever_degraded: true, removed_at: day(12), upstream_at: day(14) }, { id: 102 }],
     source_history: { 1: { degraded_at: day(3), removed_at: day(12), upstream_at: day(14) } },
-    allocations: [{ target_order: 1, amount: 5 }], jobs: [], holds: [],
+    jobs: [], holds: [],
     week: { 1: 'healthy', 2: 'abnormal' }, week_details: { 1: { result: 'healthy' } } } as unknown as Books
   return { b, stock, order }
 }
 describe('商家七日表现', () => {
+  it('账号含接码成本，直接支出仍按收款商家统计一次', () => {
+    const { b, order } = sample()
+    b.orders.push({ ...order, product: 'phone', id: 8, merchant_id: 2, shop: '手机店', paid: 301 })
+    b.stock[0].phone_cost = 101
+    b.stock[1].phone_cost = 100
+    b.stock[2].phone_cost = 100
+    const rows = merchantQuality(b, '', undefined, now)
+    expect(rows.map(r => [r.paid, r.cost, r.accountUnits, r.phoneUnits])).toEqual([[1000, 1301, 3, 0], [301, 0, 0, 3]])
+    expect(rows[0].weekCost).toBe(868)
+  })
   it('按实付与分摊余数计算成本，历史质量独立于当前移除和可用状态', () => {
     const { b } = sample()
     const [row] = merchantQuality(b, 'jiadian', { 102: { category: 'available' } } as OverviewRows, now)
-    expect(row).toMatchObject({ cost: 1005, weekCost: 671, mature: 3, activated: 2, stored: 1, healthy: 1, abnormal: 1, pending: 0 })
+    expect(row).toMatchObject({ cost: 1000, weekCost: 667, mature: 3, activated: 2, stored: 1, healthy: 1, abnormal: 1, pending: 0 })
     expect(row.week[0].evidence?.result).toBe('healthy')
     expect(Object.fromEntries(row.counts)).toMatchObject({ 已购: 3, 曾降智: 1, 本地移除: 1, 上游删除: 1, 当前可用: 1 })
     expect(merchantQuality(b, '', undefined, now)[0].counts[2][1]).toBe('—')
@@ -31,7 +41,6 @@ describe('商家七日表现', () => {
     const { b, order } = sample()
     b.orders = [{ ...order, status: 'recorded', paid_at: null } as Order]
     b.stock = []
-    b.allocations = []
     const [row] = merchantQuality(b, '', undefined, now)
     expect(row).toMatchObject({ cost: 1000, mature: 0, stored: 0, pending: 0, undelivered: 0 })
     expect(Object.fromEntries(row.counts)).toMatchObject({ 已购: 3, 未启用库存: 0 })
@@ -42,8 +51,8 @@ describe('商家七日表现', () => {
     b.stock.push({ ...stock, id: 4, ordinal: 4, cost: 0, account_id: 103, used_at: day(4), delivered_at: day(3), replacement_for: 3 })
     b.week[4] = 'healthy'
     const [row] = merchantQuality(b, '', undefined, now)
-    expect(row).toMatchObject({ mature: 3, activated: 3, stored: 0, weekCost: 1005, healthy: 2 })
-    expect(row.week.find(s => s.id === 103)?.paid).toBe(334)
+    expect(row).toMatchObject({ mature: 3, activated: 3, stored: 0, weekCost: 1000, healthy: 2 })
+    expect(row.week.find(s => s.id === 103)?.paid).toBe(333)
     expect(Object.fromEntries(row.counts)).toMatchObject({ 已购: 3, 免费补发: 1 })
   })
   it('已用后再次绑定时，接码按实际消耗时间或对应任务只分配一次，其他币种不混加', () => {
@@ -63,8 +72,8 @@ describe('商家七日表现', () => {
       8: { target_unit: 4, charged_at: day(3), reason: 'task' }
     }
     const [first, second] = merchantQuality(b, '', undefined, now)
-    expect([first.cost, second.cost]).toEqual([1075, 940])
-    expect([first.weekCost, second.weekCost]).toEqual([741, 940])
+    expect([first.cost, second.cost]).toEqual([1070, 940])
+    expect([first.weekCost, second.weekCost]).toEqual([737, 940])
     expect(second.pending).toBe(1)
     expect(phoneCosts(b).unassigned.get('USD')?.amount).toBe(70)
     expect(Object.fromEntries(second.counts)).toMatchObject({ 曾降智: 0, 本地移除: 0, 上游删除: 0 })
