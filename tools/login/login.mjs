@@ -136,7 +136,7 @@ export async function completeLogin(input, report = () => {}, options = {}) {
     let after = ''
     for (let step = 0; step < 8 && !finished; step++) {
       const result = await Promise.race([
-        page.waitForFunction(loginPage, { after }).then(handle => handle.jsonValue()), failure, callback
+        page.waitForFunction(loginPage, { after }, { polling: 100 }).then(handle => handle.jsonValue()), failure, callback
       ])
       if (result.code) return result
       if (new URL(page.url()).origin !== new URL(input.authorize_url).origin) throw new Error('login_page_changed')
