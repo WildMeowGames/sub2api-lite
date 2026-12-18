@@ -180,6 +180,8 @@ export const names: Record<string, string> = {
   password_rejected: '密码不正确', totp_rejected: '2FA 验证失败', totp_missing: '缺少 2FA 密钥', invalid_totp: '2FA 密钥格式有误',
   phone_verification_required: '需要短信验证', email_verification_required: '需要邮箱验证码',
   security_check: '需要真人验证', workspace_required: '需要选择工作区', account_deactivated: '账号已停用',
+  region_unsupported: '登录出口所在地区不受支持，请检查全局代理',
+  proxy_unreachable: '无法连接全局 HTTP 代理，请检查主机和端口', login_forbidden: '授权站点拒绝访问（403）',
   login_rejected: '登录被拒绝', callback_invalid: '登录回调无效', login_exchange_failed: '授权保存失败',
   login_page_changed: '登录页面有变化',
   account_deleted: '已删除',

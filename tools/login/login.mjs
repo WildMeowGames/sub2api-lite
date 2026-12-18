@@ -27,6 +27,7 @@ export function loginError(payload) {
     invalid_otp: 'totp_rejected', invalid_totp: 'totp_rejected',
     phone_verification_required: 'phone_verification_required',
     too_many_requests: 'throttled', rate_limit_exceeded: 'throttled',
+    unsupported_country_region_territory: 'region_unsupported',
     security_check_required: 'security_check', challenge_required: 'security_check'
   })[code]
 }
@@ -56,7 +57,7 @@ function loginPage({ after }) {
 }
 
 export async function completeLogin(input, report = () => {}, options = {}) {
-  const launch = { headless: true, ...options.launch }
+  const launch = { headless: process.env.LITE_LOGIN_HEADLESS !== '0', ...options.launch }
   if (process.env.LITE_LOGIN_BROWSER) launch.executablePath = process.env.LITE_LOGIN_BROWSER
   if (input.proxy_url) {
     const proxy = new URL(input.proxy_url)
@@ -99,7 +100,7 @@ export async function completeLogin(input, report = () => {}, options = {}) {
       if (error === 'net::ERR_ABORTED') return
       report({ step: 'login_diagnostic', path: new URL(request.url()).pathname,
         error_code: error.match(/ERR_[A-Z_]+/)?.[0] })
-      fail(new Error('network'))
+      fail(new Error(/ERR_PROXY_CONNECTION_FAILED|ERR_TUNNEL_CONNECTION_FAILED|ERR_NO_SUPPORTED_PROXIES/.test(error) ? 'proxy_unreachable' : 'network'))
     })
     page.on('response', async response => {
       const url = new URL(response.url())
@@ -110,14 +111,21 @@ export async function completeLogin(input, report = () => {}, options = {}) {
         fail(new Error('security_check'))
         return
       }
-      if (!url.pathname.startsWith('/api/accounts/')) return
-      report({ step: 'login_response', path: url.pathname, status })
-      let reason
+      if (!url.pathname.startsWith('/api/accounts/') && url.pathname !== new URL(input.authorize_url).pathname) return
+      let reason, error_code, error_type
       if (response.headers()['content-type']?.includes('json')) {
-        try { reason = loginError(await response.json()) } catch {}
+        try {
+          const payload = await response.json()
+          reason = loginError(payload)
+          const error = payload?.error
+          const code = typeof error === 'string' ? error : error?.code || payload?.code
+          if (typeof code === 'string' && /^[a-zA-Z][a-zA-Z0-9_.-]{0,95}$/.test(code)) error_code = code
+          if (typeof error?.type === 'string' && /^[a-zA-Z][a-zA-Z0-9_.-]{0,95}$/.test(error.type)) error_type = error.type
+        } catch {}
       }
+      report({ step: 'login_response', path: url.pathname, status, error_code, error_type })
       if (status < 400 && !reason) return
-      reason ||= status === 429 ? 'throttled' : status >= 500 ? 'upstream' : status === 403 ? 'security_check' : 'login_rejected'
+      reason ||= status === 429 ? 'throttled' : status >= 500 ? 'upstream' : status === 403 ? 'login_forbidden' : 'login_rejected'
       fail(new Error(reason))
     })
     // Attach the rejection handler before navigation so a fast error response
@@ -172,7 +180,7 @@ export async function completeLogin(input, report = () => {}, options = {}) {
     report({ step: 'login_diagnostic', path: page ? new URL(page.url()).pathname : '', error_type: error?.name,
       error_code: error?.message?.match(/(?:net::)?ERR_[A-Z_]+|ECONN[A-Z]+/)?.[0] })
     if (error?.name === 'TimeoutError') throw new Error('timeout')
-    const known = /^(account_deleted|account_deactivated|password_rejected|totp_rejected|invalid_totp|totp_missing|phone_verification_required|email_verification_required|security_check|throttled|upstream|login_rejected|login_runtime|callback_invalid|workspace_required|login_page_changed)$/
+    const known = /^(account_deleted|account_deactivated|password_rejected|totp_rejected|invalid_totp|totp_missing|phone_verification_required|email_verification_required|security_check|region_unsupported|proxy_unreachable|throttled|upstream|login_forbidden|login_rejected|login_runtime|callback_invalid|workspace_required|login_page_changed)$/
     if (known.test(error?.message)) throw error
     throw new Error('network')
   } finally {

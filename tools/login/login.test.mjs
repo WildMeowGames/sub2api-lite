@@ -16,6 +16,10 @@ before(async () => {
     res.setHeader('Content-Type', 'text/html')
     if (req.method === 'POST') received.push({ path: url.pathname, mode, body: new URLSearchParams(body) })
     if (url.pathname === '/authorize' || url.pathname === '/log-in') {
+      if (mode === 'region' || mode === 'forbidden') {
+        res.writeHead(403, { 'Content-Type': 'application/json' })
+        return res.end(JSON.stringify({ error: { code: mode === 'region' ? 'unsupported_country_region_territory' : 'request_forbidden', type: 'request_forbidden' } }))
+      }
       if (mode === 'challenge_header') {
         res.setHeader('cf-mitigated', 'challenge')
         return res.end('<p>Please wait</p>')
@@ -113,6 +117,21 @@ test('fills all six visible TOTP boxes', async () => {
 test('an explicit challenge response stops before submitting credentials', async () => {
   await assert.rejects(completeLogin(input('challenge_header'), () => {}, options), /^Error: security_check$/)
   assert.equal(received.filter(e => e.mode === 'challenge_header').length, 0)
+})
+test('an unsupported login region is reported with the provider code before submitting credentials', async () => {
+  const steps = []
+  await assert.rejects(completeLogin(input('region'), event => steps.push(event), options), /^Error: region_unsupported$/)
+  assert.ok(steps.some(event => event.step === 'login_response' && event.status === 403 &&
+    event.error_code === 'unsupported_country_region_territory' && event.error_type === 'request_forbidden'))
+  assert.equal(received.filter(event => event.mode === 'region').length, 0)
+})
+test('a plain 403 is distinguished from a security verification page', async () => {
+  await assert.rejects(completeLogin(input('forbidden'), () => {}, options), /^Error: login_forbidden$/)
+  assert.equal(received.filter(event => event.mode === 'forbidden').length, 0)
+})
+test('an unreachable proxy is identified without submitting credentials', async () => {
+  await assert.rejects(completeLogin({ ...input('proxy'), proxy_url: 'http://127.0.0.1:1' }, () => {}, options), /^Error: proxy_unreachable$/)
+  assert.equal(received.filter(event => event.mode === 'proxy').length, 0)
 })
 for (const [mode, reason] of [['phone', 'phone_verification_required'], ['captcha', 'security_check'], ['email', 'email_verification_required'], ['bad_password', 'password_rejected'], ['deleted', 'account_deleted'], ['bad_state', 'callback_invalid']]) {
   test(`stops once for ${mode}`, async () => {
