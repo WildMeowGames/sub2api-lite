@@ -17,7 +17,7 @@ export interface OperationEntry {
 
 export const scopes: Record<string, string> = {
   account: '账号与检测', market: '商家查询', purchase: '采购与回执', inventory: '库存',
-  authorization: '授权', finance: '费用与报销', analysis: '采集与分析'
+  authorization: '授权', finance: '消费清单', analysis: '采集与分析'
 }
 export const outcomes: Record<string, string> = {
   problems: '仅看异常与重试', failed: '失败', attention: '需关注', retry: '自动重试',
@@ -29,8 +29,8 @@ export const labels: Record<string, string> = {
   partial_feed: '部分报价需要更新', quote_total: '查询整单应付', quote_unconfirmed: '暂未确认整单金额', product_detail: '查询商品', payment_methods: '查询支付方式', market_offers: '刷新报价',
   market_trend: '刷新行情', review: '账号回看', compare: '降智分析', load_gap: '并发采集缺口',
   save_lookup: '保存商家询价进度', restore_lookup: '重启后恢复商家询价',
-  load_write: '保存并发采样', week_capture: '七日质量采样', upload_voucher: '上传凭证',
-  voucher_pack: '下载凭证包', save_profile: '保存采购资料', quota_write: '保存额度记录',
+  load_write: '保存并发采样', week_capture: '七日质量采样',
+  save_profile: '保存采购资料', quota_write: '保存额度记录',
   job_state: '授权状态', claim_job: '领取授权任务', save_job: '保存授权结果', hold_state: '权益占用',
   phone_review: '接码扣费与交付核对', owner: '本人核对', manual_review: '人工核对', no_delivery: '未收到交付', rejected: '服务方拒绝', unexpected: '其他异常',
   delivery_check: '核对收货', applied: '已核对入库', superseded: '已被新回执替代', withdrawn: '已撤回确认',
@@ -53,7 +53,7 @@ export const labels: Record<string, string> = {
   already_changed: '已由其他请求完成更新', access_token: '访问令牌', refresh_token: '续期令牌',
   account_id: '账号标识', email: '邮箱',
   receipt_state: '收到回执', payment_posted: '付款入账',
-  amount_changed: '实付变更', claim_line: '流水列入报销单', account: '账号变动', check: '降智检测',
+  amount_changed: '实付变更', account: '账号变动', check: '降智检测',
   check_skipped: '检测未写入', auth: '认证状态', schedule: '调度状态', quota_query: '额度查询',
   purchase: '来源变动', reauth: '重新授权', rate_limit: '限流', restricted: '临时禁调', overload: '过载',
   storage: '数据库操作失败', request_failed: '请求失败', invalid_input: '参数有误', unknown_action: '未知操作',
@@ -84,7 +84,7 @@ export const fieldLabels: Record<string, string> = {
   origin: '任务来源', budget_ms: '单次处理时限 (ms)', error_type: '异常类型', error_code: '错误码',
   failure_at: '报错位置', returned: '已返回字段', missing: '缺少字段', expected_delivered: '提交前已入库',
   offset: '报价起始位置', quoted_total: '整单应付（分）', quoted_fee: '报价手续费（元）', method: '支付方式', duration_ms: '耗时 (ms)', http_status: 'HTTP 状态', source: '来源', item: '商品编号', attempt: '尝试次数',
-  retry_ms: '重试间隔 (ms)', unit_id: '库存编号', quantity: '数量', claim_id: '报销单', result_id: '结果编号',
+  retry_ms: '重试间隔 (ms)', unit_id: '库存编号', quantity: '数量', result_id: '结果编号',
   receipt_id: '回执编号', cash_id: '流水编号', hold_id: '预留编号', count: '记录数',
   minimum: '最低购买量', maximum: '可购库存', unit_price: '单价（分）', methods: '可用支付方式',
   amount: '金额（最小货币单位）', previous_amount: '原金额（最小货币单位）', before: '原状态', after: '新状态',

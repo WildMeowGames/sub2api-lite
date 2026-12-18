@@ -50,7 +50,6 @@ export interface Stock {
   replacement_for: number | null
 }
 export interface Cash {
-  issued_at?: string | null
   payment_fee?: number | null
   id: number
   order_id: number
@@ -59,16 +58,8 @@ export interface Cash {
   method: string
   currency: string
   amount: number
-  payer: string
-  payee: string
-  operator_name: string
-  project: string
   shop: string
   occurred_at: string
-  voucher: string
-  files: number[]
-  claim_id: number | null
-  settled_at: string
 }
 export interface Job {
   id: number
@@ -144,7 +135,6 @@ export interface Edit {
   job?: Job
   hold?: Hold
   owner?: Owner
-  ids?: number[]
 }
 export const names: Record<string, string> = {
   account: '账号',
@@ -153,8 +143,6 @@ export const names: Record<string, string> = {
   wechat: '微信',
   alipay: '支付宝',
   other: '其他',
-  personal: '个人垫付',
-  company: '公司支付',
   pending: '待付款',
   review: '待核对',
   hold_phone: '预留接码权益',
@@ -200,9 +188,6 @@ export const names: Record<string, string> = {
   allocate: '分摊共用费用',
   replace: '登记免费补发',
   cancel: '取消本地订单',
-  voucher: '登记凭证',
-  claim: '生成报销单',
-  settle: '确认到账',
   upstream_removed: '确认上游已删除',
   pause: '暂停',
   skip: '跳过并释放',
@@ -243,18 +228,6 @@ export const bookAPI = {
       }, error)
       throw error
     }
-  },
-  async upload(id: number, file: File) {
-    await apiClient.post('/procurement/vouchers/' + id, file, { headers: { 'Content-Type': file.type } })
-  },
-  async pack(ids: number[]) {
-    return (
-      await apiClient.post<Blob>(
-        '/procurement/voucher-pack',
-        { ids },
-        { responseType: 'blob', timeout: 120000 }
-      )
-    ).data
   }
 }
 export function minor(v: string | number) {
@@ -269,68 +242,4 @@ export function download(file: Blob, name: string) {
   link.href = URL.createObjectURL(file)
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 10000)
-}
-export function csvCell(value: unknown) {
-  const s = String(value ?? '')
-  const numeric = typeof value === 'number' && Number.isFinite(value)
-  return '"' + ((!numeric && /^[\s]*[=+@-]/.test(s)) || /^\d{12,}$/.test(s) ? "'" : '') + s.replace(/"/g, '""') + '"'
-}
-export function cashNet(rows: Cash[]) {
-  return rows.reduce((n, c) => n + c.amount, 0)
-}
-export function expenseState(c: Cash) {
-  if (c.payer === 'company') return '公司支付'
-  if (c.settled_at) return '已报销'
-  if (c.claim_id) return '已列单'
-  if (!c.voucher?.trim() && !c.files.length) return '待补凭证'
-  return '待报销'
-}
-export function cashCSV(rows: Cash[], sets: Record<number, number> = {}) {
-  const lines = [
-    [
-      '流水',
-      '交易时间',
-      '交易号',
-      '同次采购首单',
-      '商家',
-      '商家单号',
-      '批次',
-      '收款方',
-      '付款方',
-      '经办人',
-      '项目',
-      '币种',
-      '付款',
-      '其中手续费（已含）',
-      '凭证引用',
-      '附件编号',
-      '报销单',
-      '报销状态',
-      '列单时间',
-      '结清时间'
-    ],
-    ...rows.map((c) => [
-      c.id,
-      dateTime(c.occurred_at),
-      c.transaction_no,
-      sets[c.order_id],
-      c.shop,
-      c.merchant_order,
-      c.order_id,
-      c.payee,
-      names[c.payer],
-      c.operator_name,
-      c.project,
-      c.currency,
-      (c.amount / 100).toFixed(2),
-      c.payment_fee ?? '',
-      c.voucher,
-      c.files.join(' '),
-      c.claim_id,
-      expenseState(c),
-      c.issued_at ? dateTime(c.issued_at) : '',
-      c.settled_at ? dateTime(c.settled_at) : ''
-    ])
-  ]
-  return '\uFEFF' + lines.map((row) => row.map(csvCell).join(',')).join('\r\n')
 }

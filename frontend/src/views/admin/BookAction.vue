@@ -4,7 +4,7 @@
       <div v-if="order || edit.stock" class="col-span-2 rounded-lg bg-gray-50 p-3 dark:bg-dark-800">
         <b>{{ shop }}</b> · {{ names[product] }} {{ order ? ' · 批次 #' + order.id : '' }}
         <p v-if="order" class="mt-1 break-words text-xs text-gray-500">{{ title }}</p>
-        <p v-if="order" class="mt-1">已入库 {{ order.delivered }}/{{ order.quantity }} · 实付 {{ money(order.paid, currency) }}</p>
+        <p v-if="order" class="mt-1"><template v-if="order.status !== 'recorded'">已入库 {{ order.delivered }}/{{ order.quantity }} · </template>实付 {{ money(order.paid, currency) }}</p>
       </div>
       <label v-if="action === 'deliver' || action === 'reserve'">数量
         <input v-model.number="quantity" class="input" required type="number" min="1" :max="maximum" />
@@ -12,9 +12,6 @@
       <label v-if="['allocate', 'correct'].includes(action)">
         {{ action === 'correct' ? '更正后实付' : '分摊至目标批次' }}（{{ currency }}）
         <input v-model="amount" required class="input" inputmode="decimal" />
-      </label>
-      <label v-if="action === 'voucher'">凭证引用
-        <input v-model.trim="voucher" class="input" placeholder="票据编号或归档位置" />
       </label>
       <label v-if="action === 'allocate'"
         >目标账号批次<select v-model="target" class="input" required>
@@ -112,13 +109,6 @@
       <p v-if="action === 'consume'" class="col-span-2">
         仅登记已实际使用的 1 份接码权益，成本会计入所选账号。
       </p>
-      <p v-if="action === 'claim'" class="col-span-2">
-        将选中的 {{ edit.ids?.length }} 笔个人流水列入同一张报销单。
-        <template v-if="sameClaimOwner">{{ claimAmount }}，结清需另行确认。</template>
-        <span v-else class="text-amber-600">请按同一经办人和币种分别列单。</span>
-      </p>
-      <p v-if="action === 'settle'" class="col-span-2">报销单 #{{ edit.cash?.claim_id }} 共 {{ claimItems.length }} 笔，{{ claimAmount }}。
-        已实际到账？</p>
       <p v-if="action === 'upstream_removed'" class="col-span-2">
         已收到上游明确删除 {{ edit.owner?.name }} 的通知？401 或临时异常不足以确认删除。
       </p>
@@ -127,7 +117,7 @@
       </p>
       <div class="col-span-2 mt-2 flex justify-end gap-2">
         <button type="button" :disabled="saving" class="btn btn-secondary" @click="close">返回</button>
-        <button class="btn btn-primary order-last" :disabled="saving || unchangedReview || !sameClaimOwner">
+        <button class="btn btn-primary order-last" :disabled="saving || unchangedReview">
           {{ saving ? '保存中…' : names[action] }}
         </button>
       </div>
@@ -138,15 +128,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
-import { bookAPI, cashNet, minor, money, names, phoneDelivery, phoneReason, type Books, type Edit } from '@/api/purchaseBook'
+import { bookAPI, minor, money, names, phoneDelivery, phoneReason, type Books, type Edit } from '@/api/purchaseBook'
 const props = defineProps<{ edit: Edit; books?: Books }>()
 const emit = defineEmits<{ close: []; saved: [id: number] }>()
-const { action, stock, job, cash, owner, ids } = props.edit
-const claimItems = (action === 'claim' || action === 'settle') ? props.books?.cash.filter(c =>
-  action === 'claim' ? ids?.includes(c.id) : c.claim_id === cash?.claim_id) ?? [] : []
-const sameClaimOwner = new Set(claimItems.map(c => JSON.stringify([c.operator_name, c.currency]))).size <= 1
-const claimAmount = '应报销 ' +
-  money(cashNet(claimItems), claimItems[0]?.currency ?? 'CNY')
+const { action, stock, job, cash, owner } = props.edit
 const order = props.edit.order ?? props.books?.orders.find((o) => o.id === stock?.order_id)
 const receipt = props.books?.receipts?.find((r) => r.order_id === order?.id)
 const phone = ref<number | ''>('')
@@ -163,8 +148,7 @@ const product = order?.product ?? stock?.product ?? 'account'
 const currency = order?.currency || 'CNY'
 const quantity = ref(action === 'deliver' && order ? order.quantity - order.delivered : 1)
 const maximum = action === 'deliver' && order ? order.quantity - order.delivered : stock ? 1 : 10000
-const amount = ref('')
-const voucher = ref(cash?.voucher || '')
+const amount = ref(action === 'correct' && cash ? (cash.amount / 100).toFixed(2) : '')
 const target = ref<number>(),
   prefix = ref(''),
   labels = ref(''),
@@ -177,7 +161,7 @@ function close() {
   if (!saving.value) emit('close')
 }
 async function submit() {
-  if (saving.value || unchangedReview.value || !sameClaimOwner) return
+  if (saving.value || unchangedReview.value) return
   problem.value = ''
   saving.value = true
   try {
@@ -186,9 +170,7 @@ async function submit() {
       job_id: job?.id,
       unit_id: stock?.id,
       cash_id: cash?.id,
-      claim_id: cash?.claim_id,
-      account_id: owner?.id || accountId.value || undefined,
-      ids
+      account_id: owner?.id || accountId.value || undefined
     }
     if (action === 'hold_phone') data.unit_id = phone.value || undefined
     if (props.edit.hold) Object.assign(data, {
@@ -199,7 +181,6 @@ async function submit() {
       service_ref: serviceRef.value || undefined,
       observed_at: observedAt.value ? new Date(observedAt.value).toISOString() : undefined
     })
-    if (action === 'voucher') data.voucher = voucher.value
     if (['allocate', 'correct'].includes(action)) data.amount = minor(amount.value)
     if (action === 'correct') data.previous = cash?.amount
     if (action === 'rebind') data.previous = stock?.account_id

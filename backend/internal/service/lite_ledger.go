@@ -14,8 +14,6 @@ type LiteLedger interface {
 	Analysis(context.Context, time.Time, time.Time, int64, int64, int64, int64) (json.RawMessage, error)
 	Books(context.Context) (json.RawMessage, error)
 	BookCommand(context.Context, string, string, json.RawMessage) (int64, error)
-	AddVoucher(context.Context, int64, string, []byte) error
-	Voucher(context.Context, int64) (string, []byte, error)
 }
 
 // Only a committed operation or an inventory job transition can prove a

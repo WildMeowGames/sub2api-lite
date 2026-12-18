@@ -73,13 +73,3 @@ func (r *personalRepository) BookCommand(ctx context.Context, request, op string
 	}
 	return id, err
 }
-func (r *personalRepository) AddVoucher(ctx context.Context, id int64, mime string, raw []byte) error {
-	_, err := r.db.ExecContext(ctx, "INSERT INTO lite_vouchers(cash_id,mime,content) VALUES((SELECT c.id FROM lite_cash c JOIN lite_orders o ON o.id=c.order_id WHERE c.id=$1 FOR UPDATE OF o),$2,$3) ON CONFLICT DO NOTHING", id, mime, raw)
-	return err
-}
-func (r *personalRepository) Voucher(ctx context.Context, id int64) (string, []byte, error) {
-	var mime string
-	var raw []byte
-	err := r.db.QueryRowContext(ctx, "SELECT v.mime,v.content FROM lite_vouchers v JOIN lite_cash c ON c.id=v.cash_id JOIN lite_orders o ON o.id=c.order_id WHERE v.id=$1", id).Scan(&mime, &raw)
-	return mime, raw, err
-}

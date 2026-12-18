@@ -51,7 +51,6 @@ type LiteActivityInfo struct {
 	UnitID     int64    `json:"unit_id,omitempty"`
 	CashID     int64    `json:"cash_id,omitempty"`
 	HoldID     int64    `json:"hold_id,omitempty"`
-	ClaimID    int64    `json:"claim_id,omitempty"`
 	Minimum    int      `json:"minimum,omitempty"`
 	Maximum    *int     `json:"maximum,omitempty"`
 	Price      *int64   `json:"unit_price,omitempty"`
@@ -103,7 +102,7 @@ func LiteActionScope(op string) string {
 		return "inventory"
 	case "reserve", "pause", "resume", "skip", "retry":
 		return "authorization"
-	case "allocate", "correct", "voucher", "claim", "settle":
+	case "allocate", "correct":
 		return "finance"
 	case "upstream_removed":
 		return "account"

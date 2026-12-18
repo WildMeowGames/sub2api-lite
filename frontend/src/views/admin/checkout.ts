@@ -20,3 +20,15 @@ export function purchaseProgress(orders: Order[]) {
     }
   }).filter(row => row.planned > 0)
 }
+
+export function purchaseSummary(orders: Order[]) {
+  const totals = new Map<string, number>()
+  let accounts = 0, phones = 0
+  for (const order of orders) {
+    if (order.paid == null || order.status === 'cancelled') continue
+    if (order.product === 'account') accounts += order.quantity
+    if (order.product === 'phone') phones += order.quantity
+    totals.set(order.currency, (totals.get(order.currency) ?? 0) + order.paid)
+  }
+  return { count: orders.length, accounts, phones, totals }
+}

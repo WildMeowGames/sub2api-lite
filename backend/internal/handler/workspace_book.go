@@ -1,16 +1,13 @@
 package handler
 
 import (
-	"archive/zip"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"io"
 	"math"
 	"net/http"
 	"strconv"
@@ -103,7 +100,7 @@ func (h *WorkspaceHandler) BookCommand(c *gin.Context) {
 		return 0
 	}
 	event.OrderID, event.AccountID, event.JobID = number("order_id"), number("account_id"), number("job_id")
-	event.Info = service.LiteActivityInfo{Quantity: number("quantity"), UnitID: number("unit_id"), CashID: number("cash_id"), ClaimID: number("claim_id"), HoldID: number("hold_id")}
+	event.Info = service.LiteActivityInfo{Quantity: number("quantity"), UnitID: number("unit_id"), CashID: number("cash_id"), HoldID: number("hold_id")}
 	for key, target := range map[string]**int64{"expected_delivered": &event.Info.Expected, "delivered": &event.Info.Delivered} {
 		if value, ok := input.Data[key].(float64); ok && value >= 0 && value <= 10000 && value == math.Trunc(value) {
 			n := int64(value)
@@ -146,69 +143,4 @@ func (h *WorkspaceHandler) BookCommand(c *gin.Context) {
 	}
 	event.Outcome = "ok"
 	response.Success(c, gin.H{"id": id})
-}
-
-const voucherLimit = 8 * 1024 * 1024
-
-func (h *WorkspaceHandler) UploadVoucher(c *gin.Context) {
-	middleware.SkipAudit(c)
-	repo := h.ledger(c)
-	if repo == nil {
-		return
-	}
-	id, _ := strconv.ParseInt(c.Param("cash"), 10, 64)
-	raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, voucherLimit))
-	if err != nil || len(raw) == 0 || id < 1 {
-		response.BadRequest(c, "请选择不超过 8 MiB 的凭证")
-		return
-	}
-	mime := http.DetectContentType(raw)
-	if mime != "image/png" && mime != "image/jpeg" && mime != "application/pdf" {
-		response.BadRequest(c, "凭证需为 PNG、JPG 或 PDF")
-		return
-	}
-	if repo.AddVoucher(c.Request.Context(), id, mime, raw) != nil {
-		response.BadRequest(c, "凭证保存失败，请核对流水")
-		return
-	}
-	response.Success(c, true)
-}
-func (h *WorkspaceHandler) VoucherPack(c *gin.Context) {
-	repo := h.ledger(c)
-	if repo == nil {
-		return
-	}
-	var input struct {
-		IDs []int64 `json:"ids"`
-	}
-	if c.ShouldBindJSON(&input) != nil || len(input.IDs) == 0 || len(input.IDs) > 1000 {
-		response.BadRequest(c, "请选择 1 到 1000 份凭证")
-		return
-	}
-	c.Header("Content-Disposition", "attachment; filename=vouchers.zip")
-	c.Header("Content-Type", "application/zip")
-	archive := zip.NewWriter(c.Writer)
-	seen := make(map[int64]bool)
-	for _, id := range input.IDs {
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		mime, raw, err := repo.Voucher(c.Request.Context(), id)
-		if err != nil {
-			if !c.Writer.Written() {
-				response.NotFound(c, "无法读取凭证")
-			}
-			return
-		}
-		ext := map[string]string{"application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png"}[mime]
-		f, err := archive.CreateHeader(&zip.FileHeader{Name: fmt.Sprintf("voucher-%d.%s", id, ext), Method: zip.Store})
-		if err != nil {
-			return
-		}
-		if _, err = f.Write(raw); err != nil {
-			return
-		}
-	}
-	_ = archive.Close()
 }

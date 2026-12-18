@@ -73,9 +73,6 @@ func (h *WorkspaceHandler) TrackOperation(scope, step string) gin.HandlerFunc {
 		if step == "review" {
 			a.AccountID, _ = strconv.ParseInt(c.Param("id"), 10, 64)
 		}
-		if step == "upload_voucher" {
-			a.Info.CashID, _ = strconv.ParseInt(c.Param("cash"), 10, 64)
-		}
 		service.RecordLiteActivity(h.repo, a)
 	}
 }

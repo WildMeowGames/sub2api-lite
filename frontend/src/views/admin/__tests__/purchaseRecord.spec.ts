@@ -33,6 +33,20 @@ describe('购后登记', () => {
       expect(save.mock.calls[0][1]).not.toHaveProperty(field)
     }
   })
+  it('更正历史实付只提交原金额和新金额，不显示虚构的入库进度', async () => {
+    const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(5)
+    const w = mount(BookAction, { props: { edit: { action: 'correct',
+      order: { id: 7, status: 'recorded', product: 'account', paid: 123, currency: 'CNY', shop: '示例' },
+      cash: { id: 5, amount: 123 }
+    } as any } })
+    expect(w.text()).not.toContain('已入库')
+    const amount = w.get<HTMLInputElement>('input[inputmode=decimal]')
+    expect(amount.element.value).toBe('1.23')
+    await amount.setValue('1.29')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(save).toHaveBeenCalledWith('correct', { order_id: 7, cash_id: 5, previous: 123, amount: 129 }, expect.any(String))
+  })
   it('拒绝重复行和缺少实付的批次，保留输入便于修改', async () => {
     const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(11)
     const w = mount(PurchaseRecord, { props: { offer } })

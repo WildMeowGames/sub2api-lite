@@ -5,7 +5,7 @@ DECLARE
  p jsonb := jsonb_build_object('shop','Demo','product','account','currency','CNY','source_id','local-test','title','Test',
    'quantity',2,'amount',101,'platform','manual','fingerprints',jsonb_build_array(repeat('a',64),repeat('b',64)),
    'sealed',jsonb_build_array('sealedA','sealedB'),'at','1999-01-01');
- a bigint; b bigint; c bigint; f bigint; pay bigint; pay_b bigint; claim bigint; uid bigint; j bigint; h bigint;
+ a bigint; b bigint; c bigint; f bigint; pay bigint; pay_b bigint; uid bigint; j bigint; h bigint;
  req uuid:=gen_random_uuid(); trash uuid:=gen_random_uuid(); stale uuid; purge uuid:=gen_random_uuid();
  data jsonb; books jsonb; task jsonb;
 BEGIN
@@ -24,10 +24,6 @@ BEGIN
  SELECT id INTO STRICT pay_b FROM lite_cash WHERE order_id=b;
  f:=lite_record_purchase(gen_random_uuid(),p||'{"product":"fee","quantity":1,"fingerprints":[],"sealed":[]}');
  PERFORM lite_buy('allocate',jsonb_build_object('order_id',f,'target',a,'amount',50));
- PERFORM lite_expense('voucher',jsonb_build_object('cash_id',pay,'voucher','demo'));
- PERFORM lite_expense('voucher',jsonb_build_object('cash_id',pay_b,'voucher','demo'));
- claim:=lite_expense('claim',jsonb_build_object('ids',jsonb_build_array(pay,pay_b)));
- INSERT INTO lite_vouchers(cash_id,mime,content) VALUES(pay,'image/png','data');
  PERFORM lite_inventory('reserve',jsonb_build_object('order_id',a,'quantity',1,'unit_id',uid));
  SELECT id INTO STRICT j FROM lite_authorizations WHERE unit_id=uid;
  h:=lite_entitlement('hold_phone',jsonb_build_object('job_id',j,'unit_id',(SELECT id FROM lite_units WHERE order_id=b AND ordinal=1)));
@@ -55,10 +51,10 @@ BEGIN
    RAISE EXCEPTION USING ERRCODE='XX000',MESSAGE='hidden job could be changed';
  EXCEPTION WHEN raise_exception THEN NULL; END;
  BEGIN
-   PERFORM lite_run_command(gen_random_uuid(),'voucher',jsonb_build_object('cash_id',pay,'voucher','changed'),'finance');
+   PERFORM lite_run_command(gen_random_uuid(),'correct',jsonb_build_object('cash_id',pay,'previous',101,'amount',102),'finance');
    RAISE EXCEPTION USING ERRCODE='XX000',MESSAGE='hidden payment could be changed';
  EXCEPTION WHEN raise_exception THEN NULL; END;
- ASSERT (SELECT voucher='demo' FROM lite_cash WHERE id=pay);
+ ASSERT (SELECT amount=101 FROM lite_cash WHERE id=pay);
  ASSERT (SELECT status='waiting' FROM lite_authorizations WHERE id=j);
  c:=lite_record_purchase(gen_random_uuid(),p||jsonb_build_object('with_order',b,'expected_members',1,
     'fingerprints',jsonb_build_array(repeat('e',64),repeat('f',64))));
@@ -66,7 +62,7 @@ BEGIN
  ASSERT lite_change_purchase(gen_random_uuid(),'restore_purchase',data||jsonb_build_object('deletion_id',trash))=a;
  ASSERT (SELECT id=uid AND state='reserved' FROM lite_stock WHERE order_id=a AND ordinal=1);
  ASSERT (lite_book_details()->'purchase_sets'->>c::text)::bigint=a;
- ASSERT EXISTS(SELECT FROM lite_cash WHERE id=pay AND claim_id=claim);
+ ASSERT EXISTS(SELECT FROM lite_cash WHERE id=pay AND amount=101);
  ASSERT (lite_book_details()->'delivery_units' ? uid::text);
  stale:=trash;
  trash:=gen_random_uuid();
@@ -83,7 +79,7 @@ BEGIN
  ASSERT NOT EXISTS(SELECT FROM lite_delivery_items WHERE unit_id=uid);
  ASSERT NOT EXISTS(SELECT FROM lite_cash WHERE id=pay);
  ASSERT NOT EXISTS(SELECT FROM lite_allocations WHERE target_order=a);
- ASSERT EXISTS(SELECT FROM lite_claims WHERE id=claim);
+ ASSERT EXISTS(SELECT FROM lite_cash WHERE id=pay_b AND amount=101);
  ASSERT NOT EXISTS(SELECT FROM lite_entitlements WHERE id=h);
  ASSERT NOT EXISTS(SELECT FROM lite_authorizations WHERE id=j);
  ASSERT (SELECT state='ready' FROM lite_stock WHERE order_id=b AND ordinal=1);
@@ -104,7 +100,7 @@ BEGIN
  PERFORM lite_change_purchase(trash,'delete_purchase',jsonb_build_object('order_id',b));
  PERFORM lite_change_purchase(gen_random_uuid(),'purge_purchase',jsonb_build_object('order_id',b,'deletion_id',trash));
  ASSERT NOT EXISTS(SELECT FROM lite_authorizations WHERE id=j);
- ASSERT NOT EXISTS(SELECT FROM lite_claims WHERE id=claim);
+ ASSERT NOT EXISTS(SELECT FROM lite_cash WHERE id=pay_b);
  ASSERT NOT EXISTS(SELECT FROM lite_purchase_sets);
  ASSERT NOT EXISTS(SELECT FROM lite_entitlements WHERE id=h);
  RAISE NOTICE 'purchase, conceal, restore, purge, cross-order billing and replay checks passed';
