@@ -31,6 +31,7 @@ export const labels: Record<string, string> = {
   job_state: '授权状态', claim_job: '领取授权任务', save_job: '保存授权结果', hold_state: '权益占用',
   phone_review: '接码扣费与交付核对', owner: '本人核对', manual_review: '人工核对', no_delivery: '未收到交付', rejected: '服务方拒绝', unexpected: '其他异常',
   delivery_check: '核对收货', applied: '已核对入库', superseded: '已被新回执替代', withdrawn: '已撤回确认',
+  checkout_state: '商家结算进度', identified: '已记录原单', not_ordered: '已核实未下单',
   browser: '浏览器', browser_request: '浏览器未收到结果', receipt_parse: '识别回执摘要',
   parsed: '已识别，待本人核对', ambiguous_receipt: '同一摘要包含不同订单信息', receipt_no_reference: '未识别到订单号或交易号',
   receipt_too_long: '摘要过长', receipt_delivery_overflow: '交付超过成交数量', receipt_invalid: '回执识别异常',
@@ -69,6 +70,7 @@ export const fieldLabels: Record<string, string> = {
   email: '邮箱', service_ref: '服务流水号', unit_label: '库存标识',
   observed_at: '结果发生时间', elapsed_ms: '预留至核对 (ms)', billing: '扣费状态', delivery_result: '实际交付', review_id: '核对编号',
   previous_review: '上次核对编号', previous_delivery: '上次交付状态',
+  checkout_id: '结算记录编号',
   origin: '任务来源', budget_ms: '单次处理时限 (ms)', error_type: '异常类型', error_code: '错误码',
   failure_at: '报错位置', returned: '已返回字段', missing: '缺少字段', expected_delivered: '提交前已入库',
   offset: '报价起始位置', quoted_total: '整单应付（分）', quoted_fee: '报价手续费（元）', method: '支付方式', duration_ms: '耗时 (ms)', http_status: 'HTTP 状态', source: '来源', item: '商品编号', attempt: '尝试次数',
@@ -84,6 +86,8 @@ export function displayValue(key: string, value: string | number | string[], ste
   if (key === 'before' || key === 'after') {
     if (step === 'delivery_check' && value === 'waiting') return '待核对付款'
     if (step === 'receipt_state' && value === 'paid') return '已支付'
+    if (step === 'checkout_state' && value === 'paid') return '已核对付款'
+    if (step === 'checkout_state' && value === 'unconfirmed') return '结算待核对'
   }
   if (key === 'observed_at') return new Date(String(value)).toLocaleString('sv-SE')
   if (key === 'delivery_result' || key === 'previous_delivery') return phoneDelivery[String(value) as keyof typeof phoneDelivery] || String(value)

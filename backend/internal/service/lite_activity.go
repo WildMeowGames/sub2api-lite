@@ -97,7 +97,7 @@ func RecordLiteActivity(store any, a LiteActivity) {
 
 func LiteActionScope(op string) string {
 	switch op {
-	case "order", "receipt", "cancel":
+	case "order", "receipt", "cancel", "checkout", "reset_checkout":
 		return "purchase"
 	case "deliver", "replace", "consume", "hold_phone", "release_phone", "spent_phone", "uncertain_phone", "review_phone", "bind", "rebind":
 		return "inventory"

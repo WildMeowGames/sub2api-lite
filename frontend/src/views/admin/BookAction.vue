@@ -264,6 +264,12 @@
         已收到上游明确删除 {{ edit.owner?.name }} 的通知？401 或临时异常不足以确认删除。
       </p>
       <p v-if="action === 'cancel'" class="col-span-2">此操作只取消本地记录，商家端仍需单独处理。</p>
+      <template v-if="action === 'reset_checkout'">
+        <p class="col-span-2">确认后可重新打开商家商品页。已有商家单号时，请返回保存原单回执。</p>
+        <label class="col-span-2 flex items-center gap-2">
+          <input v-model="checkedNoOrder" type="checkbox" required />已查商家订单和支付账单，确认未下单且未扣款
+        </label>
+      </template>
       <label v-if="changed" class="col-span-2 flex items-center gap-2 text-amber-600">
         <input
           required
@@ -316,6 +322,8 @@ const deliveryResult = ref(lastReview?.delivery ?? 'unknown')
 const unchangedReview = computed(() => action === 'review_phone' && deliveryResult.value === lastReview?.delivery &&
   serviceRef.value === (lastReview?.service_ref || '') && reviewReason.value === lastReview?.reason)
 const acceptChanges = ref(false)
+const checkedNoOrder = ref(false)
+const checkout = order ? props.books?.checkouts?.[order.id] : undefined
 const check = receipt ? props.books?.delivery_checks?.[receipt.id] : undefined
 const confirmDelivery = ref(check?.state === 'waiting')
 const actualMethod = ref((action === 'pay' && receipt?.method) || order?.method || 'other')
@@ -466,6 +474,9 @@ async function submit() {
         project: project.value,
         currency: currency.value
       })
+    if (action === 'reset_checkout') Object.assign(data, {
+      previous_checkout: checkout?.id, checked_no_order: checkedNoOrder.value
+    })
     if (action === 'hold_phone') data.unit_id = phone.value || undefined
     if (props.edit.hold) Object.assign(data, {
       hold_id: props.edit.hold.id,

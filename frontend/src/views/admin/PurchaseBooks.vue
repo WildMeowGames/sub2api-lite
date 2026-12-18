@@ -42,12 +42,17 @@
             @click="status = status === s ? '' : s"
           >
             <span class="text-xs text-gray-500">{{ names[s] }}</span
-            ><b class="ml-3 text-xl">{{ books.orders.filter((o) => orderPhase(o) === s).length }}</b>
+            ><b class="ml-3 text-xl">{{ matchingOrders.filter((o) => phase(o) === s).length }}</b>
           </button>
         </div>
-        <p class="text-xs text-gray-500">
-          在商家页面扫码。拿到单号即可保存回执，付款后补充交易信息。待核对的订单请先查原单，避免重复付款。
-        </p>
+        <div class="flex flex-wrap gap-x-6 gap-y-2 text-xs text-gray-500">
+          <span v-for="r in toPay" :key="r.method + r.currency">
+            {{ names[r.method] }} · {{ r.currency }} 待付 {{ r.count }} 笔
+            <b v-if="r.quoted"> · {{ r.quoted }} 笔商家报价合计 {{ money(r.total, r.currency) }}</b>
+            <span v-if="r.count > r.quoted"> · {{ r.count - r.quoted }} 笔未询到整单价</span>
+          </span>
+          <span>逐笔在商家页面扫码。待核对的订单请先查原单，避免重复付款。</span>
+        </div>
         <article v-for="o in orders" :key="o.id" class="card space-y-3 p-4">
           <header class="flex items-center gap-3">
             <a :href="'/usage?view=activity&order=' + o.id" target="_blank" rel="noopener" class="text-xs text-gray-500 hover:text-primary-600 hover:underline">#{{ o.id }} · 操作日志</a
@@ -55,10 +60,13 @@
             ><span class="badge">{{ names[o.product] }} × {{ o.quantity }}</span
             ><span>{{ names[o.method] }}</span
             ><span class="ml-auto text-xs text-gray-500">{{ dateTime(o.paid_at || o.created_at) }}</span
-            ><b class="text-primary-600">{{ names[orderPhase(o)] }}</b>
+            ><b class="text-primary-600">{{ names[phase(o)] }}</b>
           </header>
           <p class="break-words text-gray-500">
             {{ o.title }} <span v-if="o.merchant_order"> · 商家单号 {{ o.merchant_order }}</span>
+          </p>
+          <p v-if="books.checkouts?.[o.id]?.state === 'unconfirmed'" class="text-xs text-amber-700 dark:text-amber-400">
+            {{ dateTime(books.checkouts[o.id].started_at) }} 发起结算，尚未确认是否生成商家订单。请核对商家订单和支付账单，拿到单号后保存回执。
           </p>
           <div
             v-if="receipts(o.id).length"
@@ -93,31 +101,31 @@
             </button>
             <div class="ml-auto flex items-center gap-3">
               <a
-                v-if="o.merchant_order && ['16688', 'wzyp'].includes(o.platform)"
+                v-if="(o.merchant_order || books.checkouts?.[o.id]?.state === 'unconfirmed') && ['16688', 'wzyp'].includes(o.platform)"
                 :href="o.platform === '16688' ? 'https://www.16688.com.cn/order' : 'https://wzyp.cn/order'"
                 target="_blank"
                 rel="noopener noreferrer"
-                @click="copyOrder(o.merchant_order)"
-                >复制单号查原单</a
+                @click="o.merchant_order && copyOrder(o.merchant_order)"
+                >{{ o.merchant_order ? '复制单号查原单' : '前往商家查单' }}</a
               >
               <button v-if="o.status !== 'cancelled'" @click="edit = { action: 'receipt', order: o }">
                 {{ receipts(o.id).length ? '查看回执' : '保存回执' }}
               </button>
               <template v-if="o.status === 'pending'">
                 <button
-                  v-if="receipts(o.id)[0]?.payment_state !== 'paid'"
+                  v-if="receipts(o.id)[0]?.payment_state !== 'paid' && books.checkouts?.[o.id]?.state !== 'unconfirmed'"
                   @click="edit = { action: 'cancel', order: o }"
                 >
                   取消
                 </button>
-                <a
-                  v-if="!o.merchant_order && validURL(o.url)"
+                <button v-if="books.checkouts?.[o.id]?.state === 'unconfirmed'"
+                  @click="edit = { action: 'reset_checkout', order: o }">确认未下单</button>
+                <button
+                  v-else-if="!o.merchant_order && shopURL(o.url)"
                   class="btn btn-secondary btn-sm"
-                  :href="o.url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  @click="copyQuantity(o.quantity)"
-                  >复制数量并前往商家</a
+                  :disabled="opening.has(o.id) || busy"
+                  @click="checkout(o)"
+                  >{{ opening.has(o.id) ? '保存进度中…' : '复制数量并前往商家' }}</button
                 >
                 <button
                   v-if="!['closed', 'refunded'].includes(receipts(o.id)[0]?.payment_state)"
@@ -508,6 +516,7 @@ import { useAppStore } from '@/stores/app'
 import BookAction from './BookAction.vue'
 import ReceiptForm from './ReceiptForm.vue'
 import { deliveryLabel, orderPhase, paymentLabels } from './receipt'
+import { openCheckout, pendingTotals, shopURL } from './checkout'
 import MerchantQuality from './MerchantQuality.vue'
 import AccountReview from '@/components/account/AccountReview.vue'
 const CreateAccountModal = defineAsyncComponent(() => import('@/components/account/CreateAccountModal.vue'))
@@ -573,12 +582,12 @@ const unallocated = (o: Order) =>
 const linked = (id: number) =>
   (!filterOrder.value || filterOrder.value === id) &&
   (!merchant.value || books.value?.orders.some((o) => o.id === id && o.merchant_id === merchant.value))
-const orders = computed(
+const phase = (o: Order) => orderPhase(o, books.value?.checkouts?.[o.id])
+const matchingOrders = computed(
   () =>
     books.value?.orders.filter(
       (o) =>
         linked(o.id) &&
-        (!status.value || orderPhase(o) === status.value) &&
         match.value(
           o.shop,
           String(o.id),
@@ -587,6 +596,8 @@ const orders = computed(
         )
     ) || []
 )
+const orders = computed(() => matchingOrders.value.filter(o => !status.value || phase(o) === status.value))
+const toPay = computed(() => books.value ? pendingTotals(matchingOrders.value, books.value) : [])
 const stock = computed(
   () =>
     books.value?.stock.filter(
@@ -662,10 +673,20 @@ const totals = computed(() =>
     return summary
   })
 )
-const validURL = (link: string) =>
-  /^https:\/\/(?:www\.16688\.(?:com\.cn|store)\/goods\/G\d+|wzyp\.cn\/item\/[a-zA-Z0-9]+)$/.test(link)
-function copyQuantity(n: number) {
-  void navigator.clipboard?.writeText(String(n)).catch(() => app.showWarning('请在商家页填写数量 ' + n))
+const opening = ref(new Set<number>())
+async function checkout(o: Order) {
+  if (opening.value.has(o.id)) return
+  opening.value.add(o.id)
+  try {
+    const copied = await openCheckout(o, books.value?.checkouts?.[o.id])
+    if (!copied) app.showWarning('请在商家页填写数量 ' + o.quantity)
+    if (status.value === 'pending') status.value = 'review'
+  } catch (e) {
+    app.showWarning((e as Error).message || '结算进度未确认，请先查原单')
+  } finally {
+    await load()
+    opening.value.delete(o.id)
+  }
 }
 function copyOrder(no: string) {
   void navigator.clipboard?.writeText(no).catch(() => app.showWarning('请在商家页填写原单号 ' + no))
@@ -700,9 +721,9 @@ async function saved(id: number) {
   }
   if (action === 'pay' || action === 'deliver') status.value = ''
   await load()
-  if (action === 'receipt' && status.value) {
+  if ((action === 'receipt' || action === 'reset_checkout') && status.value) {
     const updated = books.value?.orders.find(o => o.id === id)
-    if (updated) status.value = orderPhase(updated)
+    if (updated) status.value = phase(updated)
   }
 }
 async function changeJob(action: string, j: Job) {

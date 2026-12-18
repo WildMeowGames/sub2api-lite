@@ -148,7 +148,15 @@ export interface StoredQuote {
   buyer_fee?: boolean | null
   subtotal?: number | null
 }
+export interface CheckoutAttempt {
+  id: number
+  order_id: number
+  state: 'unconfirmed' | 'not_ordered' | 'identified' | 'paid'
+  started_at: string
+  resolved_at: string | null
+}
 export interface Books {
+  checkouts?: Record<number, CheckoutAttempt>
   quotes?: Record<number, StoredQuote>
   receipts: Receipt[]
   delivery_checks?: Record<number, DeliveryCheck>
@@ -221,6 +229,8 @@ export const names: Record<string, string> = {
   verified: '已核实',
   removed: '本地移除',
   order: '登记采购',
+  checkout: '前往商家结算',
+  reset_checkout: '确认未下单',
   pay: '核对付款',
   refund: '登记退款',
   deliver: '确认交付',

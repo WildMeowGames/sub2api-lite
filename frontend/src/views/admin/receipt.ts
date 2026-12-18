@@ -1,4 +1,4 @@
-import type { DeliveryCheck, Order, Receipt } from '@/api/purchaseBook'
+import type { CheckoutAttempt, DeliveryCheck, Order, Receipt } from '@/api/purchaseBook'
 
 export const paymentLabels: Record<Receipt['payment_state'], string> = {
   unknown: '待核实',
@@ -18,7 +18,8 @@ export function deliveryLabel(check?: DeliveryCheck) {
   }
 }
 
-export const orderPhase = (o: Order) => (o.status === 'pending' && o.merchant_order ? 'review' : o.status)
+export const orderPhase = (o: Order, attempt?: CheckoutAttempt) =>
+  o.status === 'pending' && (o.merchant_order || attempt?.state === 'unconfirmed') ? 'review' : o.status
 
 export const localTime = (s?: string | null) => {
   const d = s ? new Date(s) : new Date()
