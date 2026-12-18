@@ -1,0 +1,246 @@
+import { apiClient } from './client'
+import type { ProcurementOffer, ProcurementProduct } from './workspace'
+
+export type Product = 'account' | 'phone' | 'fee'
+export interface Order {
+  id: number
+  merchant_id: number
+  platform: string
+  external_id: string
+  product: Product
+  shop: string
+  title: string
+  url: string
+  currency: string
+  quantity: number
+  delivered: number
+  used: number
+  unit_price: number | null
+  method: string
+  status: string
+  merchant_order: string
+  paid_at: string
+  created_at: string
+  payment_id: number
+  paid: number | null
+  refunded: number
+  net: number | null
+}
+export interface Stock {
+  id: number
+  order_id: number
+  ordinal: number
+  product: Product
+  shop: string
+  merchant_id: number
+  label: string
+  account_id: number | null
+  state: string
+  void_at: string
+  paid_at: string
+  delivered_at: string
+  expires_at: string
+  validity_hours: number
+  used_at: string
+  currency: string
+  cost: number
+  replacement_for: number | null
+}
+export interface Cash {
+  id: number
+  order_id: number
+  merchant_order: string
+  transaction_no: string
+  method: string
+  currency: string
+  amount: number
+  refund_of: number | null
+  payer: string
+  payee: string
+  operator_name: string
+  project: string
+  shop: string
+  occurred_at: string
+  voucher: string
+  files: number[]
+  claim_id: number | null
+  settled_at: string
+}
+export interface Job {
+  id: number
+  unit_id: number
+  account_id: number
+  proposed_name: string
+  status: string
+  reason: string
+  updated_at: string
+}
+export interface Owner {
+  id: number
+  name: string
+  email: string
+  status: string
+  removed_at: string
+  upstream_at: string
+  ever_degraded: boolean
+  created_at: string
+}
+export interface Books {
+  week: Record<number, string>
+  orders: Order[]
+  stock: Stock[]
+  cash: Cash[]
+  jobs: Job[]
+  accounts: Owner[]
+  allocations: { payment_id: number; target_order: number; amount: number }[]
+}
+export interface Quote {
+  offer: ProcurementOffer
+  product: ProcurementProduct
+  offset: number
+  quantity: number
+}
+export interface Edit {
+  action: string
+  order?: Order
+  stock?: Stock
+  cash?: Cash
+  job?: Job
+  owner?: Owner
+  quote?: Quote
+  ids?: number[]
+}
+export const names: Record<string, string> = {
+  account: '账号',
+  phone: '接码权益',
+  fee: '共用费用',
+  wechat: '微信',
+  alipay: '支付宝',
+  other: '其他',
+  personal: '个人垫付',
+  company: '公司支付',
+  pending: '待付款',
+  cancelled: '已取消',
+  paid: '待交付',
+  partial: '部分交付',
+  delivered: '已交付',
+  refunded: '已退款',
+  ready: '可用',
+  used: '已使用',
+  reserved: '已预留',
+  expired: '已过期',
+  void: '已作废',
+  waiting: '待本人授权',
+  done: '已完成',
+  skipped: '已跳过',
+  paused: '已暂停',
+  failed: '失败',
+  renew: '待续期',
+  checking: '复查中',
+  verify: '待复查',
+  verified: '已核实',
+  removed: '本地移除',
+  order: '登记采购',
+  pay: '核对付款',
+  refund: '登记退款',
+  deliver: '确认交付',
+  reserve: '发起授权',
+  bind: '关联本人账号',
+  consume: '登记实际消耗',
+  allocate: '分摊共用费用',
+  replace: '登记免费补发',
+  cancel: '取消本地订单',
+  voucher: '登记凭证',
+  claim: '生成报销单',
+  settle: '确认到账',
+  upstream_removed: '确认上游已删除',
+  pause: '暂停',
+  skip: '跳过并释放',
+  resume: '继续',
+  retry: '重试',
+  network: '网络或代理异常',
+  authorization: '需要本人授权',
+  identity: '身份不匹配',
+  unconfirmed: '需要核对结果'
+}
+export const money = (v: number | null | undefined, currency: string) =>
+  v == null ? '未记录' : (currency === 'CNY' ? '¥' : currency + ' ') + (v / 100).toFixed(2)
+export const dateTime = (s?: string | null) => (s ? new Date(s).toLocaleString('sv-SE').slice(0, 16) : '—')
+export const bookAPI = {
+  async read() {
+    return (await apiClient.get<Books>('/procurement/books')).data
+  },
+  async save(action: string, data: Record<string, unknown>, request = crypto.randomUUID()) {
+    return (await apiClient.post<{ id: number }>('/procurement/actions/' + action, { data, request })).data.id
+  },
+  async upload(id: number, file: File) {
+    await apiClient.post('/procurement/vouchers/' + id, file, { headers: { 'Content-Type': file.type } })
+  },
+  async pack(ids: number[]) {
+    return (
+      await apiClient.post<Blob>('/procurement/voucher-pack', { ids }, { responseType: 'blob', timeout: 120000 })
+    ).data
+  }
+}
+export function minor(v: string | number) {
+  const text = String(v).trim()
+  if (!/^\d{1,10}(?:\.\d{1,2})?$/.test(text)) throw new Error('请输入最多两位小数的金额')
+  const [whole, fraction = ''] = text.split('.')
+  return Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
+}
+export function download(file: Blob, name: string) {
+  const link = document.createElement('a')
+  link.download = name
+  link.href = URL.createObjectURL(file)
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000)
+}
+export function csvCell(value: unknown) {
+  const s = String(value ?? '')
+  return '"' + (/^[\s]*[=+@-]/.test(s) || /^\d{12,}$/.test(s) ? "'" : '') + s.replace(/"/g, '""') + '"'
+}
+export function cashCSV(rows: Cash[]) {
+  const lines = [
+    [
+      '流水',
+      '交易时间',
+      '交易号',
+      '原付款流水',
+      '商家',
+      '商家单号',
+      '批次',
+      '收款方',
+      '付款方',
+      '经办人',
+      '项目',
+      '币种',
+      '付款',
+      '退款',
+      '凭证引用',
+      '附件编号',
+      '报销单',
+      '到账时间'
+    ],
+    ...rows.map((c) => [
+      c.id,
+      dateTime(c.occurred_at),
+      c.transaction_no,
+      c.refund_of,
+      c.shop,
+      c.merchant_order,
+      c.order_id,
+      c.payee,
+      names[c.payer],
+      c.operator_name,
+      c.project,
+      c.currency,
+      c.refund_of ? '' : (c.amount / 100).toFixed(2),
+      c.refund_of ? (c.amount / 100).toFixed(2) : '',
+      c.voucher,
+      c.files.join(' '),
+      c.claim_id,
+      c.settled_at ? dateTime(c.settled_at) : ''
+    ])
+  ]
+  return '\uFEFF' + lines.map((row) => row.map(csvCell).join(',')).join('\r\n')
+}

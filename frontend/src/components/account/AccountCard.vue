@@ -49,6 +49,7 @@
       </span>
       <span v-if="!meters.length" class="text-xs text-gray-500 dark:text-gray-400">{{ usageText }}</span>
     </button>
+    <button v-if="overview?.quota_error" class="truncate text-left text-[11px] text-amber-700 dark:text-amber-400" @click="emit('review')">额度查询 · {{ quotaErrors[overview.quota_error] || '上游异常' }}</button>
     <div v-if="account.type !== 'apikey' && !account.parent_account_id" class="flex min-w-0 items-center gap-2 text-[11px] tabular-nums text-gray-500 dark:text-gray-400" data-testid="audio-check">
       <button type="button" class="shrink-0 rounded bg-primary-50 px-2 py-1 font-medium text-primary-700 hover:bg-primary-100 disabled:opacity-50 dark:bg-primary-900/30 dark:text-primary-300"
         :disabled="audioBusy || !overview?.testable" :title="zh ? '检测当前账号是否降智' : 'Check this account for degradation'" @click="emit('audio')">
@@ -142,6 +143,7 @@ const emit = defineEmits<{
 const { t, locale } = useI18n()
 const zh = computed(() => locale.value.startsWith('zh'))
 const shortDate = (value: string) => formatDateTime(value).replace(/^\d{4}[/-]/, '')
+const quotaErrors:Record<string,string>={network:'网络或代理异常',no_data:'缺少额度读数',throttled:'请求受限',forbidden:'没有访问权限','401':'401 认证失败'}
 const audioLabel = computed(() => {
   if (props.overview?.audio?.http_status === 401) return zh.value ? '401 认证失败' : '401 Unauthorized'
   switch (props.overview?.audio?.verdict) {

@@ -99,7 +99,8 @@
           <p class="mt-2 line-clamp-2 h-10 break-words text-[13px] leading-5 text-gray-600 dark:text-gray-300" :title="offer.sourceTitle">
             {{ offer.sourceTitle }}
           </p>
-          <PlusPurchaseRow v-if="product === 'chatgpt-plus'" :key="offer.url" :offer="offer" />
+          <PlusPurchaseRow v-if="product === 'chatgpt-plus'" :key="offer.url" :offer="offer" @order="makeQuote(offer,$event)" />
+          <button v-else class="mt-2 text-xs font-medium text-primary-600 hover:underline" :disabled="availability(offer)==='outOfStock'" @click="makeQuote(offer, offer.minOrderQuantity||1)">登记采购</button>
           <footer class="mt-2.5 flex h-5 items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
             <time :datetime="offer.sourceUpdatedAt || offer.capturedAt">
               {{ t('procurement.updated', { time: formatTime(offer.sourceUpdatedAt || offer.capturedAt) }) }}
@@ -137,7 +138,11 @@ import { availability, formatQuote, groupMerchants } from './procurement'
 import PlusPurchaseRow from './PlusPurchaseRow.vue'
 import ProcurementTrend from './ProcurementTrend.vue'
 
-defineEmits<{ openProfile: [] }>()
+const emit=defineEmits<{ openProfile: [];quote:[value:import('@/api/purchaseBook').Quote] }>()
+const offsets=new Map<string,number>()
+function makeQuote(offer:ProcurementOffer,quantity:number) {
+  emit('quote',{offer,quantity,product:props.product,offset:offsets.get(offer.id)??0})
+}
 const props = defineProps<{ product: ProcurementProduct; sourceUrl: string }>()
 const { t } = useI18n()
 const search = ref('')
@@ -225,7 +230,7 @@ async function load(offset: number, manual = false) {
     let next = 0
     do {
       const page = await workspaceAPI.offers(props.product, current, manual)
-      for (const offer of page.offers) byId.set(offer.id, offer)
+      for (const offer of page.offers) { byId.set(offer.id, offer);offsets.set(offer.id,current) }
       count = page.total
       if (!current) {
         latest = page.generatedAt

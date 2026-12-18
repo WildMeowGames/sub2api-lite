@@ -1,0 +1,648 @@
+<template>
+  <section class="books space-y-4 text-sm text-gray-700 dark:text-gray-200">
+    <div class="flex flex-wrap items-center gap-3">
+      <input v-model.trim="search" class="input !w-64" placeholder="商家、订单号或账号" type="search" />
+      <select v-if="filters.length" v-model="status" class="input !w-auto">
+        <option value="">全部状态</option>
+        <option v-for="f in filters" :key="f" :value="f">
+          {{ f === 'pending' && section === 'stock' ? '待交付' : names[f] }}
+        </option>
+      </select>
+      <template v-if="section === 'cash'">
+        <input v-model="month" type="month" aria-label="交易月份" class="input !w-auto" />
+        <input v-model.trim="project" class="input !w-32" placeholder="项目" />
+        <select v-model="payer" class="input !w-auto">
+          <option value="">全部付款方</option>
+          <option value="company">公司支付</option>
+          <option value="personal">个人垫付</option>
+        </select>
+      </template>
+      <select v-if="section === 'stock'" v-model="kind" class="input !w-auto">
+        <option value="">全部库存</option>
+        <option value="account">账号</option>
+        <option value="phone">接码权益</option>
+      </select>
+      <button v-if="filterOrder || merchant" class="btn btn-secondary" @click="go(section)">
+        清除{{ filterOrder ? '批次 #' + filterOrder : '商家' }}筛选 ×
+      </button>
+      <button class="btn btn-secondary ml-auto" :disabled="busy" @click="load()">刷新</button>
+      <button v-if="section === 'orders'" class="btn btn-primary" @click="edit = { action: 'order' }">
+        登记采购
+      </button>
+    </div>
+    <p v-if="error" role="alert" class="text-rose-600">{{ error }}</p>
+    <p v-if="!books && !error">读取中…</p>
+    <template v-if="books">
+      <template v-if="section === 'orders'">
+        <div class="grid grid-cols-4 gap-3">
+          <button
+            v-for="s in ['pending', 'paid', 'partial', 'delivered']"
+            :key="s"
+            class="card p-4 text-left"
+            @click="status = status === s ? '' : s"
+          >
+            <span class="text-xs text-gray-500">{{ names[s] }}</span
+            ><b class="ml-3 text-xl">{{ books.orders.filter((o) => o.status === s).length }}</b>
+          </button>
+        </div>
+        <p class="text-xs text-gray-500">
+          商家结算 · 打开商品页后核对数量、收款方和金额，在商家端扫码付款。返回后分别核对付款和交付。
+        </p>
+        <article v-for="o in orders" :key="o.id" class="card space-y-3 p-4">
+          <header class="flex items-center gap-3">
+            <span class="text-gray-400">#{{ o.id }}</span
+            ><b>{{ o.shop }}</b
+            ><span class="badge">{{ names[o.product] }} × {{ o.quantity }}</span
+            ><span>{{ names[o.method] }}</span
+            ><span class="ml-auto text-xs text-gray-500">{{ dateTime(o.paid_at || o.created_at) }}</span
+            ><b class="text-primary-600">{{ names[o.status] }}</b>
+          </header>
+          <p class="break-words text-gray-500">
+            {{ o.title }} <span v-if="o.merchant_order"> · 商家单号 {{ o.merchant_order }}</span>
+          </p>
+          <div class="flex flex-wrap items-center gap-4">
+            <span>报价 {{ money(o.unit_price, o.currency) }} / 份</span>
+            <span>实付 {{ money(o.paid, o.currency) }}</span
+            ><span v-if="o.refunded">已退 {{ money(o.refunded, o.currency) }}</span>
+            <button v-if="o.product !== 'fee' && o.paid_at" @click="go('stock', o.id)">
+              入库 {{ o.delivered }}/{{ o.quantity }} · 使用 {{ o.used }}
+            </button>
+            <div class="ml-auto flex items-center gap-3">
+              <template v-if="o.status === 'pending'">
+                <button @click="edit = { action: 'cancel', order: o }">取消</button>
+                <a
+                  v-if="validURL(o.url)"
+                  class="btn btn-secondary btn-sm"
+                  :href="o.url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  @click="copyQuantity(o.quantity)"
+                  >复制数量并前往商家</a
+                >
+                <button class="btn btn-primary btn-sm" @click="edit = { action: 'pay', order: o }">
+                  核对付款
+                </button>
+              </template>
+              <template v-else-if="o.paid_at">
+                <button @click="go('cash', o.id)">查流水</button>
+                <button v-if="o.net" @click="edit = { action: 'refund', order: o }">退款记录</button>
+                <button v-if="o.product === 'fee' && o.net" @click="edit = { action: 'allocate', order: o }">
+                  分摊费用
+                </button>
+                <button
+                  v-if="o.product === 'account' && ready(o.id)"
+                  @click="edit = { action: 'reserve', order: o }"
+                >
+                  发起授权（{{ ready(o.id) }}）
+                </button>
+                <button
+                  v-if="['paid', 'partial'].includes(o.status)"
+                  class="btn btn-primary btn-sm"
+                  @click="edit = { action: 'deliver', order: o }"
+                >
+                  确认交付
+                </button>
+              </template>
+            </div>
+          </div>
+          <div v-if="o.product === 'fee' && o.paid_at" class="flex flex-wrap items-center gap-3 text-xs">
+            <span>待分摊 {{ money(unallocated(o), o.currency) }}</span>
+            <button
+              v-for="f in books.allocations.filter((f) => f.payment_id === o.payment_id)"
+              :key="f.target_order"
+              @click="go('orders', f.target_order)"
+            >
+              批次 #{{ f.target_order }} · {{ money(f.amount, o.currency) }}
+            </button>
+          </div>
+        </article>
+      </template>
+      <template v-else-if="section === 'cash'">
+        <div class="flex flex-wrap items-center gap-3">
+          <button class="btn btn-secondary" :disabled="!cash.length" @click="exportCSV(cash)">导出流水</button>
+          <button class="btn btn-secondary" :disabled="!cash.some((c) => c.files.length)" @click="pack(cash)">
+            下载凭证包
+          </button>
+          <button
+            class="btn btn-primary"
+            :disabled="!chosen.length"
+            @click="edit = { action: 'claim', ids: chosen }"
+          >
+            生成报销单（{{ chosen.length }}）
+          </button>
+        </div>
+        <div v-for="s in totals" :key="s.currency" class="card flex flex-wrap items-center gap-6 px-4 py-3">
+          <b>{{ s.currency }} 净支出 {{ money(s.net, s.currency) }}</b
+          ><span>付款 {{ money(s.paid, s.currency) }}</span
+          ><span>退款 {{ money(s.refunded, s.currency) }}</span>
+          <span>公司 {{ money(s.company, s.currency) }}</span
+          ><span>垫付净额 {{ money(s.personal, s.currency) }}</span>
+        </div>
+        <div class="card overflow-auto">
+          <table>
+            <thead>
+              <tr>
+                <th>列单</th>
+                <th>交易时间 / 编号</th>
+                <th>商家 / 单号</th>
+                <th>收款方</th>
+                <th>金额</th>
+                <th>付款方 / 经办</th>
+                <th>项目</th>
+                <th>凭证</th>
+                <th>报销</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="c in cash" :key="c.id">
+                <td>
+                  <input
+                    v-if="eligible(c)"
+                    v-model="selected"
+                    type="checkbox"
+                    :value="c.id"
+                    :aria-label="'选择流水 ' + c.id"
+                  />
+                </td>
+                <td>
+                  {{ dateTime(c.occurred_at) }} · #{{ c.id }}<small>{{ c.transaction_no }}</small>
+                </td>
+                <td>
+                  <button @click="go('orders', c.order_id)">{{ c.shop }} #{{ c.order_id }}</button
+                  ><small>{{ c.merchant_order }}</small>
+                </td>
+                <td>{{ c.payee }}</td>
+                <td :class="c.refund_of ? 'text-emerald-600' : ''">
+                  {{ c.refund_of ? '退回 ' : '' }}{{ money(c.amount, c.currency)
+                  }}<small v-if="c.refund_of">原付款 #{{ c.refund_of }}</small>
+                </td>
+                <td>
+                  {{ names[c.payer] }}<small>{{ c.operator_name }}</small>
+                </td>
+                <td>{{ c.project || '—' }}</td>
+                <td>
+                  <button @click="edit = { action: 'voucher', cash: c }">{{ c.voucher || '填引用' }}</button>
+                  <label class="block cursor-pointer text-primary-600"
+                    >上传附件（{{ c.files.length }}）<input
+                      type="file"
+                      accept="image/jpeg,image/png,application/pdf"
+                      class="hidden"
+                      @change="upload(c, $event)"
+                  /></label>
+                </td>
+                <td v-if="c.payer === 'company'">公司支付</td>
+                <td v-else-if="c.claim_id">
+                  <button @click="exportCSV(claimRows(c), c.claim_id)">导出 #{{ c.claim_id }}</button>
+                  <small v-if="c.settled_at">到账 {{ dateTime(c.settled_at) }}</small
+                  ><button v-else class="block" @click="edit = { action: 'settle', cash: c }">确认到账</button>
+                </td>
+                <td v-else>{{ eligible(c) ? '待报销' : '待补凭证' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+      <template v-else-if="section === 'stock'">
+        <div class="card overflow-auto">
+          <table>
+            <thead>
+              <tr>
+                <th>库存 / 批次</th>
+                <th>商家</th>
+                <th>类别 / 标识</th>
+                <th>状态</th>
+                <th>交付 / 到期</th>
+                <th>成本</th>
+                <th>关联账号</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="s in stock" :key="s.id">
+                <td>
+                  <button @click="go('orders', s.order_id)">#{{ s.order_id }} - {{ s.ordinal }}</button
+                  ><small v-if="s.replacement_for">补发自库存 #{{ s.replacement_for }}</small
+                  ><small>库存 #{{ s.id }}</small>
+                </td>
+                <td>{{ s.shop }}</td>
+                <td>
+                  {{ names[s.product] }}<small>{{ s.label || '—' }}</small>
+                </td>
+                <td>{{ s.state === 'pending' ? '待交付' : names[s.state] }}</td>
+                <td>
+                  {{ dateTime(s.delivered_at)
+                  }}<small>{{
+                    s.expires_at
+                      ? dateTime(s.expires_at)
+                      : s.validity_hours
+                        ? '启用后 ' + s.validity_hours + ' 小时'
+                        : '无到期记录'
+                  }}</small>
+                </td>
+                <td>{{ money(s.cost, s.currency) }}</td>
+                <td>
+                  <button v-if="s.account_id" @click="review = owner(s.account_id)">
+                    {{ owner(s.account_id)?.name }}<small>{{ owner(s.account_id)?.email }}</small></button
+                  ><small v-if="s.used_at">{{ dateTime(s.used_at) }}</small>
+                </td>
+                <td class="space-x-3">
+                  <template v-if="s.state === 'ready'">
+                    <template v-if="s.product === 'account'"
+                      ><button @click="edit = { action: 'reserve', stock: s }">发起授权</button
+                      ><button @click="edit = { action: 'bind', stock: s }">关联已有</button></template
+                    >
+                    <button v-else @click="edit = { action: 'consume', stock: s }">登记消耗</button>
+                  </template>
+                  <button
+                    v-if="s.product === 'account' && ['ready', 'used'].includes(s.state)"
+                    @click="edit = { action: 'replace', stock: s }"
+                  >
+                    补发
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+      <template v-else-if="section === 'jobs'">
+        <p class="text-xs text-gray-500">
+          401 会先尝试后台续期和额度复查。需要本人操作时，从任务打开授权。已添加的账号可直接按身份关联。
+        </p>
+        <div class="card overflow-auto">
+          <table>
+            <thead>
+              <tr>
+                <th>任务</th>
+                <th>账号 / 建议名称</th>
+                <th>状态</th>
+                <th>更新时间</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="j in jobs" :key="j.id">
+                <td>#{{ j.id }} · {{ j.unit_id ? '库存授权' : '失效恢复' }}</td>
+                <td>
+                  {{ owner(j.account_id)?.name || j.proposed_name
+                  }}<small>{{ owner(j.account_id)?.email || unit(j.unit_id)?.label }}</small>
+                </td>
+                <td>
+                  {{ names[j.status] }}<small>{{ names[j.reason] || j.reason }}</small>
+                </td>
+                <td>{{ dateTime(j.updated_at) }}</td>
+                <td class="space-x-3">
+                  <template v-if="j.status === 'waiting' && j.unit_id">
+                    <button @click="creating = j">本人授权</button>
+                    <button @click="edit = { action: 'bind', job: j, stock: unit(j.unit_id) }">关联已有</button>
+                  </template>
+                  <button v-if="j.status === 'waiting' && j.account_id" @click="reauth(j)">重新授权</button>
+                  <button v-if="j.status === 'failed'" @click="changeJob('retry', j)">重试失败项</button>
+                  <button v-if="j.status === 'paused'" @click="changeJob('resume', j)">继续</button>
+                  <button v-if="['waiting', 'renew', 'verify'].includes(j.status)" @click="changeJob('pause', j)">
+                    暂停
+                  </button>
+                  <button v-if="!['done', 'skipped', 'checking'].includes(j.status)" @click="changeJob('skip', j)">
+                    跳过
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+      <template v-else-if="section === 'removed'">
+        <div class="card overflow-auto">
+          <table>
+            <thead>
+              <tr>
+                <th>账号</th>
+                <th>本地移除</th>
+                <th>上游删除确认</th>
+                <th>记录</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="a in removed" :key="a.id">
+                <td>
+                  {{ a.name }}<small>{{ a.email }}</small>
+                </td>
+                <td>{{ dateTime(a.removed_at) }}</td>
+                <td>
+                  <span v-if="a.upstream_at">{{ dateTime(a.upstream_at) }}</span
+                  ><button v-else @click="edit = { action: 'upstream_removed', owner: a }">补录上游删除</button>
+                </td>
+                <td><button @click="review = a">来源与记录</button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+      <MerchantQuality
+        v-else-if="section === 'quality'"
+        :books="books"
+        :search="search"
+        @filter="go('stock', undefined, $event)"
+      />
+      <div v-if="empty" class="card p-12 text-center text-gray-500">暂无匹配记录</div>
+    </template>
+    <BookAction v-if="edit" :edit="edit" :books="books" @close="edit = undefined" @saved="saved" />
+    <AccountReview v-if="review" :account="review" @close="review = undefined" />
+    <CreateAccountModal
+      v-if="creating"
+      :show="true"
+      :initial-name="creating.proposed_name"
+      @close="creating = undefined"
+      @created="added"
+    />
+    <ReAuthAccountModal
+      v-if="reAuthAccount"
+      :show="true"
+      :account="reAuthAccount"
+      @close="reAuthAccount = null"
+      @reauthorized="load()"
+    />
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref, defineAsyncComponent } from 'vue'
+import { useIntervalFn } from '@vueuse/core'
+import { useRoute, useRouter } from 'vue-router'
+import {
+  bookAPI,
+  cashCSV,
+  dateTime,
+  download,
+  money,
+  names,
+  type Books,
+  type Cash,
+  type Edit,
+  type Job,
+  type Order,
+  type Owner
+} from '@/api/purchaseBook'
+import { adminAPI } from '@/api/admin'
+import type { Account } from '@/types'
+import { nameMatcher } from '@/utils/nameSearch'
+import { useAppStore } from '@/stores/app'
+import BookAction from './BookAction.vue'
+import MerchantQuality from './MerchantQuality.vue'
+import AccountReview from '@/components/account/AccountReview.vue'
+const CreateAccountModal = defineAsyncComponent(() => import('@/components/account/CreateAccountModal.vue'))
+const ReAuthAccountModal = defineAsyncComponent(() => import('@/components/admin/account/ReAuthAccountModal.vue'))
+const props = defineProps<{ section: string }>()
+const route = useRoute(),
+  router = useRouter(),
+  app = useAppStore()
+const books = ref<Books>(),
+  edit = ref<Edit>(),
+  review = ref<Owner>(),
+  creating = ref<Job>(),
+  reAuthAccount = ref<Account | null>(null)
+const selected = ref<number[]>([])
+const search = ref(''),
+  status = ref(''),
+  kind = ref(''),
+  project = ref(''),
+  payer = ref(''),
+  month = ref('')
+const busy = ref(false),
+  error = ref('')
+const filters = computed(
+  () =>
+    (
+      ({
+        orders: ['pending', 'paid', 'partial', 'delivered', 'refunded', 'cancelled'],
+        stock: ['ready', 'reserved', 'used', 'pending', 'expired', 'void'],
+        jobs: ['waiting', 'failed', 'paused', 'renew', 'checking', 'verify', 'done', 'skipped']
+      }) as Record<string, string[]>
+    )[props.section] || []
+)
+const filterOrder = computed(() => Number(route.query.order) || 0),
+  merchant = computed(() => Number(route.query.merchant) || 0)
+const match = computed(() => nameMatcher(search.value))
+const owner = (id: number | null) => books.value?.accounts.find((a) => a.id === id)
+const unit = (id: number) => books.value?.stock.find((s) => s.id === id)
+const ready = (order: number) =>
+  books.value?.stock.filter((s) => s.order_id === order && s.state === 'ready').length
+const unallocated = (o: Order) =>
+  (o.net || 0) -
+  (books.value?.allocations.filter((f) => f.payment_id === o.payment_id).reduce((n, f) => n + f.amount, 0) || 0)
+const linked = (id: number) =>
+  (!filterOrder.value || filterOrder.value === id) &&
+  (!merchant.value || books.value?.orders.some((o) => o.id === id && o.merchant_id === merchant.value))
+const orders = computed(
+  () =>
+    books.value?.orders.filter(
+      (o) =>
+        linked(o.id) &&
+        (!status.value || o.status === status.value) &&
+        match.value(o.shop, String(o.id), o.merchant_order || '')
+    ) || []
+)
+const stock = computed(
+  () =>
+    books.value?.stock.filter(
+      (s) =>
+        linked(s.order_id) &&
+        (!status.value || s.state === status.value) &&
+        (!kind.value || kind.value === s.product) &&
+        match.value(
+          s.shop,
+          s.label,
+          owner(s.account_id)?.name || '',
+          owner(s.account_id)?.email || '',
+          String(s.order_id)
+        )
+    ) || []
+)
+const jobs = computed(
+  () =>
+    books.value?.jobs.filter(
+      (j) =>
+        (!status.value || j.status === status.value) &&
+        match.value(j.proposed_name, owner(j.account_id)?.name || '', unit(j.unit_id)?.label || '')
+    ) || []
+)
+const removed = computed(
+  () => books.value?.accounts.filter((a) => a.removed_at && match.value(a.name, a.email)) || []
+)
+const cash = computed(
+  () =>
+    books.value?.cash.filter(
+      (c) =>
+        linked(c.order_id) &&
+        (!payer.value || payer.value === c.payer) &&
+        (!month.value || dateTime(c.occurred_at).startsWith(month.value)) &&
+        c.project.includes(project.value) &&
+        match.value(c.shop, c.merchant_order, c.transaction_no, c.operator_name, String(c.order_id))
+    ) || []
+)
+const eligible = (c: Cash) => c.payer === 'personal' && !c.claim_id && !!(c.voucher || c.files.length)
+const chosen = computed(() =>
+  cash.value.filter((c) => eligible(c) && selected.value.includes(c.id)).map((c) => c.id)
+)
+const empty = computed(
+  () =>
+    (
+      ({
+        orders: orders.value,
+        stock: stock.value,
+        cash: cash.value,
+        jobs: jobs.value,
+        removed: removed.value
+      }) as Record<string, unknown[]>
+    )[props.section]?.length === 0
+)
+const totals = computed(() =>
+  [...new Set(cash.value.map((c) => c.currency))].map((currency) => {
+    const summary = { currency, paid: 0, refunded: 0, company: 0, personal: 0, net: 0 }
+    for (const c of cash.value.filter((c) => c.currency === currency)) {
+      summary[c.refund_of ? 'refunded' : 'paid'] += c.amount
+      const delta = c.refund_of ? -c.amount : c.amount
+      summary[c.payer === 'company' ? 'company' : 'personal'] += delta
+      summary.net += delta
+    }
+    return summary
+  })
+)
+const validURL = (link: string) =>
+  /^https:\/\/(?:www\.16688\.(?:com\.cn|store)\/goods\/G\d+|wzyp\.cn\/item\/[a-zA-Z0-9]+)$/.test(link)
+function copyQuantity(n: number) {
+  void navigator.clipboard?.writeText(String(n)).catch(() => app.showWarning('请在商家页填写数量 ' + n))
+}
+function go(view: string, order?: number, merchantId?: number) {
+  void router.replace({ query: { view, order, merchant: merchantId } })
+}
+async function load() {
+  busy.value = true
+  error.value = ''
+  try {
+    books.value = await bookAPI.read()
+  } catch (e) {
+    error.value = (e as Error).message || '读取失败，请重试'
+  } finally {
+    busy.value = false
+  }
+}
+async function saved(id: number) {
+  const action = edit.value?.action
+  edit.value = undefined
+  app.showSuccess('已保存')
+  selected.value = []
+  if (action === 'reserve') {
+    go('jobs')
+    return
+  }
+  if (action === 'order') {
+    status.value = ''
+    search.value = ''
+    go('orders', id)
+  }
+  await load()
+}
+async function changeJob(action: string, j: Job) {
+  try {
+    await bookAPI.save(action, { job_id: j.id })
+    await load()
+  } catch (e) {
+    app.showError((e as Error).message)
+  }
+}
+async function added(id?: number) {
+  const j = creating.value
+  creating.value = undefined
+  if (!j) return
+  if (id) {
+    try {
+      await bookAPI.save('bind', { job_id: j.id, account_id: id })
+      app.showSuccess('账号已关联库存')
+    } catch (e) {
+      app.showWarning('账号已创建，来源待核对。' + (e as Error).message)
+    }
+  } else {
+    app.showInfo('请从任务中选择已授权账号进行关联')
+  }
+  await load()
+}
+async function reauth(j: Job) {
+  try {
+    reAuthAccount.value = await adminAPI.accounts.getById(j.account_id)
+  } catch {
+    app.showError('账号读取失败')
+  }
+}
+async function upload(c: Cash, event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  try {
+    await bookAPI.upload(c.id, file)
+    await load()
+  } catch (e) {
+    app.showError((e as Error).message)
+  } finally {
+    input.value = ''
+  }
+}
+function claimRows(c: Cash) {
+  return books.value?.cash.filter((row) => row.claim_id === c.claim_id) || []
+}
+function exportCSV(rows: Cash[], claim?: number) {
+  download(
+    new Blob([cashCSV(rows)], { type: 'text/csv;charset=utf-8' }),
+    claim ? '报销单-' + claim + '.csv' : '消费清单-' + (month.value || '全部') + '.csv'
+  )
+}
+async function pack(rows: Cash[]) {
+  try {
+    download(await bookAPI.pack(rows.flatMap((c) => c.files)), '凭证-' + (month.value || '全部') + '.zip')
+  } catch {
+    app.showError('下载失败，请缩小月份范围或重试')
+  }
+}
+onMounted(load)
+useIntervalFn(() => {
+  if (
+    props.section === 'jobs' &&
+    !busy.value &&
+    !document.hidden &&
+    !creating.value &&
+    !edit.value &&
+    !reAuthAccount.value
+  )
+    void load()
+}, 15000)
+</script>
+
+<style scoped>
+.books table {
+  width: 100%;
+  white-space: nowrap;
+  text-align: left;
+  font-size: 13px;
+}
+.books th,
+.books td {
+  padding: 13px 16px;
+  border-bottom: 1px solid rgb(148 163 184 / 0.18);
+}
+.books th,
+.books small {
+  font-size: 12px;
+  font-weight: 400;
+  color: #8793a6;
+}
+.books small {
+  display: block;
+  margin-top: 4px;
+}
+.books button:not(.btn, .card) {
+  @apply text-primary-600 hover:underline dark:text-primary-400;
+}
+.books .badge {
+  @apply rounded-lg bg-gray-100 px-2 py-1 text-xs dark:bg-dark-700;
+}
+</style>

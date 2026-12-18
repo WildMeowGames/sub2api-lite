@@ -27,7 +27,7 @@
         :end-date="range.endDate"
       />
 
-      <div class="card p-6">
+      <div v-if="activeTab!=='analysis'" class="card p-6">
         <div class="flex flex-wrap items-end justify-between gap-4">
           <div v-if="activeTab === 'errors'" class="flex flex-1 flex-wrap items-end gap-4">
             <div class="w-full sm:w-auto sm:min-w-[220px]">
@@ -112,16 +112,18 @@
         </div>
       </div>
 
-      <div v-if="errorViewEnabled" class="flex gap-2 border-b border-gray-200 dark:border-dark-700">
+      <div class="flex gap-2 border-b border-gray-200 dark:border-dark-700">
         <button class="tab" :class="{ 'tab-active': activeTab === 'usage' }" @click="activeTab = 'usage'">
           {{ t('usage.tabs.usage') }}
         </button>
-        <button class="tab" :class="{ 'tab-active': activeTab === 'errors' }" @click="switchToErrors">
+        <button v-if="errorViewEnabled" class="tab" :class="{ 'tab-active': activeTab === 'errors' }" @click="switchToErrors">
           {{ t('usage.tabs.errors') }}
         </button>
+        <button class="tab" :class="{'tab-active':activeTab==='analysis'}" @click="activeTab='analysis'">降智分析</button>
       </div>
 
-      <template v-if="activeTab === 'usage'">
+      <DegradationAnalysis v-if="activeTab==='analysis'" />
+      <template v-else-if="activeTab === 'usage'">
         <UsageTable
           :data="usageLogs"
           :loading="loading"
@@ -164,6 +166,7 @@
 </template>
 
 <script setup lang="ts">
+import DegradationAnalysis from './DegradationAnalysis.vue'
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -272,7 +275,7 @@ const dateParams = computed(() => ({
 
 const endpointDistributionMetric = ref<DistributionMetric>('tokens')
 const endpointDistributionSource = ref<EndpointSource>('inbound')
-const activeTab = ref<'usage' | 'errors'>('usage')
+const activeTab = ref<'usage' | 'errors' | 'analysis'>('usage')
 const errorViewEnabled = computed(() => appStore.cachedPublicSettings?.allow_user_view_error_requests ?? false)
 
 const filters = ref<UsageQueryParams>({

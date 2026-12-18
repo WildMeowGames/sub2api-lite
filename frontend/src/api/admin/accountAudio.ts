@@ -23,6 +23,7 @@ export interface AccountOverview {
   seven_full: boolean
   schedulable: boolean
   refreshable: boolean
+  quota_error?: string
   quota_updated?: string
   testable: boolean
   audio?: AudioCheck

@@ -1662,13 +1662,14 @@ const apiKeyBaseUrlPlaceholder = 'https://api.openai.com'
 const apiKeyValuePlaceholder = 'sk-proj-...'
 
 interface Props {
+  initialName?: string
   show: boolean
 }
 
 const props = defineProps<Props>()
 const emit = defineEmits<{
   close: []
-  created: []
+  created: [id?: number]
 }>()
 
 const appStore = useAppStore()
@@ -1965,7 +1966,7 @@ const tempUnschedPresets = computed(() => [
 ])
 
 const form = reactive({
-  name: '',
+  name: props.initialName || '',
   notes: '',
   platform: DEFAULT_PLATFORM,
   type: 'oauth' as AccountType,
@@ -1997,6 +1998,7 @@ const canExchangeCode = computed(() => {
 
 watch(() => props.show, (show) => {
   if (show) {
+    if (props.initialName) form.name = props.initialName
     allowedModels.value = [...getModelsByPlatform(DEFAULT_PLATFORM)]
   } else {
     resetForm()
@@ -2213,7 +2215,7 @@ const submitCreateAccount = async (payload: CreateAccountRequest) => {
       }
     }
     appStore.showSuccess(t('admin.accounts.accountCreated'))
-    emit('created')
+    emit('created',account.id)
     handleClose()
   } catch (error: any) {
     appStore.showError(error.response?.data?.message || error.response?.data?.detail || t('admin.accounts.failedToCreate'))

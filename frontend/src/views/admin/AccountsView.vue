@@ -11,9 +11,12 @@
             :loading="loading || refreshingCategory"
             :refresh-label="refreshLabel"
             :refresh-title="zh ? '刷新当前分类和搜索结果中的所有页，检查额度和 401 状态' : 'Check quota and authorization for all matches across pages'"
-            @refresh="handleManualRefresh"
+            @refresh="handleManualRefresh()"
             @create="showCreate = true"
           >
+            <template #before>
+              <button v-if="failedCount" class="btn btn-secondary text-amber-700" :disabled="loading||refreshingCategory" @click="handleManualRefresh(true)">仅重试失败（{{ failedCount }}）</button>
+            </template>
             <template #after>
               <div class="relative" ref="autoRefreshDropdownRef">
                 <button class="btn btn-secondary gap-1.5" data-testid="auto-refresh"
@@ -1098,7 +1101,9 @@ const refreshLabel = computed(() => {
   return zh.value ? '刷新' + category[1] : 'Refresh ' + category[2]
 })
 
-const handleManualRefresh = async () => {
+const canRetry = (o: OverviewRows[number]) => !!o.quota_error && !['401','forbidden'].includes(o.quota_error) && o.refreshable
+const failedCount=computed(()=>Object.values(overview.value).filter(o=>canRetry(o)&&matchesCategory(o,params.status)).length)
+const handleManualRefresh = async (failedOnly=false) => {
   if (loading.value || refreshingCategory.value) return
   refreshingCategory.value = true
   refreshProgress.value = ''
@@ -1106,7 +1111,7 @@ const handleManualRefresh = async () => {
   try {
     // Freeze membership before the first request can move a row to another tab.
     const rows = await accountAudio.overview(overviewFilters())
-    const ids = Object.keys(rows).map(Number).filter(id => rows[id].refreshable && matchesCategory(rows[id], category))
+    const ids = Object.keys(rows).map(Number).filter(id => rows[id].refreshable && matchesCategory(rows[id], category) && (!failedOnly || canRetry(rows[id])))
     if (!ids.length) {
       appStore.showInfo(zh.value ? '当前没有可刷新额度的账号' : 'No matching accounts support quota checks')
       return
@@ -1116,7 +1121,9 @@ const handleManualRefresh = async () => {
     refreshProgress.value = '0/' + ids.length
     for (let i = 0; i < ids.length; i += 6) {
       if (audioController.signal.aborted) return
-      const batch = ids.slice(i, i + 6)
+      const latest=failedOnly?await accountAudio.overview(overviewFilters()):rows
+      const batch = ids.slice(i, i + 6).filter(id=>!failedOnly || (latest[id]&&canRetry(latest[id])&&matchesCategory(latest[id],category)))
+      if(!batch.length)continue
       try {
         const result = await adminAPI.accounts.getBatchUsage(batch, true)
         for (const id of batch) {

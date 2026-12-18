@@ -10,7 +10,7 @@
         @click="step(1)">+</button>
     </div>
     <button type="button" class="h-8 flex-1 rounded-lg bg-primary-600 px-3 font-medium text-white hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-45"
-      :disabled="range.disabled || buying" :title="t('procurement.purchaseHint')"
+      :disabled="range.disabled || buying" title="核对数量和报价，保存本地采购单"
       @click="buy">{{ t('procurement.buy') }}</button>
   </div>
 </template>
@@ -20,13 +20,12 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { workspaceAPI, type ProcurementOffer, type PurchaseLimits } from '@/api/workspace'
 import { useAppStore } from '@/stores/app'
-import { useClipboard } from '@/composables/useClipboard'
+const emit=defineEmits<{order:[amount:number]}>()
 import { quantityRange, clampQuantity } from './procurement'
 
 const props = defineProps<{ offer: ProcurementOffer }>()
 const { t } = useI18n()
 const app = useAppStore()
-const { copyToClipboard } = useClipboard()
 const limits = ref<PurchaseLimits>()
 const range = computed(() => quantityRange(props.offer, limits.value))
 const amount = ref(clampQuantity(1, range.value))
@@ -74,11 +73,7 @@ async function buy() {
       app.showWarning(t('procurement.unavailable'))
       return
     }
-    // Neither shop accepts a quantity in its public item link. Hand off only
-    // the number, leaving contact details, order confirmation and payment to the buyer.
-    const copied = copyToClipboard(String(amount.value), t('procurement.quantityCopied', { count: amount.value }))
-    window.open(props.offer.url, '_blank', 'noopener,noreferrer')
-    await copied
+    emit('order', amount.value)
   } finally {
     buying.value = false
   }
