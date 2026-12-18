@@ -74,9 +74,13 @@
           分子是正常转为降智的次数，分母含保持正常的时段。仅对比相同版本、模型和间隔的相邻自动检测。负载取前次正常之前
           10 分钟，缺失或跨重置的样本不参与负载分组。音频检测只反映输入支持情况，关联不代表原因。
         </p>
-        <p v-if="data.truncated" class="text-xs text-amber-600">
-          当前仅汇总最近 5,000 条明确检测，请缩小时间范围。无法确认次数按查询全时段统计。
-        </p>
+        <div v-if="data.truncated" class="flex flex-wrap items-center gap-3 text-xs text-amber-600">
+          <span>当前汇总已加载的 {{ rows.length.toLocaleString() }} 条明确检测。无法确认次数按查询全时段统计。</span>
+          <button class="btn btn-secondary btn-sm" :disabled="loadingMore || dirty" @click="more">
+            {{ loadingMore ? '读取中…' : dirty ? '条件已变，请重新查询' : '加载更早的检测并合并统计' }}
+          </button>
+          <span v-if="moreError" role="alert">{{ moreError }}</span>
+        </div>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <button
@@ -137,13 +141,13 @@
     <AccountReview
       v-if="review"
       :account="{ id: review.account_id, name: review.name }"
-      :event="transition(review) || (!review.prior_verdict && review.verdict === 'degraded') ? review.id : -1"
+      :event="review.id"
       @close="review = undefined"
     />
   </section>
 </template>
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, shallowRef, computed, onMounted, watch } from 'vue'
 import { useStorage } from '@vueuse/core'
 import { apiClient } from '@/api/client'
 import { bookAPI, dateTime, type Books } from '@/api/purchaseBook'
@@ -176,8 +180,13 @@ const account = ref(Number(initial.get('account')) || 0),
   error = ref(''),
   busy = ref(false),
   review = ref<Row>()
-const books = ref<Books>(),
-  data = ref<{ rows: Row[]; uncertain: number; truncated: boolean }>()
+type Analysis = { rows: Row[]; uncertain: number; truncated: boolean }
+const books = shallowRef<Books>(), data = shallowRef<Analysis>()
+const loadingMore = ref(false), moreError = ref('')
+const selection = computed(() => [from.value, to.value, account.value, merchant.value, batch.value].join('|'))
+const lastQuery = ref('')
+const dirty = computed(() => lastQuery.value !== selection.value)
+let queryVersion = 0
 const shops = computed(() => new Map(books.value?.orders.map((o) => [o.merchant_id, o.shop])))
 const categories: Record<string, string> = {
   all: '全部',
@@ -278,25 +287,49 @@ const visible = computed(() =>
   )
 )
 watch([dimension, peak, rate], () => (focus.value = ''))
+function queryParams() {
+  const end = new Date(to.value + 'T00:00:00')
+  end.setDate(end.getDate() + 1)
+  return {
+    from: new Date(from.value + 'T00:00:00').toISOString(),
+    to: end.toISOString(), account: account.value, merchant: merchant.value, batch: batch.value
+  }
+}
+async function more() {
+  const current = data.value
+  if (!current?.truncated || dirty.value || loadingMore.value || busy.value) return
+  const before = current.rows[current.rows.length - 1]?.id
+  if (!before) return
+  const version = queryVersion
+  loadingMore.value = true
+  moreError.value = ''
+  try {
+    const params = { ...queryParams(), before }
+    const next = (await apiClient.get<Analysis>('/procurement/analysis', { params })).data
+    if (version !== queryVersion || dirty.value) return
+    data.value = { rows: current.rows.concat(next.rows), uncertain: current.uncertain, truncated: next.truncated }
+  } catch (e) {
+    if (version === queryVersion) moreError.value = (e as Error).message || '读取失败，请重试'
+  } finally {
+    if (version === queryVersion) loadingMore.value = false
+  }
+}
 async function load() {
+  const version = ++queryVersion
+  loadingMore.value = false
+  moreError.value = ''
+  lastQuery.value = selection.value
+  limit.value = 100
   busy.value = true
   error.value = ''
   focus.value = ''
   try {
-    const end = new Date(to.value + 'T00:00:00')
-    end.setDate(end.getDate() + 1)
-    const params = {
-      from: new Date(from.value + 'T00:00:00').toISOString(),
-      to: end.toISOString(),
-      account: account.value,
-      merchant: merchant.value,
-      batch: batch.value
-    }
-    data.value = (await apiClient.get('/procurement/analysis', { params })).data
+    const next = (await apiClient.get<Analysis>('/procurement/analysis', { params: queryParams() })).data
+    if (version === queryVersion) data.value = next
   } catch (e) {
-    error.value = (e as Error).message || '分析读取失败'
+    if (version === queryVersion) error.value = (e as Error).message || '分析读取失败'
   } finally {
-    busy.value = false
+    if (version === queryVersion) busy.value = false
   }
 }
 onMounted(() => {

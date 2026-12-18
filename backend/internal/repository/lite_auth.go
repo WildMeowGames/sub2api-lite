@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-func (r *personalRepository) Analysis(ctx context.Context, start, end time.Time, aid, merchant, batch int64) (json.RawMessage, error) {
+func (r *personalRepository) Analysis(ctx context.Context, start, end time.Time, aid, merchant, batch, before int64) (json.RawMessage, error) {
 	var data json.RawMessage
-	err := r.db.QueryRowContext(ctx, "SELECT lite_analysis($1,$2,$3,$4,$5)", start, end, aid, merchant, batch).Scan(&data)
+	err := r.db.QueryRowContext(ctx, "SELECT lite_analysis_page($1,$2,$3,$4,$5,$6)", start, end, aid, merchant, batch, before).Scan(&data)
 	return data, err
 }
 func (r *accountRepository) ClaimRenewal(ctx context.Context) (j service.LiteRenewal, err error) {

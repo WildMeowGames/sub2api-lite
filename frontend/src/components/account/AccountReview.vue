@@ -5,6 +5,9 @@
         <span class="text-xs text-gray-500">#{{ account.id }}</span>
         <select v-model.number="selection" aria-label="回看时段" class="input ml-auto !w-auto" :disabled="busy">
           <option :value="-1">近期记录</option>
+          <option v-if="data?.id && !data.incidents.some(i => i.id === data?.id)" :value="data.id">
+            {{ stamp(data.detected) }} · {{ label(data.verdict) }}
+          </option>
           <option v-for="i in data?.incidents" :key="i.id" :value="i.id">
             {{ stamp(i.observed_at) }} · {{ i.prior_at ? '转为降智' : '初次检出' }}
           </option>
@@ -30,9 +33,15 @@
         </div>
         <div
           v-if="data.id"
-          class="rounded-lg border-l-4 border-amber-500 bg-amber-50 px-4 py-3 dark:bg-amber-950/40"
+          class="rounded-lg border-l-4 px-4 py-3"
+          :class="data.verdict === 'healthy' ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40' :
+            'border-amber-500 bg-amber-50 dark:bg-amber-950/40'"
         >
-          <strong v-if="data.prior"
+          <strong v-if="data.verdict === 'healthy' || data.prior_verdict === 'degraded'">
+            <template v-if="data.prior">{{ stamp(data.prior) }} {{ label(data.prior_verdict) }} → </template>
+            {{ stamp(data.detected) }} {{ label(data.verdict) }}
+          </strong>
+          <strong v-else-if="data.prior"
             >可能变化区间　{{ stamp(data.prior) }} 正常 → {{ stamp(data.detected) }} 降智</strong
           >
           <strong v-else>{{ stamp(data.detected) }} 首次观察到降智，缺少先前的正常检测</strong>
@@ -40,7 +49,7 @@
         </div>
         <div>
           <p class="mb-2 text-xs text-gray-500">
-            {{ data.prior ? '最后一次正常' : data.id ? '初次检出' : '当前时间' }}前 10 分钟 ·
+            {{ data.prior_verdict === 'healthy' ? '前次正常检测' : data.id ? '所选检测' : '当前时间' }}前 10 分钟 ·
             并发按完整分钟统计，{{ data.metrics.minutes }} 分钟有占用记录
           </p>
           <div class="grid grid-cols-4 gap-3">
@@ -204,6 +213,8 @@ interface Review {
   sources: (Stock & { merchant_order: string })[]
   id: number | null
   prior: string | null
+  prior_verdict: string
+  verdict: string
   detected: string
   events: Entry[]
   minutes: Minute[]
