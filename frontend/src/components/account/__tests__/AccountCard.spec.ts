@@ -174,6 +174,27 @@ describe('personal account card', () => {
     expect(card.find('[data-testid="account-priority-cell"]').exists()).toBe(true)
   })
 
+  it('keeps test and disable times on both layouts and permits retesting paused accounts', async () => {
+    const card = mountCard()
+    const overview = {
+      category: 'paused' as const, five_full: false, seven_full: false, schedulable: false,
+      testable: true, disabled_at: '2026-12-17T10:00:00Z', disable_reason: 'manual' as const,
+      audio: { checked_at: '2026-12-17T11:00:00Z', verdict: 'healthy' as const, automatic: false, reason: 'audio_accepted' }
+    }
+    await card.setProps({ overview })
+    expect(card.get('[data-testid="disable-info"]').text()).toContain('主动禁用')
+    expect(card.get('[data-testid="audio-check"] time').attributes('datetime')).toBe(overview.audio.checked_at)
+    await card.setProps({ compact: true, overview: { ...overview, disable_reason: 'degraded', audio: { ...overview.audio, verdict: 'degraded' } } })
+    expect(card.get('[data-testid="disable-info"]').text()).toContain('降智禁用')
+    expect(card.get('[data-testid="disable-info"] time').attributes('datetime')).toBe(overview.disabled_at)
+    expect(card.get('[data-testid="audio-check"]').text()).toContain('降智')
+    expect(card.findAll('time')).toHaveLength(2)
+    await card.get('[data-testid="audio-check"] button').trigger('click')
+    expect(card.emitted('audio')).toHaveLength(1)
+    await card.setProps({ overview: { ...overview, testable: false } })
+    expect(card.get('[data-testid="audio-check"] button').attributes('disabled')).toBeDefined()
+  })
+
   it('separates selecting an account from resuming it', async () => {
     const card = mountCard()
     expect(card.text()).toContain('已暂停')

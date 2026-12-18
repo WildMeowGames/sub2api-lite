@@ -2,6 +2,28 @@
   <AppLayout>
     <section class="mx-auto max-w-3xl space-y-5">
       <div class="card p-5 sm:p-6">
+        <h2 class="font-semibold text-gray-900 dark:text-white">{{ zh ? '自动音频检测' : 'Automatic audio checks' }}</h2>
+        <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
+          {{ zh ? '只检测正在使用或上个周期内有请求的账号。明确返回不支持音频时，立即暂停调度。超时、限流和其他错误不会禁用账号。' : 'Check accounts with live or recent traffic. Pause scheduling after one explicit audio rejection. Timeouts, rate limits and other failures never pause an account.' }}
+        </p>
+        <form v-if="audio" class="mt-4 flex flex-wrap items-center gap-3 text-sm dark:text-gray-200" @submit.prevent="saveAudio">
+          <label class="flex flex-1 cursor-pointer items-center gap-2">
+            <input v-model="audio.enabled" data-testid="audio-enabled" type="checkbox" class="h-4 w-4 accent-primary-600" :disabled="savingAudio" />
+            {{ zh ? '开启自动音频检测' : 'Enable automatic checks' }}
+          </label>
+          <label class="flex items-center gap-2">
+            {{ zh ? '每' : 'Every' }}
+            <input v-model.number="audio.interval_minutes" data-testid="audio-interval" class="input w-24" type="number" min="1" max="1440" step="1" :disabled="savingAudio" required />
+            {{ zh ? '分钟检测一次' : 'minutes' }}
+          </label>
+          <button type="submit" class="btn btn-primary" data-testid="save-audio" :disabled="savingAudio">{{ t('common.save') }}</button>
+        </form>
+        <p v-else-if="audioFailed" role="alert" class="mt-3 text-sm text-red-600">
+          {{ zh ? '未能加载音频检测设置' : 'Could not load audio settings' }}
+          <button class="underline" @click="loadAudio">{{ zh ? '重试' : 'Retry' }}</button>
+        </p>
+      </div>
+      <div class="card p-5 sm:p-6">
         <h2 class="font-semibold text-gray-900 dark:text-white">{{ zh ? '全局 HTTP 代理' : 'Global HTTP proxy' }}</h2>
         <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
           {{ zh ? '所有账号共用，长期有效。两项留空并保存即可恢复直连。' : 'Shared by all accounts with no expiry. Clear both fields and save to connect directly.' }}
@@ -48,12 +70,41 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { workspaceAPI } from '@/api/workspace'
+import { accountAudio, type AudioSettings } from '@/api/admin/accountAudio'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import { getOverloadCooldownSettings, getRateLimit429CooldownSettings, updateOverloadCooldownSettings, updateRateLimit429CooldownSettings } from '@/api/admin/settings'
 
 const { t, locale } = useI18n()
 const zh = computed(() => locale.value.startsWith('zh'))
 const app = useAppStore()
+
+const audio = ref<AudioSettings>()
+const savingAudio = ref(false)
+const audioFailed = ref(false)
+
+async function loadAudio() {
+  audioFailed.value = false
+  try {
+    audio.value = await accountAudio.settings()
+  } catch {
+    audioFailed.value = true
+  }
+}
+
+async function saveAudio() {
+  if (!audio.value || savingAudio.value) return
+  savingAudio.value = true
+  try {
+    audio.value = await accountAudio.save(audio.value.enabled, audio.value.interval_minutes)
+    app.showSuccess(zh.value ? '音频检测设置已保存' : 'Audio settings saved')
+  } catch {
+    app.showError(zh.value ? '未能保存音频检测设置' : 'Could not save audio settings')
+  } finally {
+    savingAudio.value = false
+  }
+}
+
+onMounted(loadAudio)
 
 type Cooldown = { code: number; enabled: boolean; value: number; saving: boolean }
 const rows = ref<Cooldown[]>([])

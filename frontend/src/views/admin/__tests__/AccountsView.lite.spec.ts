@@ -6,6 +6,9 @@ import AccountsView from '../AccountsView.vue'
 import AccountCard from '@/components/account/AccountCard.vue'
 import AccountTableFilters from '@/components/admin/account/AccountTableFilters.vue'
 
+const audioApi = vi.hoisted(() => ({ overview: vi.fn(), check: vi.fn() }))
+vi.mock('@/api/admin/accountAudio', () => ({ accountAudio: audioApi }))
+
 const {
   listAccounts,
   listWithEtag,
@@ -130,6 +133,8 @@ describe('Lite account cards', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     localStorage.clear()
+    audioApi.overview.mockReset().mockResolvedValue({})
+    audioApi.check.mockReset().mockResolvedValue({ checked_at: '2026-12-18T10:09:08Z', verdict: 'healthy', automatic: false })
     listAccounts.mockReset().mockResolvedValue({ items: [listRow], total: 1, page: 1, page_size: 20, pages: 1 })
     listWithEtag.mockReset().mockResolvedValue({ notModified: true, etag: 'compact-etag', data: null })
     getById.mockReset().mockResolvedValue(fullAccount)
@@ -171,6 +176,29 @@ describe('Lite account cards', () => {
     expect(getBatchUsage).toHaveBeenCalledWith([42], true)
     expect(getBatchUsage).toHaveBeenCalledWith([43], false)
     expect(getBatchUsage).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps sorting inside a category and checks all eligible matches including paused accounts across pages', async () => {
+    const paused = { category: 'paused', schedulable: false, testable: true }
+    audioApi.overview.mockResolvedValue({
+      42: paused, 43: { ...paused }, 44: { ...paused, testable: false, five_full: true },
+      45: { ...paused, category: 'available', schedulable: true }
+    })
+    listAccounts.mockResolvedValue({ items: [{ ...listRow, schedulable: false }], total: 3, pages: 3 })
+    const view = mountView()
+    await flushPromises()
+    expect(view.text()).not.toContain('全选本页')
+    expect(view.text()).not.toContain('红色越短')
+    await view.get('[data-testid="category-paused"]').trigger('click')
+    await flushPromises()
+    await view.get('select[aria-label="排序"]').setValue('priority')
+    await flushPromises()
+    expect(listAccounts.mock.lastCall?.[2]).toMatchObject({ status: 'paused', sort_by: 'priority' })
+    await view.get('[data-testid="audio-batch"]').trigger('click')
+    await flushPromises()
+    expect(audioApi.check.mock.calls.map(call => call[0])).toEqual([42, 43])
+    expect(view.get('[data-testid="category-paused"]').attributes('aria-pressed')).toBe('true')
+    expect(JSON.parse(localStorage.getItem('account-filter-values')!).status).toBe('paused')
   })
 
   it('remembers compact mode and restores the controls when unchecked', async () => {

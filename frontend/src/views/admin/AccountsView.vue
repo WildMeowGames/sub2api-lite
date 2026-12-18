@@ -144,18 +144,22 @@
             {{ t('admin.accounts.listPendingSyncAction') }}
           </button>
         </div>
-        <div v-if="pagination.total" class="flex flex-wrap items-center gap-3 text-xs text-gray-500 dark:text-gray-400">
+        <div class="flex flex-wrap items-center gap-3 text-xs text-gray-600 dark:text-gray-300">
           <label class="flex cursor-pointer items-center gap-1.5">
-            <input type="checkbox" class="h-4 w-4 rounded accent-primary-600" :checked="allVisibleSelected" @change="toggleSelectAllVisible" />
-            {{ zh ? '全选本页' : 'Select page' }}
-          </label>
-          <span>{{ zh ? '共 ' + pagination.total + ' 个账号' : pagination.total + ' accounts' }}</span>
-          <span class="hidden sm:inline">{{ zh ? '额度用尽后，红色越短，越接近重置' : 'At full usage, the red segment shrinks as reset approaches.' }}</span>
-          <label class="ml-auto flex cursor-pointer items-center gap-1.5">
             <input v-model="compactCards" type="checkbox" class="h-4 w-4 rounded accent-primary-600" data-testid="compact-cards" />
             {{ zh ? '简洁模式' : 'Compact mode' }}
           </label>
-          <div class="flex items-center gap-1">
+          <div role="group" :aria-label="zh ? '账号分类' : 'Account categories'" class="flex flex-wrap items-center gap-0.5 border-l border-gray-300 pl-2 dark:border-dark-600">
+            <button v-for="[key, cn, en] in overviewCategories" :key="key" type="button"
+              :data-testid="'category-' + (key || 'all')" :aria-pressed="params.status === key"
+              class="inline-flex h-7 items-center gap-1 rounded-md px-2 font-medium transition-colors"
+              :class="params.status === key ? 'bg-white text-primary-700 shadow-sm ring-1 ring-primary-200 dark:bg-dark-700 dark:text-primary-300 dark:ring-primary-800' : 'hover:bg-white/70 dark:hover:bg-dark-700'"
+              @click="selectCategory(key)">
+              {{ zh ? cn : en }}
+              <span v-if="key && overviewReady" class="tabular-nums opacity-75">{{ counts[key] || 0 }}</span>
+            </button>
+          </div>
+          <div class="ml-auto flex items-center gap-1">
             <select class="rounded-md border border-gray-200 bg-white px-2 py-1.5 text-xs dark:border-dark-700 dark:bg-dark-800"
               :value="sortState.sort_by" :aria-label="zh ? '排序' : 'Sort by'"
               @change="handleSort(($event.target as HTMLSelectElement).value, sortState.sort_order)">
@@ -166,6 +170,11 @@
               <Icon :name="sortState.sort_order === 'asc' ? 'arrowUp' : 'arrowDown'" size="sm" />
             </button>
           </div>
+          <button type="button" data-testid="audio-batch" class="btn btn-secondary h-8 px-3 text-xs"
+            :disabled="audioBatchRunning || loading || !pagination.total || !canBatchTest" :title="zh ? '仅检测当前筛选结果中可测试的账号，含已暂停账号' : 'Test eligible matches on all pages, including paused accounts'"
+            @click="runAudioBatch">
+            {{ audioBatchRunning ? (zh ? '检测中 ' : 'Checking ') + audioProgress : (zh ? '一键音频测降智' : 'Check audio') }}
+          </button>
         </div>
         <AccountBulkActionsBar v-if="selIds.length"
           :selected-ids="selIds"
@@ -184,6 +193,7 @@
         />
         <div v-if="accounts.length" class="account-grid" :aria-busy="loading" :inert="loading">
           <AccountCard v-for="row in accounts" :key="row.id" :account="row" :selected="isSelected(row.id)"
+            :overview="overview[row.id]" :audio-busy="audioBusy.has(row.id)" @audio="testOne(row.id)"
             :compact="compactCards" :pending="togglingSchedulable.has(row.id)" :now="now"
             :stats="todayStatsByAccountId[row.id]" :usage="usageBatchByAccountId[row.id]"
             :usage-error="usageBatchErrorByAccountId[row.id]" :usage-loading="!!usageBatchLoadingByAccountId[row.id]"
@@ -288,6 +298,8 @@ import AccountTodayStatsCell from '@/components/account/AccountTodayStatsCell.vu
 import Icon from '@/components/icons/Icon.vue'
 import ErrorPassthroughRulesModal from '@/components/admin/ErrorPassthroughRulesModal.vue'
 import TLSFingerprintProfilesModal from '@/components/admin/TLSFingerprintProfilesModal.vue'
+import { overviewCategories, categoryCounts, matchesCategory } from '@/utils/accountOverview'
+import { accountAudio, type OverviewRows } from '@/api/admin/accountAudio'
 import { nameMatcher } from '@/utils/nameSearch'
 import { fetchAllAccountIds } from '@/utils/accountSelection'
 import { buildAccountUsageRefreshKey } from '@/utils/accountUsageRefresh'
@@ -321,8 +333,6 @@ type AccountBulkEditTarget =
         group?: string
         search?: string
         privacy_mode?: string
-        sort_by?: string
-        sort_order?: AccountSortOrder
       }
       previewCount: number
       selectedPlatforms: AccountPlatform[]
@@ -410,7 +420,7 @@ const loadInitialAccountFilterValues = (): AccountFilterValues => {
     const option = (value: unknown, allowed: string[]) => typeof value === 'string' && allowed.includes(value) ? value : ''
     return {
       type: option(values.type, ['oauth', 'apikey']),
-      status: option(values.status, ['active', 'inactive', 'error', 'rate_limited', 'temp_unschedulable', 'unschedulable']),
+      status: option(values.status, ['active', 'inactive', 'error', 'rate_limited', 'temp_unschedulable', 'unschedulable', ...overviewCategories.map(([key]) => key)]),
       privacy_mode: option(values.privacy_mode, ['__unset__', 'training_on', 'training_off', 'training_pending', 'training_set_cf_blocked', 'training_set_failed'])
     }
   } catch {
@@ -734,14 +744,12 @@ const {
 const {
   selectedSet,
   selectedIds: selIds,
-  allVisibleSelected,
   isSelected,
   setSelectedIds,
   toggle: toggleSel,
   clear: clearSelectedIds,
   removeMany: removeSelectedAccounts,
-  toggleVisible,
-  selectVisible: selectCurrentPage,
+  selectVisible: selectPage,
 } = useTableSelection<AccountListItem>({
   rows: accounts,
   getId: (account) => account.id
@@ -763,11 +771,125 @@ const clearSelection = () => {
   clearSelectedIds()
 }
 
-const selectPage = () => {
-  selectCurrentPage()
+const detail = computed(() => accounts.value.find(a => a.id === detailId.value))
+const overview = ref<OverviewRows>({})
+const overviewReady = ref(false)
+const counts = computed(() => categoryCounts(overview.value))
+const audioBatchRunning = ref(false)
+const audioProgress = ref('')
+const audioBusy = reactive(new Set<number>())
+const audioController = new AbortController()
+let overviewVersion = 0
+
+function selectCategory(key: string) {
+  if (params.status === key) return
+  params.status = key
+  saveAccountFilterValues()
+  clearSelection()
+  void reload()
 }
 
-const detail = computed(() => accounts.value.find(a => a.id === detailId.value))
+const overviewFilters = () => ({ type: params.type, privacy_mode: params.privacy_mode, search: params.search })
+const isQuickCategory = () => overviewCategories.some(([key]) => key === params.status)
+const canBatchTest = computed(() => !isQuickCategory() || !overviewReady.value ||
+  Object.values(overview.value).some(row => row.testable && matchesCategory(row, params.status)))
+
+async function refreshOverview(reconcile = false) {
+  const version = ++overviewVersion
+  try {
+    const rows = await accountAudio.overview(overviewFilters())
+    if (version !== overviewVersion || audioController.signal.aborted) return
+    overview.value = rows
+    overviewReady.value = true
+    if (!reconcile || loading.value) return
+    const changed = accounts.value.some(row => rows[row.id] && rows[row.id].schedulable !== row.schedulable)
+    const category = params.status
+    if (category && isQuickCategory()) {
+      const total = counts.value[category] || 0
+      const missing = accounts.value.filter(row => !rows[row.id] || !matchesCategory(rows[row.id], category))
+      if (total !== pagination.total || missing.length) {
+        removeSelectedAccounts(missing.map(row => row.id))
+        pagination.page = Math.min(pagination.page, Math.max(1, Math.ceil(total / pagination.page_size)))
+        await load()
+        return
+      }
+    }
+    if (changed && category && !isQuickCategory()) await load()
+    else if (changed) accounts.value = accounts.value.map(row => {
+      const info = rows[row.id]
+      return info && info.schedulable !== row.schedulable ? { ...row, schedulable: info.schedulable } : row
+    })
+  } catch {
+    if (version === overviewVersion) overviewReady.value = false
+  }
+}
+
+useIntervalFn(() => {
+  if (!document.hidden && !loading.value && !audioBatchRunning.value) void refreshOverview(true)
+}, 10000)
+
+async function testOne(id: number, batch = false) {
+  if (audioBusy.has(id) || audioController.signal.aborted) return false
+  audioBusy.add(id)
+  try {
+    const result = await accountAudio.check(id, audioController.signal)
+    const info = overview.value[id]
+    if (info) {
+      info.audio = result
+      if (!info.schedulable && result.verdict === 'degraded') info.disable_reason = 'degraded'
+    }
+    return true
+  } catch (error) {
+    if (!batch && !audioController.signal.aborted) appStore.showError(extractApiErrorMessage(error, zh.value ? '音频测试失败' : 'Audio check failed'))
+    return false
+  } finally {
+    audioBusy.delete(id)
+    if (!batch && !audioController.signal.aborted) void refreshOverview(true)
+  }
+}
+
+async function runAudioBatch() {
+  if (audioBatchRunning.value || loading.value) return
+  audioBatchRunning.value = true
+  audioProgress.value = ''
+  const filters = buildAccountQueryFilters()
+  const quick = isQuickCategory()
+  try {
+    const rows = await accountAudio.overview(overviewFilters())
+    const ids = quick
+      ? Object.keys(rows).map(Number).filter(id => matchesCategory(rows[id], filters.status))
+      : await fetchAllAccountIds((page, size, query) => adminAPI.accounts.list(page, size, query), filters)
+    const eligible = ids.filter(id => rows[id]?.testable && !audioBusy.has(id))
+    if (!eligible.length) {
+      appStore.showInfo(zh.value ? '当前分类没有可测试的账号' : 'No eligible accounts in this view')
+      return
+    }
+    const queue = eligible.values()
+    let done = 0
+    let failed = 0
+    audioProgress.value = '0/' + eligible.length
+    async function worker() {
+      for (const id of queue) {
+        if (audioController.signal.aborted) return
+        if (!await testOne(id, true)) failed++
+        audioProgress.value = ++done + '/' + eligible.length
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(3, eligible.length) }, worker))
+    if (audioController.signal.aborted) return
+    const skipped = ids.length - eligible.length
+    const message = zh.value
+      ? '音频测试完成 ' + (done - failed) + ' 个，跳过 ' + skipped + ' 个，失败 ' + failed + ' 个'
+      : 'Audio checks completed ' + (done - failed) + ', skipped ' + skipped + ', failed ' + failed
+    if (failed) appStore.showWarning(message)
+    else appStore.showSuccess(message)
+  } catch {
+    appStore.showError(zh.value ? '无法读取当前分类的账号' : 'Could not load matching accounts')
+  } finally {
+    audioBatchRunning.value = false
+    if (!audioController.signal.aborted) void refreshOverview(true)
+  }
+}
 const filtered = computed(() => !!(params.search || params.type || params.status || params.privacy_mode))
 const sortOptions = computed(() => [
   { key: 'name', label: t('admin.accounts.columns.name') },
@@ -815,6 +937,8 @@ const saveAccountFilterValues = () => {
 }
 
 const debouncedReload = () => {
+  overviewVersion++
+  overviewReady.value = false
   saveAccountFilterValues()
   clearSelection()
   hasPendingListSync.value = false
@@ -852,6 +976,7 @@ const handleSort = (key: string, order: AccountSortOrder) => {
 }
 
 watch(loading, (isLoading, wasLoading) => {
+  if (wasLoading && !isLoading) void refreshOverview()
   if (wasLoading && !isLoading && pendingTodayStatsRefresh.value) {
     pendingTodayStatsRefresh.value = false
     refreshTodayStatsBatch().catch((error) => {
@@ -963,24 +1088,16 @@ const mergeAccountsIncrementally = (nextRows: Account[]) => {
 const refreshAccountsIncrementally = async () => {
   if (autoRefreshFetching.value) return
   autoRefreshFetching.value = true
+  const query = JSON.stringify([pagination.page, pagination.page_size, params])
   try {
     const result = await adminAPI.accounts.listWithEtag(
       pagination.page,
       pagination.page_size,
-      toRaw(params) as {
-        platform?: string
-        type?: string
-        status?: string
-        privacy_mode?: string
-        group?: string
-        search?: string
-        sort_by?: string
-        sort_order?: AccountSortOrder
-
-      },
+      toRaw(params),
       { etag: autoRefreshETag.value }
     )
 
+    if (query !== JSON.stringify([pagination.page, pagination.page_size, params])) return
     if (result.etag) {
       autoRefreshETag.value = result.etag
     }
@@ -1126,10 +1243,6 @@ const openMenu = (a: Account, e: MouseEvent) => {
   menu.anchorRect = target.getBoundingClientRect()
   menu.show = true
 }
-const toggleSelectAllVisible = (event: Event) => {
-  const target = event.target as HTMLInputElement
-  toggleVisible(target.checked)
-}
 const handleBulkDelete = async () => {
   const accountIds = [...selIds.value]
   if (!confirm(t('admin.accounts.bulkActions.confirmDelete', { count: accountIds.length }))) return
@@ -1190,6 +1303,7 @@ const updateSchedulableInList = (accountIds: number[], schedulable: boolean) => 
   if (accountIds.length === 0) return
   const idSet = new Set(accountIds)
   accounts.value = accounts.value.map((account) => (idSet.has(account.id) ? { ...account, schedulable } : account))
+  void refreshOverview(true)
 }
 const normalizeBulkSchedulableResult = (
   result: {
@@ -1288,25 +1402,11 @@ const handleBulkToggleSchedulable = async (schedulable: boolean) => {
     appStore.showError(t('common.error'))
   }
 }
-const buildBulkEditFilterSnapshot = () => {
-  const rawParams = toRaw(params) as Record<string, unknown>
-  const sortOrder: AccountSortOrder = rawParams.sort_order === 'desc' ? 'desc' : 'asc'
-  return {
-    platform: typeof rawParams.platform === 'string' ? rawParams.platform : '',
-    type: typeof rawParams.type === 'string' ? rawParams.type : '',
-    status: typeof rawParams.status === 'string' ? rawParams.status : '',
-    search: typeof rawParams.search === 'string' ? rawParams.search : '',
-    privacy_mode: typeof rawParams.privacy_mode === 'string' ? rawParams.privacy_mode : '',
-    sort_by: typeof rawParams.sort_by === 'string' ? rawParams.sort_by : '',
-    sort_order: sortOrder
-  }
-}
-
 const handleSelectAllResults = async () => {
   if (selectingAllResults.value || pagination.total === 0) return
 
   const requestVersion = ++selectionRequestVersion.value
-  const filters = buildBulkEditFilterSnapshot()
+  const filters = buildAccountQueryFilters()
   selectingAllResults.value = true
   try {
     const ids = await fetchAllAccountIds(
@@ -1345,7 +1445,7 @@ const openBulkEditSelected = () => {
 }
 
 const openBulkEditFiltered = async () => {
-  const filters = buildBulkEditFilterSnapshot()
+  const filters = buildAccountQueryFilters()
   const preview = await adminAPI.accounts.list(1, 100, filters)
   const { selectedPlatforms, selectedTypes } = collectSelectionMetadata(preview.items)
   bulkEditTarget.value = {
@@ -1379,7 +1479,7 @@ const accountMatchesCurrentFilters = (account: Account) => {
   const filters = buildAccountQueryFilters()
   if (filters.platform && account.platform !== filters.platform) return false
   if (filters.type && account.type !== filters.type) return false
-  if (filters.status) {
+  if (filters.status && !isQuickCategory()) {
     const now = Date.now()
     const rateLimitResetAt = account.rate_limit_reset_at ? new Date(account.rate_limit_reset_at).getTime() : Number.NaN
     const isRateLimited = Number.isFinite(rateLimitResetAt) && rateLimitResetAt > now
@@ -1432,6 +1532,7 @@ const syncPaginationAfterLocalRemoval = () => {
 }
 
 const patchAccountInList = (updatedAccount: Account) => {
+  void refreshOverview(true)
   const index = accounts.value.findIndex(account => account.id === updatedAccount.id)
   if (index === -1) return
   const mergedAccount = mergeRuntimeFields(accounts.value[index], updatedAccount)
@@ -1692,6 +1793,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  audioController.abort()
   if (usageBatchFlushTimer !== null) {
     clearTimeout(usageBatchFlushTimer)
     usageBatchFlushTimer = null

@@ -1,0 +1,60 @@
+package service
+
+import (
+	"testing"
+	"time"
+)
+
+func TestLiteAudioVerdicts(t *testing.T) {
+	const rejection = `{"error":{"message":"Audio input is not supported by this model."}}`
+	const failure = "data: {\"type\":\"error\",\"message\":\"Audio input is not supported by this model.\"}\n\n"
+	const success = "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"
+	for _, tc := range []struct {
+		status     int
+		body, want string
+	}{
+		{400, rejection, AudioDegraded}, {422, rejection, AudioDegraded}, {429, rejection, AudioUnknown}, {403, rejection, AudioUnknown},
+		{400, `{"error":{"message":"invalid audio data"}}`, AudioUnknown}, {200, success, AudioHealthy}, {200, failure, AudioDegraded},
+		{200, failure[:len(failure)-1], AudioUnknown}, {200, success + failure, AudioUnknown}, {200, "data: [DONE]\n\n", AudioUnknown},
+		{200, `{"status":"completed","model":"different"}`, AudioUnknown}, {200, `{"status":"completed","text":"Audio input is not supported by this model."}`, AudioHealthy},
+	} {
+		if result := classifyAudio(tc.status, []byte(tc.body)); result.Verdict != tc.want {
+			t.Errorf("%d %q: %s, want %s", tc.status, tc.body, result.Verdict, tc.want)
+		}
+	}
+}
+
+func TestLiteAccountOverview(t *testing.T) {
+	now := time.Now()
+	a := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true, Extra: map[string]any{}}
+	expect := func(state string, testable bool) {
+		t.Helper()
+		row := AccountOverviewAt(a, now)
+		if row.Category != state || row.Testable != testable {
+			t.Fatalf("want %s, testable=%t, got %+v", state, testable, row)
+		}
+	}
+	expect("unconfirmed", true)
+	a.Extra["codex_5h_used_percent"] = 50
+	a.Extra["codex_7d_used_percent"] = 0
+	expect("available", true)
+	a.Schedulable = false
+	expect("paused", true)
+	a.Extra["codex_5h_used_percent"] = 100
+	a.Extra["codex_7d_used_percent"] = 100
+	expect("paused", false)
+	a.Schedulable = true
+	expect("restricted", false)
+	row := AccountOverviewAt(a, now)
+	if !row.Matches("exhausted_5h") || !row.Matches("exhausted_7d") || row.Matches("available") {
+		t.Fatal("unexpected quota filter")
+	}
+	a.Extra["codex_5h_reset_at"] = now.Add(-time.Minute).Format(time.RFC3339)
+	a.Extra["codex_7d_reset_at"] = now.Add(-time.Minute).Format(time.RFC3339)
+	expect("available", true)
+	future := now.Add(time.Minute)
+	a.OverloadUntil = &future
+	expect("restricted", false)
+	a.Status = StatusError
+	expect("abnormal", false)
+}

@@ -21,6 +21,7 @@ type ScheduledTestRunnerService struct {
 	cfg            *config.Config
 
 	cron      *cron.Cron
+	stopAudio context.CancelFunc
 	startOnce sync.Once
 	stopOnce  sync.Once
 }
@@ -61,6 +62,14 @@ func (s *ScheduledTestRunnerService) Start() {
 			logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] not started (invalid schedule): %v", err)
 			return
 		}
+		if s.accountTestSvc != nil {
+			audioCtx, cancel := context.WithCancel(context.Background())
+			s.stopAudio = cancel
+			if _, err := c.AddFunc("* * * * *", func() { s.accountTestSvc.runAutoAudio(audioCtx) }); err != nil {
+				cancel()
+				logger.LegacyPrintf("service.audio", "audio scheduler failed: %v", err)
+			}
+		}
 		s.cron = c
 		s.cron.Start()
 		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] started (tick=every minute)")
@@ -73,6 +82,9 @@ func (s *ScheduledTestRunnerService) Stop() {
 		return
 	}
 	s.stopOnce.Do(func() {
+		if s.stopAudio != nil {
+			s.stopAudio()
+		}
 		if s.cron != nil {
 			ctx := s.cron.Stop()
 			select {

@@ -173,6 +173,10 @@ func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	accounts := admin.Group("/accounts")
 	{
 		accounts.GET("", h.Admin.Account.List)
+		accounts.GET("/overview", h.Admin.Account.Overview)
+		accounts.GET("/audio-settings", h.Admin.Account.AudioSettings)
+		accounts.PUT("/audio-settings", h.Admin.Account.SetAudioSettings)
+		accounts.POST("/:id/audio-probe", h.Admin.Account.AudioProbe)
 		accounts.GET("/:id", h.Admin.Account.GetByID)
 		accounts.POST("", h.Admin.Account.Create)
 		accounts.POST("/:id/duplicate", h.Admin.Account.Duplicate)
