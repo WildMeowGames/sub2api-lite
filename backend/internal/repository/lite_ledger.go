@@ -40,6 +40,54 @@ func (r *personalRepository) Books(ctx context.Context) (json.RawMessage, error)
 	err := r.db.QueryRowContext(ctx, "SELECT lite_book_details()").Scan(&result)
 	return result, err
 }
+
+func (r *personalRepository) StartCashier(ctx context.Context, request string, draft json.RawMessage) (int64, bool, error) {
+	var id int64
+	var acquired bool
+	err := r.db.QueryRowContext(ctx, "SELECT oid,acquired FROM lite_start_cashier($1,$2)", request, string(draft)).Scan(&id, &acquired)
+	return id, acquired, err
+}
+
+func (r *personalRepository) FinishCashier(ctx context.Context, request, trade, sealedURL string, rejected bool) error {
+	_, err := r.db.ExecContext(ctx, "SELECT lite_finish_cashier($1,$2,$3,$4)", request, trade, sealedURL, rejected)
+	return err
+}
+
+func (r *personalRepository) CashierURL(ctx context.Context, order int64) (string, error) {
+	var value string
+	err := r.db.QueryRowContext(ctx, "SELECT sealed_url FROM lite_pending_cashiers WHERE id=$1", order).Scan(&value)
+	return value, err
+}
+
+func (r *personalRepository) WaitingCashiers(ctx context.Context, id int64) ([]service.CashierOrder, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT o.id,c.request_id::text,m.platform,o.merchant_order,o.url,o.method,
+      coalesce(c.sealed_url,''),o.quantity,c.waiting_until,c.observed FROM lite_cashiers c JOIN lite_orders o ON o.id=c.order_id
+      JOIN lite_merchants m ON m.id=o.merchant_id
+      WHERE o.paid_at IS NULL AND o.cancelled_at IS NULL AND o.merchant_order IS NOT NULL
+      AND (($1::bigint=0 AND c.observed IN ('pending','syncing') AND c.waiting_until>now()) OR (o.id=$1 AND c.observed IN ('pending','manual','received','syncing')))
+      AND NOT EXISTS(SELECT FROM lite_receipts WHERE order_id=o.id AND payment_state IN ('closed','refunded','paid'))`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []service.CashierOrder
+	for rows.Next() {
+		var o service.CashierOrder
+		if err = rows.Scan(&o.ID, &o.Trace, &o.Platform, &o.Trade, &o.Link, &o.Method, &o.Sealed, &o.Quantity, &o.Until, &o.Observed); err != nil {
+			return nil, err
+		}
+		result = append(result, o)
+	}
+	return result, rows.Err()
+}
+
+func (r *personalRepository) ObserveCashier(ctx context.Context, id int64, state string, receipt json.RawMessage) error {
+	if len(receipt) == 0 {
+		receipt = json.RawMessage("null")
+	}
+	_, err := r.db.ExecContext(ctx, "SELECT lite_observe_cashier($1,$2,$3)", id, state, string(receipt))
+	return err
+}
 func (r *personalRepository) BookCommand(ctx context.Context, request, op string, data json.RawMessage) (int64, error) {
 	var id int64
 	err := r.db.QueryRowContext(ctx, "SELECT lite_run_command($1,$2,$3,$4)", request, op, string(data), service.LiteActionScope(op)).Scan(&id)

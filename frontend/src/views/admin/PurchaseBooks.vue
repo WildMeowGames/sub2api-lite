@@ -81,12 +81,30 @@
               @click="addOther(o.id, o.product === 'account' ? 'phone' : 'account')">
               ＋ 同次选{{ o.product === 'account' ? '接码' : '账号' }}</button
             ><span class="ml-auto text-xs text-gray-500">{{ dateTime(o.paid_at || o.created_at) }}</span
-            ><b class="text-primary-600">{{ names[phase(o)] }}</b>
+            ><b class="text-primary-600">{{ state(o) ? cashierLabels[state(o)!] : names[phase(o)] }}</b>
           </header>
           <p class="break-words text-gray-500">
             {{ o.title }} <span v-if="o.merchant_order"> · 商家单号 {{ o.merchant_order }}</span>
           </p>
-          <p v-if="books.checkouts?.[o.id]?.state === 'unconfirmed'" class="text-xs text-amber-700 dark:text-amber-400">
+          <div v-if="state(o)" class="flex flex-wrap items-center gap-4 rounded-lg bg-gray-50 px-3 py-2.5 text-sm dark:bg-dark-800" aria-live="polite">
+            <b v-if="books.quotes?.[o.id]?.total != null">整单应付 {{ money(books.quotes[o.id].total, o.currency) }}</b>
+            <span v-if="books.quotes?.[o.id]?.buyer_fee && books.quotes[o.id].fee != null" class="text-xs text-gray-500">
+              已含手续费 {{ books.quotes[o.id].fee }} 元
+            </span>
+            <span v-if="state(o) === 'pending'" class="text-xs text-gray-500">付款后自动同步结果</span>
+            <span v-if="state(o) === 'browser'" class="text-xs text-gray-500">请保留付款结果页。若回执未同步，可在本单补录。</span>
+            <div class="ml-auto flex items-center gap-3">
+              <a v-if="state(o) === 'browser' && !o.merchant_order && shopURL(o.url)" :href="o.url" class="text-primary-600"
+                target="_blank" rel="noopener noreferrer">查看商品</a>
+              <button v-if="o.merchant_order && ['pending','manual','received','syncing'].includes(state(o)!)"
+                :disabled="opening.has(o.id)" @click="paymentAction(o.id, false)">同步结果</button>
+              <button v-if="books.cashiers?.[o.id] && ['pending','manual'].includes(state(o)!)"
+                class="btn btn-primary btn-sm" :disabled="opening.has(o.id)" @click="paymentAction(o.id, true)">重新打开付款页</button>
+              <a v-if="merchantResult(o, state(o))" :href="merchantResult(o, state(o))" class="btn btn-secondary btn-sm"
+                target="_blank" rel="noopener noreferrer">查看商家结果</a>
+            </div>
+          </div>
+          <p v-if="!state(o) && books.checkouts?.[o.id]?.state === 'unconfirmed'" class="text-xs text-amber-700 dark:text-amber-400">
             {{ dateTime(books.checkouts[o.id].started_at) }} 发起结算，尚未确认是否生成商家订单。请核对商家订单和支付账单，拿到单号后保存回执。
           </p>
           <p v-if="needsRefund(o)" class="text-xs text-amber-700 dark:text-amber-400">
@@ -123,7 +141,7 @@
           <div class="flex flex-wrap items-center gap-4">
             <span>{{ o.platform === 'manual' ? '报价' : '市场报价' }} {{ money(o.unit_price, o.currency) }} / 份</span>
             <span v-if="books.quotes?.[o.id]?.store_price != null">商家单价 {{ money(books.quotes[o.id].store_price, o.currency) }}</span>
-            <span v-if="books.quotes?.[o.id]?.total != null">原整单报价 {{ money(books.quotes[o.id].total, o.currency) }}
+            <span v-if="!state(o) && books.quotes?.[o.id]?.total != null">原整单报价 {{ money(books.quotes[o.id].total, o.currency) }}
               <span v-if="books.quotes[o.id].buyer_fee && books.quotes[o.id].fee != null" class="text-xs text-gray-500">（含手续费 {{ books.quotes[o.id].fee }} 元）</span>
             </span>
             <span>实付 {{ money(o.paid, o.currency) }}</span
@@ -134,17 +152,18 @@
             </button>
             <div class="ml-auto flex items-center gap-3">
               <a
-                v-if="(o.merchant_order || books.checkouts?.[o.id]?.state === 'unconfirmed') && ['16688', 'wzyp'].includes(o.platform)"
+                v-if="!merchantResult(o, state(o)) && !automatic(o) && (o.merchant_order || books.checkouts?.[o.id]?.state === 'unconfirmed') && ['16688', 'wzyp'].includes(o.platform)"
                 :href="o.platform === '16688' ? 'https://www.16688.com.cn/order' : 'https://wzyp.cn/order'"
                 target="_blank"
                 rel="noopener noreferrer"
                 @click="o.merchant_order && copyOrder(o.merchant_order)"
                 >{{ o.merchant_order ? '复制单号查原单' : '前往商家查单' }}</a
               >
-              <button v-if="o.status !== 'cancelled'" @click="edit = { action: 'receipt', order: o }">
+              <a v-if="!state(o) && merchantResult(o)" :href="merchantResult(o)" target="_blank" rel="noopener noreferrer">查看商家结果</a>
+              <button v-if="o.status !== 'cancelled' && !automatic(o)" @click="edit = { action: 'receipt', order: o }">
                 {{ receipts(o.id).length ? '查看回执' : '保存回执' }}
               </button>
-              <template v-if="o.status === 'pending'">
+              <template v-if="o.status === 'pending' && !automatic(o)">
                 <button
                   v-if="!['paid','refunded'].includes(receipts(o.id)[0]?.payment_state) && books.checkouts?.[o.id]?.state !== 'unconfirmed'"
                   @click="edit = { action: 'cancel', order: o }"
@@ -566,7 +585,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, defineAsyncComponent } from 'vue'
-import { useIntervalFn } from '@vueuse/core'
+import { useIntervalFn, useEventListener } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
 import {
   bookAPI,
@@ -594,6 +613,7 @@ import { useAppStore } from '@/stores/app'
 import BookAction from './BookAction.vue'
 import ReceiptForm from './ReceiptForm.vue'
 import CheckoutReview from './CheckoutReview.vue'
+import { cashierLabels, cashierState, merchantResult, reopenPayment } from './cashier'
 import { deliveryLabel, orderPhase, paymentLabels } from './receipt'
 import { deliveryTarget, latestReview, openCheckout, pendingTotals, purchaseProgress, purchaseSet, shopURL, type CheckoutSelection } from './checkout'
 import MerchantQuality from './MerchantQuality.vue'
@@ -688,7 +708,9 @@ const linked = (id: number) =>
   (!filterOrder.value || filterOrder.value === id) &&
   (!merchant.value || books.value?.orders.some((o) => o.id === id && o.merchant_id === merchant.value))
 const needsRefund = (o: Order) => o.status !== 'cancelled' && !o.refunded && receipts(o.id)[0]?.payment_state === 'refunded'
-const phase = (o: Order) => needsRefund(o) ? 'review' : orderPhase(o, books.value?.checkouts?.[o.id])
+const state = (o: Order) => cashierState(books.value, o.id)
+const automatic = (o: Order) => ['submitting', 'pending', 'syncing'].includes(state(o) ?? '')
+const phase = (o: Order) => state(o) === 'pending' ? 'pending' : needsRefund(o) ? 'review' : orderPhase(o, books.value?.checkouts?.[o.id])
 const inPhase = (o: Order, s: string) => phase(o) === s || (s === 'delivered' && phase(o) === 'delivery_closed')
 const matchingOrders = computed(
   () =>
@@ -791,6 +813,22 @@ const totals = computed(() =>
   })
 )
 const opening = ref(new Set<number>())
+async function paymentAction(id: number, reopen: boolean) {
+  if (opening.value.has(id)) return
+  opening.value.add(id)
+  try {
+    if (reopen) await reopenPayment(id)
+    else {
+      const result = await bookAPI.paymentResult(id)
+      app.showInfo(cashierLabels[result])
+    }
+  } catch (e) {
+    app.showWarning((e as Error).message || '同步失败，请核对原单')
+  } finally {
+    await load()
+    opening.value.delete(id)
+  }
+}
 const reviewOrder = ref<Order>()
 async function checkout(choice: CheckoutSelection) {
   const o = reviewOrder.value
@@ -924,6 +962,14 @@ async function pack(rows: Cash[]) {
   }
 }
 onMounted(load)
+function refreshPayments() {
+  if (props.section === 'orders' && !busy.value && !document.hidden && !edit.value && !reviewOrder.value &&
+      !opening.value.size && matchingOrders.value.some(o => automatic(o) ||
+        (state(o) === 'browser' && Date.now() - Date.parse(o.created_at) < 30 * 60 * 1000))) void load()
+}
+useEventListener(document, 'visibilitychange', refreshPayments)
+useEventListener(window, 'focus', refreshPayments)
+useIntervalFn(refreshPayments, 3500)
 useIntervalFn(() => {
   if (
     props.section === 'jobs' &&

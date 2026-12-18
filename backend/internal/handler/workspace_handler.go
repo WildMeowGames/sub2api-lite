@@ -28,7 +28,11 @@ func NewWorkspaceHandler(keys *service.APIKeyService, repo service.PersonalRepos
 		offers.checkpoints, _ = repo.(service.LiteMarketStore)
 		offers.restoreLookups()
 	}
-	return &WorkspaceHandler{keys: keys, repo: repo, offers: offers, settings: settings, cipher: cipher}
+	h := &WorkspaceHandler{keys: keys, repo: repo, offers: offers, settings: settings, cipher: cipher}
+	if offers != nil && cipher != nil {
+		go h.watchCashiers(0)
+	}
+	return h
 }
 
 func (h *WorkspaceHandler) key(c *gin.Context) (int64, string, bool) {

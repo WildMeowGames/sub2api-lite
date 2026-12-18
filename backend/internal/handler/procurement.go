@@ -82,7 +82,8 @@ func newProcurementFeed() *procurementFeed {
 		return nil
 	}
 	goods, err := httpclient.GetClient(httpclient.Options{
-		ProxyURL: os.Getenv("LITE_PRICEAI_PROXY"), HandshakeTimeout: 20 * time.Second, Timeout: 45 * time.Second,
+		// Buyer information and checkout traffic are independent of the quote feed.
+		ProxyURL: os.Getenv("LITE_MERCHANT_PROXY"), HandshakeTimeout: 20 * time.Second, Timeout: 45 * time.Second,
 	})
 	if err != nil {
 		return nil

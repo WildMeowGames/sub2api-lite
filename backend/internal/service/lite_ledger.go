@@ -31,3 +31,21 @@ type LiteWriteResult struct {
 type LiteWriteReader interface {
 	LookupLiteWrite(context.Context, string, string, int64) (LiteWriteResult, error)
 }
+
+type LiteCashier interface {
+	StartCashier(ctx context.Context, request string, draft json.RawMessage) (id int64, acquired bool, err error)
+	FinishCashier(ctx context.Context, request, trade, sealedURL string, rejected bool) error
+	CashierURL(ctx context.Context, order int64) (string, error)
+}
+
+type CashierOrder struct {
+	ID                                                     int64
+	Trace, Platform, Trade, Link, Method, Sealed, Observed string
+	Quantity                                               int
+	Until                                                  time.Time
+}
+
+type CashierResults interface {
+	WaitingCashiers(context.Context, int64) ([]CashierOrder, error)
+	ObserveCashier(context.Context, int64, string, json.RawMessage) error
+}

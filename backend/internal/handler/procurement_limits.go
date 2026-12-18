@@ -28,6 +28,7 @@ type purchaseLimits struct {
 	shopNo   string
 	channels map[string]int64
 	estimate *merchantTotal
+	rules    checkoutRules
 }
 
 func (f *procurementFeed) lookupLimits(ctx context.Context, link string) (purchaseLimits, error) {
@@ -45,18 +46,24 @@ func (f *procurementFeed) lookupLimits(ctx context.Context, link string) (purcha
 	var item struct {
 		Code int `json:"code"`
 		Data *struct {
-			ShopNo    string          `json:"shop_no"`
-			Price     json.RawMessage `json:"price"`
-			RealPrice json.RawMessage `json:"real_price"`
-			User      struct {
+			DeliveryMethod int             `json:"delivery_method"`
+			GoodsType      string          `json:"goods_type"`
+			ContactFormat  string          `json:"contact_format"`
+			ShopNo         string          `json:"shop_no"`
+			Price          json.RawMessage `json:"price"`
+			RealPrice      json.RawMessage `json:"real_price"`
+			User           struct {
 				PublicID string `json:"token"`
 			} `json:"user"`
 			Min    int    `json:"limit_quantity"`
 			Stock  *int   `json:"stock_available_quantity"`
 			Status string `json:"stock_available_status"`
 			Extend struct {
-				Min   int  `json:"limit_count"`
-				Stock *int `json:"stock_count"`
+				Password int               `json:"query_password_status"`
+				Select   int               `json:"send_order"`
+				Fields   []json.RawMessage `json:"buyer_field"`
+				Min      int               `json:"limit_count"`
+				Stock    *int              `json:"stock_count"`
 			} `json:"extend"`
 		} `json:"data"`
 	}
@@ -68,6 +75,8 @@ func (f *procurementFeed) lookupLimits(ctx context.Context, link string) (purcha
 	}
 	info := item.Data
 	limits := purchaseLimits{Minimum: max(1, info.Min), Maximum: info.Stock, shopNo: info.ShopNo}
+	limits.rules = checkoutRules{manual: info.DeliveryMethod == 3, kind: info.GoodsType, contact: info.ContactFormat,
+		password: info.Extend.Password == 1, custom: info.Extend.Select == 2 || len(info.Extend.Fields) != 0}
 	raw := info.Price
 	if goodsWZYP.MatchString(link) && len(info.RealPrice) > 0 && string(info.RealPrice) != "null" {
 		raw = info.RealPrice
@@ -91,6 +100,10 @@ func (f *procurementFeed) lookupLimits(ctx context.Context, link string) (purcha
 }
 
 func (f *procurementFeed) publicItemRequest(ctx context.Context, endpoint string, params any, out any) error {
+	return f.merchantRequest(ctx, endpoint, params, out, "")
+}
+
+func (f *procurementFeed) merchantRequest(ctx context.Context, endpoint string, params any, out any, visitor string) error {
 	body, _ := json.Marshal(params)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
@@ -98,6 +111,10 @@ func (f *procurementFeed) publicItemRequest(ctx context.Context, endpoint string
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	if visitor != "" && req.URL.Hostname() == "www.16688.com.cn" {
+		req.Header.Set("visitor-key", visitor)
+		req.Header.Set("visitor_key", visitor)
+	}
 	req.Header.Set("User-Agent", "Sub2API-Lite/0.2.30 (personal item viewer)")
 	res, err := f.merchant.Do(req)
 	if err != nil {

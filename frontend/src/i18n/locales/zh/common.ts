@@ -137,7 +137,7 @@ export default {
     emailInvalid: '请输入有效的联系邮箱。',
     contactInvalid: '请填写 6 至 64 个字符，或 5 位 QQ 号。',
     passwordInvalid: '查单密码太简单，请避开连续升降或全部相同的数字。',
-    profileHint: '各项可留空。资料加密保存在本机，打开商品链接时不会发送。',
+    profileHint: '资料加密保存在本机。点击「立即购买」时只向对应商家发送下单所需的资料。查看商品和询价不会发送。',
     clearHint: '保存后将清除已存的购买资料。',
     readFailed: '无法读取购买资料，请重试。',
     saveFailed: '保存购买资料失败，请重试。',

@@ -175,7 +175,20 @@ export interface CheckoutAttempt {
   started_at: string
   resolved_at: string | null
 }
+export type CashierState = 'browser' | 'submitting' | 'unknown' | 'pending' | 'syncing' | 'manual' | 'received' | 'paid' | 'closed' | 'refunded'
+export type PaymentMethod = 'wechat' | 'alipay'
+export type CashierResult =
+  | { state: 'ready'; id: number; url: string; total: number }
+  | { state: 'existing' | 'unknown' | 'rejected'; id: number }
+  | { state: 'price'; total: number }
+  | { state: 'quantity'; minimum: number; maximum: number | null }
+  | { state: 'method'; methods?: PaymentMethod[] }
+  | { state: 'input'; message: string; profile: boolean }
+  | { state: 'browser'; id: number }
+
 export interface Books {
+  cashiers?: Record<number, boolean>
+  cashier_states?: Record<number, CashierState>
   source_history?: Record<number, { degraded_at?: string; removed_at?: string; upstream_at?: string }>
   phone_attribution?: Record<number, {
     target_unit: number | null
@@ -297,6 +310,22 @@ export const money = (v: number | null | undefined, currency: string) =>
   v == null ? '未记录' : (currency === 'CNY' ? '¥' : currency + ' ') + (v / 100).toFixed(2)
 export const dateTime = (s?: string | null) => (s ? new Date(s).toLocaleString('sv-SE').slice(0, 16) : '—')
 export const bookAPI = {
+  async purchase(quote: Quote, method: PaymentMethod, request: string, limit: number, linked?: { with_order: number; expected_members: number }) {
+    const { offer, quantity, product, offset } = quote
+    const data = {
+      request, method, quantity, offset, ...linked, url: offer.url,
+      product: product === 'chatgpt-plus' ? 'account' : 'phone',
+      offer_id: offer.id, source_id: offer.sourceId, unit_price: Math.round((offer.price ?? 0) * 100),
+      max_total: limit, visitor: offer.url.startsWith('https://www.16688.') ? crypto.randomUUID() : undefined
+    }
+    return (await apiClient.post<CashierResult>('/procurement/cashier', data, { timeout: 150000 })).data
+  },
+  async resumePayment(id: number) {
+    return (await apiClient.post<{ id: number; url: string }>('/procurement/cashier/' + id, {})).data
+  },
+  async paymentResult(id: number) {
+    return (await apiClient.post<{ state: CashierState }>('/procurement/cashier/' + id + '/result', {}, { timeout: 75000 })).data.state
+  },
   async read() {
     return (await apiClient.get<Books>('/procurement/books')).data
   },

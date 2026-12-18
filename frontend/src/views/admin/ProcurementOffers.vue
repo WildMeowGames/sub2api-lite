@@ -104,13 +104,15 @@
           <p class="mt-2 line-clamp-2 h-10 break-words text-[13px] leading-5 text-gray-600 dark:text-gray-300" :title="offer.sourceTitle">
             {{ offer.sourceTitle }}
           </p>
-          <PlusPurchaseRow v-if="product === 'chatgpt-plus'" :key="offer.url" :offer="offer" @order="makeQuote(offer,$event)" />
-          <button v-else class="mt-2 text-xs font-medium text-primary-600 hover:underline" :disabled="availability(offer)==='outOfStock'" @click="makeQuote(offer, offer.minOrderQuantity||1)">登记采购</button>
+          <PurchaseRow :key="offer.url" v-model:method="method" :offer="offer" :product="product"
+            :offset="offsets.get(offer.id) ?? 0" :linked="linked" :waiting="waiting"
+            @created="emit('created', $event)" @lost="emit('lost')" @open-profile="emit('openProfile')" />
           <footer class="mt-2.5 flex h-5 items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
             <time :datetime="offer.sourceUpdatedAt || offer.capturedAt">
               {{ t('procurement.updated', { time: formatTime(offer.sourceUpdatedAt || offer.capturedAt) }) }}
             </time>
             <a v-if="offer.url" class="external" :href="offer.url" target="_blank" rel="noopener noreferrer">
+              {{ offer.url.startsWith('https://wzyp.cn/') ? 'wzyp' : offer.url.startsWith('https://www.16688.') ? '16688' : '' }}
               {{ t('procurement.view') }} <Icon name="externalLink" size="xs" />
             </a>
           </footer>
@@ -141,16 +143,20 @@ import { workspaceAPI, type ProcurementOffer, type ProcurementProduct } from '@/
 import Icon from '@/components/icons/Icon.vue'
 import { availability, formatQuote, groupMerchants } from './procurement'
 import { sourceCounts } from './merchantQuality'
-import { bookAPI } from '@/api/purchaseBook'
-import PlusPurchaseRow from './PlusPurchaseRow.vue'
+import { bookAPI, type PaymentMethod } from '@/api/purchaseBook'
+import PurchaseRow from './PurchaseRow.vue'
 import ProcurementTrend from './ProcurementTrend.vue'
 
-const emit=defineEmits<{ openProfile: [];quote:[value:import('@/api/purchaseBook').Quote] }>()
-const offsets=new Map<string,number>()
-function makeQuote(offer:ProcurementOffer,quantity:number) {
-  emit('quote',{offer,quantity,product:props.product,offset:offsets.get(offer.id)??0})
-}
-const props = defineProps<{ product: ProcurementProduct; sourceUrl: string }>()
+const emit = defineEmits<{ openProfile: []; created: [id: number]; lost: [] }>()
+const offsets = new Map<string, number>()
+const props = defineProps<{
+  product: ProcurementProduct
+  sourceUrl: string
+  linked?: { with_order: number; expected_members: number }
+  waiting?: boolean
+}>()
+const method = useStorage<PaymentMethod>('procurement.paymentMethod', 'alipay')
+if (!['wechat', 'alipay'].includes(method.value)) method.value = 'alipay'
 const { t } = useI18n()
 const search = ref('')
 const favoritesKey = 'procurement.' + props.product + '.favorites'

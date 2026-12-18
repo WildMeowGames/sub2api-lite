@@ -137,7 +137,7 @@ export default {
     emailInvalid: 'Enter a valid email address.',
     contactInvalid: 'Enter 6–64 characters or a 5-digit QQ number.',
     passwordInvalid: 'Avoid consecutive ascending, descending or identical digits.',
-    profileHint: 'All fields are optional and encrypted locally. Opening a product link sends none of these details.',
+    profileHint: 'Details are encrypted locally. Buy now sends only the fields required by the selected store. Browsing and price checks send none.',
     clearHint: 'Saving will remove your stored purchase details.',
     readFailed: 'Could not load purchase details. Try again.',
     saveFailed: 'Could not save purchase details. Try again.',

@@ -19,7 +19,8 @@
     </div>
     <PurchaseBooks v-if="section!=='market'" :key="section" :section="section" />
     <KeepAlive v-else>
-      <ProcurementOffers :key="active.id" :product="active.id" :source-url="active.url" @open-profile="profileOpen = true" @quote="quote=$event">
+      <ProcurementOffers :key="active.id" :product="active.id" :source-url="active.url" :linked="linked" :waiting="!!withId && !linked" @open-profile="profileOpen = true"
+        @created="showOrder" @lost="router.replace({query:{view:'orders'}})">
         <div role="group" :aria-label="t('nav.procurement')" class="inline-flex rounded-xl border border-gray-200 bg-white p-1 dark:border-dark-700 dark:bg-dark-800">
           <button v-for="item in products" :key="item.id" type="button" :aria-pressed="active.id === item.id"
             class="flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors"
@@ -33,8 +34,6 @@
         </div>
       </ProcurementOffers>
     </KeepAlive>
-    <BookAction v-if="quote && (!withId || withOrder)" :edit="{action:'order',quote,withOrder}" :books="linkedBooks"
-      @close="quote=undefined" @saved="showOrder" />
     <PurchaseProfileDialog v-if="profileOpen" @close="profileOpen = false" />
   </AppLayout>
 </template>
@@ -44,9 +43,8 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import type { ProcurementProduct } from '@/api/workspace'
-import { bookAPI, names, type Books, type Quote } from '@/api/purchaseBook'
+import { bookAPI, names, type Books } from '@/api/purchaseBook'
 import { purchaseSet } from './checkout'
-import BookAction from './BookAction.vue'
 import PurchaseBooks from './PurchaseBooks.vue'
 import WriteRecovery from './WriteRecovery.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -59,7 +57,6 @@ const profileOpen = ref(false)
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
-const quote=ref<Quote>()
 const sections=[['market','市场报价'],['orders','我的采购'],['stock','库存'],['jobs','授权任务'],['cash','消费清单'],['quality','商家表现'],['removed','移除记录']] as const
 const section=computed(()=>sections.find(s=>s[0]===route.query.view)?.[0]??'market')
 const withId = computed(() => section.value === 'market' ? Number(route.query.with) || 0 : 0)
@@ -69,7 +66,6 @@ const withOrder = computed(() => linkedBooks.value?.orders.find(o => o.id === wi
 watch(withId, async (id, _, onCleanup) => {
   let current = true
   onCleanup(() => { current = false })
-  quote.value = undefined
   linkedBooks.value = undefined
   linkError.value = ''
   if (!id) return
@@ -82,15 +78,12 @@ watch(withId, async (id, _, onCleanup) => {
     if (current) linkError.value = '原采购单暂时无法读取，请刷新或返回原单。'
   }
 }, { immediate: true })
-function showOrder(id:number, next?: 'account' | 'phone'){
-  quote.value=undefined
-  if (next) {
-    void router.replace({query:{with:id,product:next==='account'?'chatgpt-plus':'openai-phone-verification'}})
-  } else if (withOrder.value && linkedBooks.value) {
-    void router.replace({query:{view:'orders',set:purchaseSet(linkedBooks.value, withOrder.value.id).first}})
-  } else {
-    void router.replace({query:{view:'orders',order:id}})
-  }
+const linked = computed(() => withOrder.value && linkedBooks.value ? {
+  with_order: withOrder.value.id,
+  expected_members: purchaseSet(linkedBooks.value, withOrder.value.id).orders.length
+} : undefined)
+function showOrder(id: number) {
+  void router.replace({ query: { view: 'orders', order: id } })
 }
 const products = [
   {

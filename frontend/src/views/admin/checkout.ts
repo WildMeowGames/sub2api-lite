@@ -68,7 +68,7 @@ export const shopURL = (url: string) =>
 export function pendingTotals(orders: Order[], books: Books) {
   const rows = new Map<string, { method: string; currency: string; count: number; quoted: number; total: number }>()
   for (const o of orders) {
-    if (orderPhase(o, books.checkouts?.[o.id]) !== 'pending' || o.product === 'fee') continue
+    if ((books.cashier_states?.[o.id] !== 'pending' && orderPhase(o, books.checkouts?.[o.id]) !== 'pending') || o.product === 'fee') continue
     const key = o.method + '-' + o.currency
     const row = rows.get(key) ?? { method: o.method, currency: o.currency, count: 0, quoted: 0, total: 0 }
     row.count++

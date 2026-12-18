@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -51,22 +52,28 @@ func (p purchaseProfile) invalidField() string {
 	return ""
 }
 
-// Only load these fields when the owner explicitly opens the local dialog.
-func (h *WorkspaceHandler) ReadPurchaseProfile(c *gin.Context) {
-	c.Header("Cache-Control", "no-store")
-	value, err := h.settings.GetValue(c.Request.Context(), purchaseProfileKey)
+// Called by the local profile dialog and a user-initiated checkout only.
+func (h *WorkspaceHandler) purchaseProfile(ctx context.Context) (purchaseProfile, error) {
+	value, err := h.settings.GetValue(ctx, purchaseProfileKey)
 	if errors.Is(err, service.ErrSettingNotFound) {
-		response.Success(c, purchaseProfile{})
-		return
+		return purchaseProfile{}, nil
 	}
 	if err != nil {
-		response.InternalError(c, "Unable to load purchase profile")
-		return
+		return purchaseProfile{}, err
 	}
 	plain, err := h.cipher.Decrypt(value)
 	var profile purchaseProfile
 	if err != nil || json.Unmarshal([]byte(plain), &profile) != nil {
-		response.InternalError(c, "Unable to decrypt purchase profile")
+		return purchaseProfile{}, errors.New("invalid purchase profile")
+	}
+	return profile, nil
+}
+
+func (h *WorkspaceHandler) ReadPurchaseProfile(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	profile, err := h.purchaseProfile(c.Request.Context())
+	if err != nil {
+		response.InternalError(c, "Unable to load purchase profile")
 		return
 	}
 	response.Success(c, profile)
