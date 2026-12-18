@@ -59,15 +59,17 @@ type procurementPage struct {
 }
 
 type procurementFeed struct {
-	client     *http.Client
-	pages      *cache.Cache
-	requests   singleflight.Group
-	merchant   *http.Client
-	lookupMu   sync.Mutex
-	lookups    int
-	slots      chan struct{}
-	retryDelay [2]time.Duration
-	journal    service.LiteActivityWriter
+	client      *http.Client
+	pages       *cache.Cache
+	requests    singleflight.Group
+	merchant    *http.Client
+	lookupMu    sync.Mutex
+	lookups     int
+	slots       chan struct{}
+	retryDelay  [2]time.Duration
+	journal     service.LiteActivityWriter
+	checkpoints service.LiteMarketStore
+	revision    int64
 }
 
 func newProcurementFeed() *procurementFeed {

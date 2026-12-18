@@ -3,12 +3,10 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"regexp"
 	"strings"
 	"time"
 
-	cache "github.com/patrickmn/go-cache"
 	"github.com/shopspring/decimal"
 )
 
@@ -19,9 +17,6 @@ type merchantChoice struct {
 
 func (c merchantChoice) valid() bool {
 	return c.Quantity >= 1 && c.Quantity <= 10000 && (c.Method == "wechat" || c.Method == "alipay")
-}
-func (c merchantChoice) key(trace string) string {
-	return fmt.Sprintf("total:%s:%s:%d", trace, c.Method, c.Quantity)
 }
 
 // Quoted fees may have four decimals. The total is already rounded by the
@@ -104,43 +99,43 @@ func (f *procurementFeed) withEstimate(j *merchantLookup, c merchantChoice, retr
 		c.Quantity < s.Minimum || s.Maximum != nil && c.Quantity > *s.Maximum {
 		return s
 	}
-	key := c.key(s.Trace)
-	v, ok := f.pages.Get(key)
-	job, _ := v.(*estimateJob)
-	if ok && retry && job.Progress.State == "failed" && (job.Progress.RetryAt == nil || !job.Progress.RetryAt.After(time.Now())) {
-		ok = false
+	job := j.estimates[c]
+	if job != nil && retry && job.Progress.State == "failed" && (job.Progress.RetryAt == nil || !job.Progress.RetryAt.After(time.Now())) {
+		job = nil
 	}
-	if !ok {
+	if job == nil {
 		if f.lookups >= 36 {
 			s.Estimate = &estimateStatus{merchantChoice: c, Progress: merchantProgress{State: "failed", Reason: "busy"}}
 			return s
 		}
 		job = &estimateJob{estimateStatus{merchantChoice: c, Progress: merchantProgress{State: "queued"}}}
+		if j.estimates == nil {
+			j.estimates = make(map[merchantChoice]*estimateJob)
+		}
+		j.estimates[c] = job
+		j.dirty = true
 		f.lookups++
-		f.pages.Set(key, job, cache.NoExpiration)
-		// Copy all identifiers before releasing the lock. Refresh may replace the
-		// original job's information while this quote is in flight.
-		item := *j
-		go func() {
-			result, ok := f.merchantRead(&item, false, job)
-			f.lookupMu.Lock()
-			defer f.lookupMu.Unlock()
-			if ok {
-				job.merchantTotal = result.estimate
-				job.Progress.State = "ready"
-			}
-			f.lookups--
-			ttl := 15 * time.Minute
-			if job.Progress.RetryAt != nil {
-				ttl = max(ttl, time.Until(*job.Progress.RetryAt))
-			}
-			f.pages.Set(key, job, ttl)
-		}()
+		go f.runEstimate(j, job)
 	}
 	status := job.estimateStatus
 	s.Estimate = &status
 	s.Pending = status.Progress.State != "ready" && status.Progress.State != "failed"
 	return s
+}
+
+func (f *procurementFeed) runEstimate(j *merchantLookup, job *estimateJob) {
+	result, ok := f.merchantRead(j, false, job)
+	f.lookupMu.Lock()
+	if ok {
+		job.merchantTotal = result.estimate
+		job.Progress.State = "ready"
+	}
+	f.lookups--
+	if current, _ := f.pages.Get(j.key); current == j {
+		j.dirty = true
+		f.pages.Set(j.key, j, j.ttl())
+	}
+	f.unlockLookup(j)
 }
 
 // Use server-observed quote fields only. The client can choose a local plan
@@ -164,8 +159,7 @@ func (f *procurementFeed) attachStoreQuote(p map[string]any, link string, qty in
 	}
 	method, _ := p["method"].(string)
 	choice := merchantChoice{Method: method, Quantity: qty}
-	if v, ok := f.pages.Get(choice.key(trace)); ok {
-		quote := v.(*estimateJob)
+	if quote := j.estimates[choice]; quote != nil {
 		if quote.Progress.State == "ready" {
 			p["store_estimate"] = quote.merchantTotal
 		}

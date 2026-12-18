@@ -25,6 +25,8 @@ func NewWorkspaceHandler(keys *service.APIKeyService, repo service.PersonalRepos
 	offers := newProcurementFeed()
 	if offers != nil {
 		offers.journal, _ = repo.(service.LiteActivityWriter)
+		offers.checkpoints, _ = repo.(service.LiteMarketStore)
+		offers.restoreLookups()
 	}
 	return &WorkspaceHandler{keys: keys, repo: repo, offers: offers, settings: settings, cipher: cipher}
 }

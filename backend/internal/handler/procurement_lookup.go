@@ -41,6 +41,8 @@ type merchantLookup struct {
 	checkout  bool
 	completed time.Time
 	want      merchantChoice
+	estimates map[merchantChoice]*estimateJob
+	dirty     bool
 }
 
 func (h *WorkspaceHandler) ProcurementLimits(c *gin.Context) {
@@ -75,25 +77,27 @@ func (f *procurementFeed) lookupSnapshot(link string, checkout, poll, retry bool
 	}
 	key := "item:" + link
 	f.lookupMu.Lock()
-	defer f.lookupMu.Unlock()
 	v, found := f.pages.Get(key)
 	j, _ := v.(*merchantLookup)
+	defer func() { f.unlockLookup(j) }()
 	if !found {
 		j = &merchantLookup{link: link, key: key}
 	}
 	payment := checkout
 	if j.Pending {
-		if payment && !poll && choice.valid() {
+		if payment && !poll && choice.valid() && j.want != choice {
 			j.want = choice
+			j.dirty = true
 		}
 		if payment && !poll && !j.checkout {
 			j.checkout = true
 			j.Payment = merchantProgress{State: "waiting"}
+			j.dirty = true
 		}
 		return j.merchantSnapshot, true
 	}
 	if found && retry && choice.valid() && j.Payment.State == "ready" {
-		if v, ok := f.pages.Get(choice.key(j.Trace)); ok && v.(*estimateJob).Progress.State == "failed" {
+		if quote := j.estimates[choice]; quote != nil && quote.Progress.State == "failed" {
 			return f.withEstimate(j, choice, true), true
 		}
 	}
@@ -101,6 +105,10 @@ func (f *procurementFeed) lookupSnapshot(link string, checkout, poll, retry bool
 		return f.withEstimate(j, choice, false), true
 	}
 	now := time.Now()
+	// Retrying with a new trace must not defeat a merchant's Retry-After.
+	if quote := j.estimates[choice]; quote != nil && quote.Progress.RetryAt != nil && now.Before(*quote.Progress.RetryAt) {
+		return f.withEstimate(j, choice, false), true
+	}
 	if j.Stock.RetryAt != nil && now.Before(*j.Stock.RetryAt) || j.Payment.RetryAt != nil && now.Before(*j.Payment.RetryAt) {
 		return j.merchantSnapshot, true
 	}
@@ -108,13 +116,15 @@ func (f *procurementFeed) lookupSnapshot(link string, checkout, poll, retry bool
 	onlyPayment := payment && j.CheckedAt != nil && now.Sub(*j.CheckedAt) < 30*time.Second &&
 		(j.Payment.State == "idle" || retry && j.Payment.State == "failed") && j.hasStore() &&
 		j.Stock.State != "failed"
-	if !onlyPayment && !retry && now.Sub(j.completed) < 30*time.Second {
+	if !onlyPayment && !retry && now.Sub(j.completed) < 30*time.Second && !(payment && j.Payment.State == "idle") {
 		return f.withEstimate(j, choice, false), true
 	}
 	if f.lookups >= 36 {
 		return merchantSnapshot{}, false
 	}
 	if !onlyPayment {
+		// A late quote belongs to the old trace, including its checkpoint.
+		j = &merchantLookup{link: link, key: key, merchantSnapshot: j.merchantSnapshot}
 		j.Trace = uuid.NewString()
 		j.Stock = merchantProgress{State: "queued"}
 		j.PriceCheck = j.Stock
@@ -126,7 +136,7 @@ func (f *procurementFeed) lookupSnapshot(link string, checkout, poll, retry bool
 	if payment {
 		j.Payment = merchantProgress{State: "waiting"}
 	}
-	j.Pending = true
+	j.Pending, j.dirty = true, true
 	f.lookups++
 	f.pages.Set(key, j, cache.NoExpiration)
 	go f.runLookup(j, onlyPayment)
@@ -135,15 +145,10 @@ func (f *procurementFeed) lookupSnapshot(link string, checkout, poll, retry bool
 
 func (f *procurementFeed) finishLookup(j *merchantLookup) {
 	j.Pending = false
+	j.dirty = true
 	j.completed = time.Now()
 	f.lookups--
-	ttl := 15 * time.Minute
-	for _, progress := range []merchantProgress{j.Stock, j.Payment} {
-		if progress.RetryAt != nil {
-			ttl = max(ttl, time.Until(*progress.RetryAt))
-		}
-	}
-	f.pages.Set(j.key, j, ttl)
+	f.pages.Set(j.key, j, j.ttl())
 }
 
 func (f *procurementFeed) runLookup(j *merchantLookup, onlyPayment bool) {
@@ -155,11 +160,12 @@ func (f *procurementFeed) runLookup(j *merchantLookup, onlyPayment bool) {
 				j.Payment = merchantProgress{State: "blocked", Reason: "details_required"}
 			}
 			f.finishLookup(j)
-			f.lookupMu.Unlock()
+			f.unlockLookup(j)
 			return
 		}
 		now := time.Now().UTC()
 		j.CheckedAt = &now
+		j.dirty = true
 		j.purchaseLimits = result
 		j.Stock.State = "ready"
 		if j.Maximum == nil {
@@ -174,10 +180,10 @@ func (f *procurementFeed) runLookup(j *merchantLookup, onlyPayment bool) {
 		}
 		if !j.checkout || j.Payment.State == "manual" {
 			f.finishLookup(j)
-			f.lookupMu.Unlock()
+			f.unlockLookup(j)
 			return
 		}
-		f.lookupMu.Unlock()
+		f.unlockLookup(j)
 	}
 	result, ok := f.merchantRead(j, true, nil)
 	f.lookupMu.Lock()
@@ -190,7 +196,7 @@ func (f *procurementFeed) runLookup(j *merchantLookup, onlyPayment bool) {
 	}
 	f.finishLookup(j)
 	f.withEstimate(j, j.want, false)
-	f.lookupMu.Unlock()
+	f.unlockLookup(j)
 }
 
 func (j *merchantLookup) hasStore() bool {
@@ -220,6 +226,17 @@ func (f *procurementFeed) merchantRead(j *merchantLookup, payment bool, quote *e
 		record.Info.Method = quote.Method
 		record.Info.Quantity = int64(quote.Quantity)
 	}
+	f.lookupMu.Lock()
+	previous := j.Stock
+	if quote != nil {
+		previous = quote.Progress
+	} else if payment {
+		previous = j.Payment
+	}
+	f.lookupMu.Unlock()
+	if previous.RetryAt != nil && previous.RetryAt.After(time.Now()) {
+		time.Sleep(time.Until(*previous.RetryAt))
+	}
 	service.RecordLiteActivity(f.journal, record)
 	report := func(progress merchantProgress) {
 		f.lookupMu.Lock()
@@ -231,9 +248,16 @@ func (f *procurementFeed) merchantRead(j *merchantLookup, payment bool, quote *e
 			j.Stock = progress
 			j.PriceCheck = progress
 		}
-		f.lookupMu.Unlock()
+		j.dirty = true
+		f.unlockLookup(j)
 	}
-	for attempt := 1; ; attempt++ {
+	if previous.Attempt > len(f.retryDelay) {
+		report(merchantProgress{State: "failed", Attempt: previous.Attempt, Reason: "interrupted"})
+		record.Outcome, record.Reason, record.Info.Attempt = "failed", "interrupted", previous.Attempt
+		service.RecordLiteActivity(f.journal, record)
+		return purchaseLimits{}, false
+	}
+	for attempt := previous.Attempt + 1; ; attempt++ {
 		f.slots <- struct{}{}
 		report(merchantProgress{State: "checking", Attempt: attempt})
 		start := time.Now()

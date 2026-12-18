@@ -26,6 +26,7 @@ export const outcomes: Record<string, string> = {
 export const labels: Record<string, string> = {
   ...names, partial_feed: '部分报价需要更新', quote_total: '查询整单应付', quote_unconfirmed: '暂未确认整单金额', product_detail: '查询商品', payment_methods: '查询支付方式', market_offers: '刷新报价',
   market_trend: '刷新行情', review: '账号回看', compare: '降智分析', load_gap: '并发采集缺口',
+  save_lookup: '保存商家询价进度', restore_lookup: '重启后恢复商家询价',
   load_write: '保存并发采样', week_capture: '七日质量采样', upload_voucher: '上传凭证',
   voucher_pack: '下载凭证包', save_profile: '保存采购资料', quota_write: '保存额度记录',
   job_state: '授权状态', claim_job: '领取授权任务', save_job: '保存授权结果', hold_state: '权益占用',
