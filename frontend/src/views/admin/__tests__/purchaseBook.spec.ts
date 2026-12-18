@@ -36,7 +36,7 @@ describe('个人采购账本', () => {
       shop: '=demo',
       files: [],
       amount: 200,
-      refund_of: 1,
+      refund_of: 1, refund_hold_id: 17, refund_review_id: 23,
       credentials: 'sensitive',
       email: 'hide@example.invalid',
       occurred_at: '2026-01-01T00:00:00Z',
@@ -46,6 +46,7 @@ describe('个人采购账本', () => {
     expect(out).toContain("'=demo")
     expect(out).toContain("'1223456789012345678")
     expect(out).toContain('"2.00"')
+    expect(out).toContain('"17","23"')
     expect(out).not.toContain('sensitive')
     expect(out).not.toContain('@')
   })

@@ -59,6 +59,8 @@ export interface Cash {
   currency: string
   amount: number
   refund_of: number | null
+  refund_hold_id?: number | null
+  refund_review_id?: number | null
   payer: string
   payee: string
   operator_name: string
@@ -373,6 +375,8 @@ export function cashCSV(rows: Cash[], allRows = rows, sets: Record<number, numbe
       '原付款日期',
       '原报销单',
       '同次采购首单',
+      '接码预留编号',
+      '扣费核对编号',
       '商家',
       '商家单号',
       '批次',
@@ -400,6 +404,8 @@ export function cashCSV(rows: Cash[], allRows = rows, sets: Record<number, numbe
       c.refund_of ? dateTime(originals.get(c.refund_of)?.occurred_at) : '',
       c.refund_of ? originals.get(c.refund_of)?.claim_id : '',
       sets[c.order_id],
+      c.refund_hold_id,
+      c.refund_review_id,
       c.shop,
       c.merchant_order,
       c.order_id,

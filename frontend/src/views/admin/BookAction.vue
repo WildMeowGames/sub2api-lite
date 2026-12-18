@@ -232,7 +232,12 @@
       <p v-if="action === 'hold_phone'" class="col-span-2 text-xs text-gray-500">
         只占用已有库存。确认实际扣费后再登记消耗，库存不足不会自动购买。
       </p>
-      <p v-if="edit.hold" class="col-span-2">
+      <div v-if="action === 'refund' && edit.hold && stock" class="col-span-2 space-y-1 rounded-lg bg-gray-50 p-3 text-xs dark:bg-dark-800">
+        <strong>任务 #{{ job?.id }} · 接码权益 #{{ stock.id }} · 剩余成本 {{ money(stock.cost, stock.currency) }}</strong>
+        <p>服务流水号 {{ lastReview?.service_ref || '未记录' }} · {{ phoneDelivery[lastReview?.delivery ?? 'unknown'] }}</p>
+        <p>仅登记这份权益实际到账的退款。保留扣费和交付历史，已消耗的权益不会重新入库。整单退款请从原采购单登记。</p>
+      </div>
+      <p v-else-if="edit.hold" class="col-span-2">
         任务 #{{ job?.id }} · 权益 #{{ edit.hold.unit_id }}。
         {{
           action === 'spent_phone'
@@ -244,7 +249,7 @@
                 : '结果未知期间保留占用，跳过或完成任务后仍需核对。'
         }}
       </p>
-      <template v-if="edit.hold">
+      <template v-if="edit.hold && action !== 'refund'">
         <label>实际交付<select v-model="deliveryResult" class="input">
           <option v-for="(value, key) in phoneDelivery" :key="key" :value="key"
             :disabled="action === 'review_phone' && (lastReview?.delivery === 'received' ? key !== 'received' : key === 'unknown' && lastReview?.delivery !== 'unknown')">{{ value }}</option>
@@ -576,7 +581,11 @@ async function submit(event: SubmitEvent) {
       previous_checkout: checkout?.id, checked_no_order: checkedNoOrder.value
     })
     if (action === 'hold_phone') data.unit_id = phone.value || undefined
-    if (props.edit.hold) Object.assign(data, {
+    if (props.edit.hold && action === 'refund') {
+      if (!checkedBill.value || !stock || !lastReview || minor(amount.value) <= 0 || minor(amount.value) > stock.cost)
+        throw new Error('请核对退款账单，退款不能超过这份权益的剩余成本。')
+      Object.assign(data, { hold_id: props.edit.hold.id, previous_review: lastReview.id, expected_refunded: order?.refunded })
+    } else if (props.edit.hold) Object.assign(data, {
       hold_id: props.edit.hold.id,
       previous_review: lastReview?.id ?? null,
       delivery_result: deliveryResult.value,

@@ -280,6 +280,10 @@
                   </button>
                   {{ c.refund_of ? '退回 ' : '' }}{{ money(c.amount, c.currency)
                   }}<small v-if="c.payment_fee != null">含手续费 {{ c.payment_fee }} {{ c.currency }}</small>
+                  <a v-if="c.refund_hold_id && holdById.get(c.refund_hold_id)" class="mt-1 block text-xs text-primary-600"
+                    :href="'/usage?view=activity&job=' + holdById.get(c.refund_hold_id)?.job_id" target="_blank" rel="noopener">
+                    接码权益 #{{ holdById.get(c.refund_hold_id)?.unit_id }} · 任务 #{{ holdById.get(c.refund_hold_id)?.job_id }}
+                  </a>
                   <button v-if="c.refund_of" class="mt-1 block text-xs" @click="showCashOrder(c.order_id)">
                     原付款 #{{ c.refund_of }} · {{ dateTime(cashById.get(c.refund_of)?.occurred_at).slice(0,10) }}
                     <template v-if="cashById.get(c.refund_of)?.claim_id"> · 原报销单 #{{ cashById.get(c.refund_of)?.claim_id }}</template>
@@ -421,8 +425,15 @@
                         {{ h.state === 'reserved' ? '待核对' : '补充核对' }}
                       </button>
                     </template>
-                    <button v-else-if="h.state === 'used' && (pendingDelivery(h) || !reviewsByHold.get(h.id)?.[0].service_ref)"
-                      @click="edit = { action: 'review_phone', job: j, hold: h }">补记交付</button>
+                    <template v-else-if="h.state === 'used'">
+                      <button v-if="reviewsByHold.get(h.id)?.[0].delivery !== 'received' || !reviewsByHold.get(h.id)?.[0].service_ref"
+                        @click="edit = { action: 'review_phone', job: j, hold: h }">补记交付</button>
+                      <button v-if="unit(h.unit_id)?.cost && reviewsByHold.has(h.id)"
+                        @click="edit = { action: 'refund', job: j, hold: h, stock: unit(h.unit_id) }">登记单份退款</button>
+                      <button v-for="c in phoneRefunds.get(h.id)" :key="c.id" @click="showCashOrder(c.order_id)">
+                        已退 {{ money(c.amount, c.currency) }} · 流水 #{{ c.id }}
+                      </button>
+                    </template>
                     <details v-if="reviewsByHold.get(h.id)?.length" class="mt-1 text-xs text-gray-500">
                       <summary class="cursor-pointer">{{ phoneDelivery[reviewsByHold.get(h.id)![0].delivery] }} · {{ reviewsByHold.get(h.id)?.length }} 次核对</summary>
                       <p v-for="r in reviewsByHold.get(h.id)" :key="r.id" class="mt-1">
@@ -612,7 +623,8 @@ const setOrders = computed(() => setId.value && books.value ? purchaseSet(books.
 const progress = computed(() => purchaseProgress(setOrders.value))
 const match = computed(() => nameMatcher(search.value))
 const owner = (id: number | null) => books.value?.accounts.find((a) => a.id === id)
-const unit = (id: number) => books.value?.stock.find((s) => s.id === id)
+const unitById = computed(() => new Map(books.value?.stock.map(s => [s.id, s])))
+const unit = (id: number) => unitById.value.get(id)
 function byId<T>(rows: T[], key: (row: T) => number) {
   const groups = new Map<number, T[]>()
   for (const row of rows) {
@@ -623,7 +635,10 @@ function byId<T>(rows: T[], key: (row: T) => number) {
   return groups
 }
 const reviewsByHold = computed(() => byId(books.value?.phone_reviews ?? [], r => r.hold_id))
-const pendingDelivery = (h: Hold) => h.state === 'used' && reviewsByHold.value.get(h.id)?.[0].delivery !== 'received'
+const holdById = computed(() => new Map(books.value?.holds.map(h => [h.id, h])))
+const phoneRefunds = computed(() => byId(books.value?.cash.filter(c => c.refund_hold_id) ?? [], c => c.refund_hold_id!))
+const pendingDelivery = (h: Hold) => h.state === 'used' && reviewsByHold.value.get(h.id)?.[0].delivery !== 'received' &&
+  !(phoneRefunds.value.has(h.id) && unit(h.unit_id)?.cost === 0)
 const receiptsByOrder = computed(() => byId(books.value?.receipts ?? [], (r) => r.order_id))
 const holdsByJob = computed(() => byId(books.value?.holds ?? [], (h) => h.job_id))
 const cashById = computed(() => new Map(books.value?.cash.map(c => [c.id, c])))
