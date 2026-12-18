@@ -67,7 +67,8 @@
             <template v-for="r in receipts(o.id).slice(0, 1)" :key="r.id">
               <b>商家回执 · {{ paymentLabels[r.payment_state] }}</b>
               <span v-if="r.method">{{ names[r.method] }}</span>
-              <span v-if="r.amount != null">{{ money(r.amount, r.currency) }}</span>
+              <span v-if="r.page_amount != null">页面金额 {{ money(r.page_amount, r.currency) }}</span>
+              <span v-if="r.amount != null">实付 {{ money(r.amount, r.currency) }}</span>
               <span v-if="r.payment_fee != null">含手续费 {{ r.payment_fee }} {{ r.currency }}</span>
               <span v-if="r.transaction_no">交易号 {{ r.transaction_no }}</span>
               <span v-if="r.delivered != null">交付 {{ r.delivered }}/{{ r.quantity ?? o.quantity }}</span>

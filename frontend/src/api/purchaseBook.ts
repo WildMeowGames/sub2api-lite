@@ -77,6 +77,7 @@ export interface Job {
   updated_at: string
 }
 export interface Receipt {
+  page_amount?: number | null
   payment_fee?: number | null
   id: number
   order_id: number

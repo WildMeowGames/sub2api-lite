@@ -4,7 +4,7 @@ DECLARE
  o bigint; phone bigint; j bigint; h bigint; aid bigint; next_job bigint; rid bigint;
  req uuid:=gen_random_uuid();
  draft jsonb:='{"platform":"manual","source_id":"receipt-demo","shop":"测试商家","product":"account","quantity":5,"title":"测试采购","method":"wechat","currency":"CNY","unit_price":500}';
- receipt jsonb:='{"platform":"manual","merchant_order":"demo-A","currency":"CNY","payment_state":"pending"}';
+ receipt jsonb:='{"platform":"manual","merchant_order":"demo-A","currency":"CNY","payment_state":"pending","page_amount":1650}';
  pay jsonb:='{"merchant_order":"demo-A","payer":"personal","payee":"测试商家","operator_name":"经办人","currency":"CNY","method":"alipay","amount":1600,"transaction_no":"test-trade","quantity":4}';
 BEGIN
  o:=lite_command(gen_random_uuid(),'order',draft);
@@ -12,7 +12,9 @@ BEGIN
  PERFORM lite_command(req,'receipt',receipt);
  PERFORM lite_command(req,'receipt',receipt);
  PERFORM lite_command(gen_random_uuid(),'receipt',receipt);
- IF (SELECT count(*) FROM lite_receipts WHERE order_id=o)<>1 OR EXISTS(SELECT FROM lite_cash WHERE order_id=o)
+ IF (SELECT count(*) FROM lite_receipts WHERE order_id=o)<>1
+     OR NOT EXISTS(SELECT FROM lite_receipts WHERE order_id=o AND amount IS NULL AND page_amount=1650)
+     OR EXISTS(SELECT FROM lite_cash WHERE order_id=o)
      OR EXISTS(SELECT FROM lite_units WHERE order_id=o) THEN RAISE EXCEPTION 'duplicate or premature payment'; END IF;
  SELECT max(id) INTO rid FROM lite_receipts WHERE order_id=o;
  receipt:=receipt||jsonb_build_object('previous',rid,'payment_state','paid','amount',1600,'quantity',4,'delivered',2,'method','alipay','transaction_no','test-trade');
@@ -40,6 +42,10 @@ BEGIN
    OR (SELECT count(*) FROM lite_stock WHERE order_id=o AND state='ready')<>2 THEN RAISE EXCEPTION 'reconciliation'; END IF;
  IF NOT EXISTS(SELECT FROM lite_order_summary WHERE id=o AND status='partial' AND delivered=2 AND quantity=4)
    THEN RAISE EXCEPTION 'partial shipment'; END IF;
+ IF NOT EXISTS(SELECT FROM jsonb_array_elements(lite_book_details()->'receipts') r
+      WHERE (r->>'id')::bigint=rid AND (r->>'page_amount')::bigint=1650 AND (r->>'amount')::bigint=1600)
+      OR NOT EXISTS(SELECT FROM lite_cash WHERE order_id=o AND amount=1600) THEN
+    RAISE EXCEPTION 'order total mixed with cash'; END IF;
  phone:=lite_command(gen_random_uuid(),'order',draft||'{"product":"phone","quantity":3}');
  PERFORM lite_command(gen_random_uuid(),'pay',(pay-'receipt_id'-'confirm_delivery')||jsonb_build_object('order_id',phone,'merchant_order','demo-B','transaction_no','phone-trade','method','wechat','quantity',3,'amount',1500));
  PERFORM lite_buy('deliver',jsonb_build_object('order_id',phone,'quantity',3));

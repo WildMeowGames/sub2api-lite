@@ -106,6 +106,9 @@
         <p v-if="storedQuote?.total != null" class="col-span-2 text-xs text-gray-500">
           下单时商家应付 {{ money(storedQuote.total, currency) }}<span v-if="storedQuote.buyer_fee && storedQuote.fee != null">，含手续费 {{ storedQuote.fee }} 元</span>。请核对实际账单。
         </p>
+        <p v-if="receipt?.page_amount != null" class="col-span-2 text-xs text-gray-500">
+          回执页面金额 {{ money(receipt.page_amount, currency) }}。请按账单确认实付，手续费已含在内。
+        </p>
         <label>实际收款方<input v-model.trim="payee" required class="input" /></label>
         <label
           >成交数量<input v-model.number="quantity" type="number" min="1" max="10000" required class="input"

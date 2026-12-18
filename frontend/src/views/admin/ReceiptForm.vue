@@ -10,7 +10,7 @@
         v-if="order.currency === 'CNY'"
         class="input col-span-2"
         aria-label="粘贴订单摘要"
-        placeholder="在这里粘贴一笔订单摘要，自动填入可识别的字段"
+        placeholder="粘贴一笔订单详情或付款成功页的摘要，自动识别金额、状态与交付数量"
         readonly
         @paste.prevent="paste"
       />
@@ -28,6 +28,7 @@
           <option v-for="(text, key) in paymentLabels" :key="key" :value="key">{{ text }}</option>
         </select></label
       >
+      <label>页面金额（{{ order.currency }}）<input v-model.trim="form.page_amount" class="input" inputmode="decimal" placeholder="合计应付或订单金额，供核对" /></label>
       <label
         >实付（{{ order.currency }}）<input
           v-model.trim="form.amount"
@@ -41,6 +42,9 @@
           <option v-for="m in ['wechat', 'alipay', 'other']" :key="m" :value="m">{{ names[m] }}</option>
         </select></label
       >
+      <p v-if="form.page_amount" class="col-span-2 text-xs text-gray-500">
+        页面金额供核对。{{ form.amount ? '请按付款账单确认实付。' : '尚未识别到实付，请核对付款账单。' }}
+      </p>
       <label>其中手续费（已含）<input v-model.trim="form.payment_fee" class="input" inputmode="decimal" placeholder="商家未列明可留空" /></label>
       <label>付款交易号<input v-model.trim="form.transaction_no" class="input" maxlength="128" /></label>
       <label>付款时间<input v-model="form.paid_at" class="input" type="datetime-local" step="1" /></label>
@@ -58,7 +62,7 @@
         <summary class="cursor-pointer">已存回执 · {{ history.length }} 条</summary>
         <p v-for="r in history" :key="r.id" class="mt-2">
           {{ dateTime(r.recorded_at) }} · {{ paymentLabels[r.payment_state] }} ·
-          {{ money(r.amount, r.currency) }}<span v-if="r.payment_fee != null">（含手续费 {{ r.payment_fee }}）</span> · 交付 {{ r.delivered ?? '—' }}/{{ r.quantity ?? '—' }} ·
+          <span v-if="r.page_amount != null">页面 {{ money(r.page_amount, r.currency) }} · </span>实付 {{ money(r.amount, r.currency) }}<span v-if="r.payment_fee != null">（含手续费 {{ r.payment_fee }}）</span> · 交付 {{ r.delivered ?? '—' }}/{{ r.quantity ?? '—' }} ·
           {{ r.transaction_no || '暂无交易号' }}
         </p>
       </details>
@@ -90,6 +94,7 @@ const form = reactive<ReceiptFields>({
       : order.paid != null
         ? (order.paid / 100).toFixed(2)
         : '',
+  page_amount: latest?.page_amount != null ? (latest.page_amount / 100).toFixed(2) : '',
   payment_fee: latest?.payment_fee != null ? String(latest.payment_fee) : '',
   quantity: String(latest?.quantity ?? (order.paid_at ? order.quantity : '')),
   delivered: String(latest?.delivered ?? ''),
@@ -132,6 +137,7 @@ async function save() {
         payment_state: form.payment_state,
         method: form.method || undefined,
         transaction_no: form.transaction_no || undefined,
+        page_amount: form.page_amount ? minor(form.page_amount) : undefined,
         amount: form.amount ? minor(form.amount) : undefined,
         payment_fee: paymentFee(form.payment_fee, form.amount ? minor(form.amount) : undefined),
         quantity: form.quantity === '' ? undefined : Number(form.quantity),

@@ -58,6 +58,33 @@ describe('付款后回执', () => {
     })
     expect(readReceipt('订单号 A-007\n应付 20.09\n手续费 3%')).toEqual({ merchant_order: 'A-007' })
   })
+  it('16688 的合计应付和商品金额不进实付，不根据流程文字推测发货', () => {
+    const page = [
+      '订单详情', '订单编号', 'PAY-104 复制', '商品金额 ￥19.44', '数量 ×3', '赠送数量 1',
+      '手续费 0.5443 元', '合计应付 ￥19.98', '订单状态 买家已付款', '下单时间 2026-12-17 14:00:00',
+      '付款时间 2026-12-17 14:02:05', '卖家已发货', '交易成功', '发货内容', '交易单号 DO-NOT-STORE'
+    ].join('\n')
+    expect(readReceipt(page)).toEqual({
+      merchant_order: 'PAY-104', quantity: '3', payment_fee: '0.5443', page_amount: '19.98',
+      payment_state: 'paid', paid_at: '2026-12-17T14:02:05'
+    })
+  })
+  it('链动小铺的订单实际金额配合支付成功时间才可带入实付', () => {
+    const page = '订单号：DEMO-A\n购买数量：3\n订单实际金额：20.09 元\n下单时间 2026-12-17 14:00:00'
+    expect(readReceipt(page)).toEqual({ merchant_order: 'DEMO-A', quantity: '3', page_amount: '20.09' })
+    expect(readReceipt(page + '\n支付成功时间\n2026-12-17 14:02:05')).toMatchObject({
+      payment_state: 'paid', amount: '20.09', paid_at: '2026-12-17T14:02:05'
+    })
+    expect(readReceipt(page + '\n订单状态：未付款').amount).toBeUndefined()
+  })
+  it('订单金额、已发货张数和未发货张数分开，忽略交付正文', () => {
+    const page = '订单号：DEMO-B\n数量: 5\n订单金额: 33.48 元\n订单状态: 已付款\n已发货 3 张，2 张缺卡未发货'
+    expect(readReceipt(page)).toEqual({
+      merchant_order: 'DEMO-B', quantity: '5', delivered: '3', payment_state: 'paid', page_amount: '33.48'
+    })
+    expect(() => readReceipt('订单号 DEMO-B\n购买数量 1\n已发货 3 张')).toThrow('交付数量大于')
+    expect(readReceipt('订单号 DEMO-B\n卡密：\n支付金额 99.00')).toEqual({ merchant_order: 'DEMO-B' })
+  })
   it('不把未付款、退款、商品单价或总数量当成交付', () => {
     expect(readReceipt('订单号 A-007\n付款状态：未支付\n商品单价：2.19\n购买数量 6')).toEqual({
       merchant_order: 'A-007',
