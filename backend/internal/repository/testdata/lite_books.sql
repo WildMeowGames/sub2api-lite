@@ -26,6 +26,9 @@ BEGIN
  PERFORM lite_expense('settle',jsonb_build_object('claim_id',sid));
  PERFORM lite_buy('pay',tx||jsonb_build_object('order_id',d,'transaction_no','t4','amount',400));
  PERFORM lite_buy('deliver',jsonb_build_object('order_id',d,'quantity',6));
+ PERFORM lite_command(gen_random_uuid(),'correct',jsonb_build_object('cash_id',(SELECT id FROM lite_cash WHERE order_id=d),'previous',400,'amount',401));
+ PERFORM lite_command(gen_random_uuid(),'correct',jsonb_build_object('cash_id',(SELECT id FROM lite_cash WHERE order_id=d),'previous',401,'amount',400));
+ IF (SELECT count(*) FROM lite_amount_changes)<>2 THEN RAISE EXCEPTION 'missing audit'; END IF;
  PERFORM lite_inventory('reserve',jsonb_build_object('order_id',a,'quantity',4));
  IF (SELECT count(*) FROM lite_stock WHERE state='reserved')<>4 THEN RAISE EXCEPTION 'reserve'; END IF;
  FOR j IN SELECT id FROM lite_authorizations LOOP
@@ -37,6 +40,8 @@ BEGIN
  END LOOP;
  IF (SELECT count(*) FROM lite_stock WHERE state='ready' AND product='phone')<>4 OR (SELECT count(*) FROM lite_stock WHERE state='ready' AND product='account')<>6
     OR (SELECT sum(cost) FROM lite_stock WHERE product='phone')<>400 THEN RAISE EXCEPTION 'stock count or rounding'; END IF;
+ PERFORM lite_command(gen_random_uuid(),'rebind',jsonb_build_object('unit_id',(SELECT min(id) FROM lite_stock WHERE product='phone' AND state='used'),'previous',(SELECT account_id FROM lite_stock WHERE product='phone' AND state='used' ORDER BY id LIMIT 1),'account_id',aid));
+ IF NOT EXISTS(SELECT FROM lite_account_events WHERE kind='purchase' AND after_value='rebind' AND account_id=aid) THEN RAISE EXCEPTION 'source correction'; END IF;
  UPDATE accounts SET status='error',error_message='HTTP 401 demo' WHERE id=aid;
  IF NOT EXISTS(SELECT FROM lite_authorizations WHERE account_id=aid AND status='renew') THEN RAISE EXCEPTION 'reauth missing'; END IF;
  UPDATE accounts SET deleted_at=now() WHERE id=aid;

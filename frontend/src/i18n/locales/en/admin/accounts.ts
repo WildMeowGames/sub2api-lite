@@ -81,7 +81,7 @@ export default {
       searchAccounts: 'Name or email',
       notes: 'Notes',
       notesPlaceholder: 'Enter notes',
-      notesHint: 'Notes are optional',
+      notesHint: 'Optional personal notes. Email, purchase source, authorization and checks are stored separately.',
       allPlatforms: 'All Platforms',
       allTypes: 'All Types',
       allStatus: 'All Status',

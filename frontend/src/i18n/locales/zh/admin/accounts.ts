@@ -80,7 +80,7 @@ export default {
       searchAccounts: '搜索名称或账号邮箱',
       notes: '备注',
       notesPlaceholder: '请输入备注',
-      notesHint: '备注可选',
+      notesHint: '仅用于手写备注。邮箱、采购来源、授权和检测记录会单独保存。',
       // Filter options
       allPlatforms: '全部平台',
       allTypes: '全部类型',

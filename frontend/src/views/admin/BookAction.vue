@@ -68,8 +68,8 @@
         /></label>
         <label>交易时间<input v-model="at" required class="input" type="datetime-local" step="1" /></label>
       </template>
-      <label v-if="['pay', 'refund', 'allocate'].includes(action)"
-        >{{ action === 'pay' ? '实付' : action === 'refund' ? '本次退款' : '分摊至目标批次' }}（{{
+      <label v-if="['pay', 'refund', 'allocate', 'correct'].includes(action)"
+        >{{ action === 'correct' ? '更正后实付' : action === 'pay' ? '实付' : action === 'refund' ? '本次退款' : '分摊至目标批次' }}（{{
           currency
         }}）<input v-model="amount" required class="input" inputmode="decimal"
       /></label>
@@ -125,7 +125,7 @@
       <p v-if="action === 'reserve'" class="col-span-2 text-xs text-gray-500">
         预留库存并按商家、批次和序号生成建议名。随后可在授权任务中逐个确认身份。
       </p>
-      <label v-if="action === 'bind' || action === 'consume'" class="col-span-2"
+      <label v-if="action === 'bind' || action === 'consume' || action==='rebind'" class="col-span-2"
         >关联账号<select v-model="accountId" class="input" required>
           <option value="">选择已授权账号</option>
           <option v-for="a in books?.accounts.filter((a) => !a.removed_at)" :key="a.id" :value="a.id">
@@ -255,7 +255,9 @@ async function submit() {
     if (['pay', 'refund'].includes(action))
       Object.assign(data, { transaction_no: transaction.value, at: new Date(at.value).toISOString() })
     if (['pay', 'refund', 'voucher'].includes(action)) data.voucher = voucher.value
-    if (['pay', 'refund', 'allocate'].includes(action)) data.amount = minor(amount.value)
+    if (['pay', 'refund', 'allocate', 'correct'].includes(action)) data.amount = minor(amount.value)
+    if(action==='correct')data.previous=cash?.amount
+    if(action==='rebind')data.previous=stock?.account_id
     if (action === 'allocate') data.target = target.value
     if (action === 'replace') Object.assign(data, { target: stock?.id, label: label.value })
     if (action === 'reserve') Object.assign(data, { quantity: quantity.value, prefix: prefix.value })

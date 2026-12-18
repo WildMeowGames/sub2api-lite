@@ -40,6 +40,6 @@ func (r *accountRepository) FinishRenewal(ctx context.Context, j service.LiteRen
 	return err
 }
 func (r *accountRepository) CaptureWeek(ctx context.Context) error {
-	_, err := r.sql.ExecContext(ctx, "SELECT lite_capture_week()")
+	_, err := r.sql.ExecContext(ctx, "SELECT lite_capture_week(),lite_release_inactive_jobs()")
 	return err
 }

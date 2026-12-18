@@ -173,6 +173,7 @@
                 </td>
                 <td>{{ c.payee }}</td>
                 <td :class="c.refund_of ? 'text-emerald-600' : ''">
+                  <button v-if="!c.refund_of && !c.claim_id && !books.cash.some(r=>r.refund_of===c.id)" class="block text-xs" @click="edit={action:'correct',cash:c,order:books.orders.find(o=>o.id===c.order_id)}">更正</button>
                   {{ c.refund_of ? '退回 ' : '' }}{{ money(c.amount, c.currency)
                   }}<small v-if="c.refund_of">原付款 #{{ c.refund_of }}</small>
                 </td>
@@ -246,6 +247,7 @@
                   ><small v-if="s.used_at">{{ dateTime(s.used_at) }}</small>
                 </td>
                 <td class="space-x-3">
+                  <button v-if="s.state==='used'" @click="edit={action:'rebind',stock:s}">更正归属</button>
                   <template v-if="s.state === 'ready'">
                     <template v-if="s.product === 'account'"
                       ><button @click="edit = { action: 'reserve', stock: s }">发起授权</button
