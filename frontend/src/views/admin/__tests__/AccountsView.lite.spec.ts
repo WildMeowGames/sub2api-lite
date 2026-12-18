@@ -6,7 +6,7 @@ import AccountsView from '../AccountsView.vue'
 import AccountCard from '@/components/account/AccountCard.vue'
 import AccountTableFilters from '@/components/admin/account/AccountTableFilters.vue'
 
-const audioApi = vi.hoisted(() => ({ overview: vi.fn(), check: vi.fn() }))
+const audioApi = vi.hoisted(() => ({ overview: vi.fn(), check: vi.fn(), refreshSettings: vi.fn(), saveRefreshSettings: vi.fn() }))
 vi.mock('@/api/admin/accountAudio', () => ({ accountAudio: audioApi }))
 
 const {
@@ -133,6 +133,8 @@ describe('Lite account cards', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     localStorage.clear()
+    audioApi.refreshSettings.mockReset().mockResolvedValue({ enabled: true, interval_minutes: 2 })
+    audioApi.saveRefreshSettings.mockReset().mockImplementation(async (enabled, interval_minutes) => ({ enabled, interval_minutes }))
     audioApi.overview.mockReset().mockResolvedValue({})
     audioApi.check.mockReset().mockResolvedValue({ checked_at: '2026-12-18T10:09:08Z', verdict: 'healthy', automatic: false })
     listAccounts.mockReset().mockResolvedValue({ items: [listRow], total: 1, page: 1, page_size: 20, pages: 1 })
@@ -202,6 +204,24 @@ describe('Lite account cards', () => {
     expect(JSON.parse(localStorage.getItem('account-filter-values')!).status).toBe('paused')
   })
 
+  it('offers quota and diagnostic sorts and keeps the selected order across tabs', async () => {
+    const view = mountView()
+    await flushPromises()
+    const sort = view.get('select[aria-label="排序"]')
+    expect(sort.findAll('option').map(item => item.attributes('value'))).toEqual([
+      'remaining_5h', 'remaining_7d', 'reset_5h', 'reset_7d', 'quota_updated',
+      'audio_checked_at', 'disabled_at', 'last_used_at', 'priority', 'name'
+    ])
+    await sort.setValue('remaining_7d')
+    await flushPromises()
+    await view.get('[data-testid="category-available"]').trigger('click')
+    await flushPromises()
+    expect(listAccounts.mock.lastCall?.[2]).toMatchObject({ status: 'available', sort_by: 'remaining_7d', sort_order: 'desc' })
+    await sort.setValue('reset_5h')
+    await flushPromises()
+    expect(listAccounts.mock.lastCall?.[2]).toMatchObject({ sort_by: 'reset_5h', sort_order: 'asc' })
+  })
+
   it('remembers compact mode and restores the controls when unchecked', async () => {
     const view = mountView()
     await flushPromises()
@@ -220,9 +240,9 @@ describe('Lite account cards', () => {
   it('restores filter preferences without saving searches or selecting accounts on reopen', async () => {
     const view = mountView()
     await flushPromises()
-    const filters = { status: '', privacy_mode: 'training_on' }
+    const filters = { status: 'paused' }
     const controls = view.getComponent(AccountTableFilters)
-    controls.vm.$emit('update:filters', filters)
+    await view.get('[data-testid="category-paused"]').trigger('click')
     controls.vm.$emit('change')
     controls.vm.$emit('update:searchQuery', 'one-time query')
     await vi.advanceTimersByTimeAsync(310)
@@ -236,13 +256,53 @@ describe('Lite account cards', () => {
     expect(reopened.getComponent(AccountCard).props('selected')).toBe(false)
   })
 
-  it('discards obsolete type and status dropdown preferences, keeping the privacy filter', async () => {
+  it('discards removed type, status and training filter preferences', async () => {
     localStorage.setItem('account-filter-values', JSON.stringify({ type: 'oauth', status: 'active', privacy_mode: 'training_on' }))
     const view = mountView()
     await flushPromises()
-    expect(listAccounts.mock.lastCall?.[2]).toMatchObject({ status: '', privacy_mode: 'training_on' })
+    expect(listAccounts.mock.lastCall?.[2]).toMatchObject({ status: '' })
+    expect(listAccounts.mock.lastCall?.[2]).not.toHaveProperty('privacy_mode')
+    expect(audioApi.overview).toHaveBeenCalledWith({ search: '' })
     expect(listAccounts.mock.lastCall?.[2]).not.toHaveProperty('type')
     expect(view.get('[data-testid="category-all"]').attributes('aria-pressed')).toBe('true')
+  })
+
+  it('refreshes matching quota across pages even for accounts excluded from audio tests', async () => {
+    const row = { category: 'abnormal', schedulable: false, refreshable: true, testable: false }
+    audioApi.overview.mockResolvedValue({
+      42: row, 43: row, 44: row, 45: row, 46: row, 47: row, 48: row,
+      49: { ...row, category: 'paused' }, 50: { ...row, refreshable: false }
+    })
+    const view = mountView()
+    await flushPromises()
+    await view.get('[data-testid="category-abnormal"]').trigger('click')
+    view.getComponent(AccountTableFilters).vm.$emit('update:searchQuery', 'niu')
+    await vi.advanceTimersByTimeAsync(350)
+    await view.get('[data-test="manual-refresh"]').trigger('click')
+    await flushPromises()
+    expect(audioApi.overview).toHaveBeenCalledWith({ search: 'niu' })
+    expect(getBatchUsage.mock.calls.filter(([, force]) => force)).toEqual([
+      [[42, 43, 44, 45, 46, 47], true], [[48], true]
+    ])
+    expect(audioApi.check).not.toHaveBeenCalled()
+  })
+
+  it('saves server refresh settings and polls only local data on a quota change', async () => {
+    const view = mountView()
+    await flushPromises()
+    await view.get('[data-testid="auto-refresh"]').trigger('click')
+    await flushPromises()
+    await view.get('[data-testid="refresh-minutes-5"]').trigger('click')
+    await flushPromises()
+    expect(audioApi.saveRefreshSettings).toHaveBeenLastCalledWith(true, 5)
+    await view.get('[data-testid="auto-refresh-enabled"]').setValue(false)
+    await flushPromises()
+    expect(audioApi.saveRefreshSettings).toHaveBeenLastCalledWith(false, 5)
+    audioApi.overview.mockResolvedValue({ 42: { category: 'available', schedulable: true, quota_updated: '2026-12-18T01:10:31Z' } })
+    await vi.advanceTimersByTimeAsync(10001)
+    expect(listWithEtag).toHaveBeenCalledTimes(1)
+    expect(getBatchUsage.mock.calls.every(([, force]) => !force)).toBe(true)
+    expect(localStorage.getItem('account-auto-refresh')).toBeNull()
   })
 
   it('opens details without duplicating the quota windows or buttons', async () => {

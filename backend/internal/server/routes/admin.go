@@ -174,6 +174,8 @@ func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	{
 		accounts.GET("", h.Admin.Account.List)
 		accounts.GET("/overview", h.Admin.Account.Overview)
+		accounts.GET("/refresh-settings", h.Admin.Account.RefreshSettings)
+		accounts.PUT("/refresh-settings", h.Admin.Account.SetRefreshSettings)
 		accounts.GET("/audio-settings", h.Admin.Account.AudioSettings)
 		accounts.PUT("/audio-settings", h.Admin.Account.SetAudioSettings)
 		accounts.POST("/:id/audio-probe", h.Admin.Account.AudioProbe)

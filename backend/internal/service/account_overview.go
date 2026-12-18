@@ -28,10 +28,13 @@ type AudioResult struct {
 }
 
 type AccountOverview struct {
+	five, seven   *UsageProgress
 	Category      string       `json:"category"`
 	FiveFull      bool         `json:"five_full"`
 	SevenFull     bool         `json:"seven_full"`
 	Schedulable   bool         `json:"schedulable"`
+	Refreshable   bool         `json:"refreshable"`
+	QuotaUpdated  string       `json:"quota_updated,omitempty"`
 	Testable      bool         `json:"testable"`
 	Audio         *AudioResult `json:"audio,omitempty"`
 	DisabledAt    *time.Time   `json:"disabled_at,omitempty"`
@@ -61,21 +64,21 @@ func (o AccountOverview) Matches(category string) bool {
 
 // Use the same stored readings and reset rules as the card. No upstream calls.
 func AccountOverviewAt(a *Account, now time.Time) AccountOverview {
-	o := AccountOverview{Schedulable: a.Schedulable}
-	window := func(label string) (known, full bool) {
+	o := AccountOverview{Schedulable: a.Schedulable, Refreshable: a.IsOpenAIOAuth() && !a.IsShadow() && !a.IsSyntheticUITest()}
+	o.QuotaUpdated, _ = a.Extra["codex_usage_updated_at"].(string)
+	window := func(label string) *UsageProgress {
 		n, ok := resolveAccountExtraNumber(a.Extra, "codex_"+label+"_used_percent")
 		if !ok || n < 0 || math.IsNaN(n) || math.IsInf(n, 0) {
-			return false, false
+			return nil
 		}
-		p := buildCodexUsageProgressFromExtra(a.Extra, label, now)
-		return true, p != nil && p.Utilization >= 100
+		return buildCodexUsageProgressFromExtra(a.Extra, label, now)
 	}
 	known := true
 	if a.IsOpenAIOAuthLike() {
-		var five, seven bool
-		five, o.FiveFull = window("5h")
-		seven, o.SevenFull = window("7d")
-		known = five && seven
+		o.five, o.seven = window("5h"), window("7d")
+		o.FiveFull = o.five != nil && o.five.Utilization >= 100
+		o.SevenFull = o.seven != nil && o.seven.Utilization >= 100
+		known = o.five != nil && o.seven != nil
 	}
 	future := func(at *time.Time) bool { return at != nil && at.After(now) }
 	limited := future(a.RateLimitResetAt) || future(a.OverloadUntil) || future(a.TempUnschedulableUntil) ||
@@ -98,6 +101,39 @@ func AccountOverviewAt(a *Account, now time.Time) AccountOverview {
 		!a.IsShadow() && !a.IsOpenAIAgentIdentity() && !a.isModelRateLimitedWithContext(context.Background(), AudioModel) && a.IsModelSupported(AudioModel) &&
 		resolveOpenAIAccountUpstreamModelForRequest(a, AudioModel, false) == AudioModel
 	return o
+}
+
+// Sort using the same reset-aware windows that determine the card and category.
+// Missing readings stay after measured ones in either direction.
+func (o AccountOverview) SortValue(key string, now time.Time) (float64, bool) {
+	switch key {
+	case "remaining_5h", "remaining_7d", "reset_5h", "reset_7d":
+		w := o.five
+		if key == "remaining_7d" || key == "reset_7d" {
+			w = o.seven
+		}
+		if w != nil {
+			if key == "remaining_5h" || key == "remaining_7d" {
+				return math.Max(0, 100-w.Utilization), true
+			}
+			if w.ResetsAt != nil && w.ResetsAt.After(now) {
+				return float64(w.ResetsAt.UnixMilli()), true
+			}
+		}
+	case "audio_checked_at":
+		if o.Audio != nil && !o.Audio.CheckedAt.IsZero() {
+			return float64(o.Audio.CheckedAt.UnixMilli()), true
+		}
+	case "disabled_at":
+		if o.DisabledAt != nil {
+			return float64(o.DisabledAt.UnixMilli()), true
+		}
+	case "quota_updated":
+		if at, err := parseTime(o.QuotaUpdated); err == nil && !at.IsZero() {
+			return float64(at.UnixMilli()), true
+		}
+	}
+	return 0, false
 }
 
 type AudioScan struct {

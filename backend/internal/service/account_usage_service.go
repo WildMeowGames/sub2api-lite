@@ -343,6 +343,7 @@ type ClaudeUsageFetcher interface {
 
 // AccountUsageService 账号使用量查询服务
 type AccountUsageService struct {
+	quotaFlight             singleflight.Group
 	accountRepo             AccountRepository
 	usageLogRepo            UsageLogRepository
 	usageFetcher            ClaudeUsageFetcher
@@ -630,7 +631,11 @@ func (s *AccountUsageService) GetUsageBatch(ctx context.Context, accountIDs []in
 		g.Go(func() error {
 			var usage *UsageInfo
 			var usageErr error
-			if supportsAnthropicPassiveUsage(account) {
+			if !force && account.IsOpenAIOAuth() {
+				// Browsing, pagination and list polling only read the local snapshot.
+				usage = &UsageInfo{Source: "passive"}
+				applyExtraToUsage(usage, account.Extra, time.Now())
+			} else if supportsAnthropicPassiveUsage(account) {
 				usage, usageErr = s.getPassiveUsageForAccount(gctx, account)
 			} else {
 				usage, usageErr = s.getUsageForAccount(gctx, account, force)
@@ -805,24 +810,15 @@ func (s *AccountUsageService) getOpenAIUsage(ctx context.Context, account *Accou
 	// A manual read always checks the same authenticated quota endpoint as the
 	// credits button. Loading a cached card alone cannot clear an auth failure.
 	if (force || (account.Status != StatusError && shouldRefreshOpenAICodexSnapshot(account, usage, now))) && s.shouldProbeOpenAICodexSnapshot(account.ID, now, force) {
-		var queryErr error
-		if s.openAIQuotaService != nil {
-			var quota *OpenAIQuotaUsage
-			quota, queryErr = s.openAIQuotaService.queryUsage(WithScopedAdminAccountOperation(ctx, "accounts.usage.read"), account.ID, false)
-			if queryErr == nil {
-				observed := time.Now()
-				updates := buildOpenAIAutoResetUsageUpdates(quota, observed)
-				if account.IsShadow() {
-					updates = buildCodexSparkWindowExtraUpdates(quota, observed)
-				}
-				if hasOpenAIQuotaObservation(updates) {
-					mergeAccountExtra(account, updates)
-					s.persistOpenAICodexProbeSnapshotContext(ctx, account.ID, updates)
-					if account.IsShadow() && account.ParentAccountID != nil && adminaccess.RestrictedFromContext(ctx) == nil {
-						notifyOpenAIAutoReset(*account.ParentAccountID)
-					}
-					applyExtraToUsage(usage, account.Extra, observed)
-					usage.Source = "active"
+		updates, queryErr := s.refreshOpenAIWindows(ctx, account)
+		if hasOpenAIQuotaObservation(updates) {
+			mergeAccountExtra(account, updates)
+			applyExtraToUsage(usage, account.Extra, time.Now())
+			usage.Source = "active"
+			if adminaccess.RestrictedFromContext(ctx) == nil {
+				notifyOpenAIAutoReset(account.ID)
+				if account.IsShadow() && account.ParentAccountID != nil {
+					notifyOpenAIAutoReset(*account.ParentAccountID)
 				}
 			}
 		}
@@ -855,6 +851,41 @@ func (s *AccountUsageService) getOpenAIUsage(ctx context.Context, account *Accou
 	}
 
 	return usage, nil
+}
+
+func (s *AccountUsageService) refreshOpenAIWindows(ctx context.Context, account *Account) (map[string]any, error) {
+	if adminaccess.RestrictedFromContext(ctx) != nil {
+		return s.readAndStoreOpenAIWindows(ctx, account)
+	}
+	// A manual refresh and a due background check can share one observation.
+	key := fmt.Sprintf("%d:%x", account.ID, sha256.Sum256([]byte(account.GetOpenAIAccessToken())))
+	value, err, _ := s.quotaFlight.Do(key, func() (any, error) {
+		return s.readAndStoreOpenAIWindows(ctx, account)
+	})
+	updates, _ := value.(map[string]any)
+	return updates, err
+}
+
+func (s *AccountUsageService) readAndStoreOpenAIWindows(ctx context.Context, account *Account) (map[string]any, error) {
+	if s.openAIQuotaService == nil {
+		return nil, fmt.Errorf("quota service unavailable")
+	}
+	quota, err := s.openAIQuotaService.queryUsage(WithScopedAdminAccountOperation(ctx, "accounts.usage.read"), account.ID, false)
+	if err != nil {
+		return nil, err
+	}
+	observed := time.Now()
+	updates := buildOpenAIAutoResetUsageUpdates(quota, observed)
+	if account.IsShadow() {
+		updates = buildCodexSparkWindowExtraUpdates(quota, observed)
+	}
+	if !hasOpenAIQuotaObservation(updates) {
+		return nil, nil
+	}
+	if err := s.persistOpenAICodexProbeSnapshotContext(ctx, account.ID, updates); err != nil {
+		return nil, err
+	}
+	return updates, nil
 }
 
 func shouldRefreshOpenAICodexSnapshot(account *Account, usage *UsageInfo, now time.Time) bool {
@@ -912,27 +943,21 @@ func (s *AccountUsageService) shouldProbeOpenAICodexSnapshot(accountID int64, no
 }
 
 func (s *AccountUsageService) persistOpenAICodexProbeSnapshot(accountID int64, updates map[string]any) {
-	s.persistOpenAICodexProbeSnapshotContext(context.Background(), accountID, updates)
+	if err := s.persistOpenAICodexProbeSnapshotContext(context.Background(), accountID, updates); err == nil && len(updates) > 0 {
+		notifyOpenAIAutoReset(accountID)
+	}
 }
 
-func (s *AccountUsageService) persistOpenAICodexProbeSnapshotContext(ctx context.Context, accountID int64, updates map[string]any) {
-	if s == nil || s.accountRepo == nil || accountID <= 0 {
-		return
+func (s *AccountUsageService) persistOpenAICodexProbeSnapshotContext(ctx context.Context, accountID int64, updates map[string]any) error {
+	if s == nil || s.accountRepo == nil || accountID <= 0 || len(updates) == 0 {
+		return nil
 	}
-	if len(updates) == 0 {
-		return
+	updateCtx, updateCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer updateCancel()
+	if err := scopedAccountIDAccess(updateCtx, s.accountRepo, accountID, "accounts.usage.read", true); err != nil {
+		return err
 	}
-
-	go func() {
-		updateCtx, updateCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer updateCancel()
-		if err := scopedAccountIDAccess(updateCtx, s.accountRepo, accountID, "accounts.usage.read", true); err != nil {
-			return
-		}
-		if err := s.accountRepo.UpdateExtra(updateCtx, accountID, updates); err == nil && adminaccess.RestrictedFromContext(ctx) == nil {
-			notifyOpenAIAutoReset(accountID)
-		}
-	}()
+	return s.accountRepo.UpdateExtra(updateCtx, accountID, updates)
 }
 
 func extractOpenAICodexProbeUpdates(resp *http.Response) (map[string]any, error) {

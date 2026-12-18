@@ -17,13 +17,15 @@ type ScheduledTestRunnerService struct {
 	planRepo       ScheduledTestPlanRepository
 	scheduledSvc   *ScheduledTestService
 	accountTestSvc *AccountTestService
+	usageSvc       *AccountUsageService
+	quotaDone      chan struct{}
 	rateLimitSvc   *RateLimitService
 	cfg            *config.Config
 
-	cron      *cron.Cron
-	stopAudio context.CancelFunc
-	startOnce sync.Once
-	stopOnce  sync.Once
+	cron        *cron.Cron
+	stopWorkers context.CancelFunc
+	startOnce   sync.Once
+	stopOnce    sync.Once
 }
 
 // NewScheduledTestRunnerService creates a new runner.
@@ -62,11 +64,17 @@ func (s *ScheduledTestRunnerService) Start() {
 			logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] not started (invalid schedule): %v", err)
 			return
 		}
+		workerCtx, cancel := context.WithCancel(context.Background())
+		s.stopWorkers = cancel
+		if s.usageSvc != nil {
+			s.quotaDone = make(chan struct{})
+			go func() {
+				defer close(s.quotaDone)
+				s.usageSvc.runQuotaRefresh(workerCtx)
+			}()
+		}
 		if s.accountTestSvc != nil {
-			audioCtx, cancel := context.WithCancel(context.Background())
-			s.stopAudio = cancel
-			if _, err := c.AddFunc("* * * * *", func() { s.accountTestSvc.runAutoAudio(audioCtx) }); err != nil {
-				cancel()
+			if _, err := c.AddFunc("* * * * *", func() { s.accountTestSvc.runAutoAudio(workerCtx) }); err != nil {
 				logger.LegacyPrintf("service.audio", "audio scheduler failed: %v", err)
 			}
 		}
@@ -82,8 +90,15 @@ func (s *ScheduledTestRunnerService) Stop() {
 		return
 	}
 	s.stopOnce.Do(func() {
-		if s.stopAudio != nil {
-			s.stopAudio()
+		if s.stopWorkers != nil {
+			s.stopWorkers()
+		}
+		if s.quotaDone != nil {
+			select {
+			case <-s.quotaDone:
+			case <-time.After(3 * time.Second):
+				logger.LegacyPrintf("service.quota", "quota scheduler stop timed out")
+			}
 		}
 		if s.cron != nil {
 			ctx := s.cron.Stop()

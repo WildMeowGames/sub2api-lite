@@ -4,61 +4,54 @@
         <div class="flex flex-wrap-reverse items-start justify-between gap-3">
           <AccountTableFilters
             v-model:searchQuery="params.search"
-            :filters="params"
-            @update:filters="(newFilters) => Object.assign(params, newFilters)"
             @change="debouncedReload"
             @update:searchQuery="debouncedReload"
           />
           <AccountTableActions
-            :loading="loading"
+            :loading="loading || refreshingCategory"
+            :refresh-label="refreshLabel"
+            :refresh-title="zh ? '刷新当前分类和搜索结果中的所有页，检查额度和 401 状态' : 'Check quota and authorization for all matches across pages'"
             @refresh="handleManualRefresh"
             @create="showCreate = true"
           >
             <template #after>
-              <!-- Auto Refresh Dropdown -->
               <div class="relative" ref="autoRefreshDropdownRef">
-                <button
-                  @click="
-                    showAutoRefreshDropdown = !showAutoRefreshDropdown;
-                    showAccountToolsDropdown = false
-                  "
-                  class="btn btn-secondary px-2 md:px-3"
-                  :title="t('admin.accounts.autoRefresh')"
-                >
-                  <Icon name="refresh" size="sm" :class="{ 'animate-spin': autoRefreshEnabled && !isAnyModalOpen }" />
-                  <span class="hidden md:inline">
-                    {{
-                      autoRefreshEnabled
-                        ? t('admin.accounts.autoRefreshCountdown', { seconds: autoRefreshCountdown })
-                        : t('admin.accounts.autoRefresh')
-                    }}
-                  </span>
+                <button class="btn btn-secondary gap-1.5" data-testid="auto-refresh"
+                  :aria-expanded="showAutoRefreshDropdown" @click="toggleRefreshMenu">
+                  <span v-if="refreshSettings?.enabled" class="h-2 w-2 rounded-full bg-emerald-500"></span>
+                  {{ t('admin.accounts.autoRefresh') }}
+                  <span v-if="refreshSettings?.enabled">{{ intervalLabel(refreshSettings.interval_minutes) }}</span>
+                  <Icon name="chevronDown" size="xs" />
                 </button>
-                <div
-                  v-if="showAutoRefreshDropdown"
-                  class="absolute right-0 z-50 mt-2 w-56 origin-top-right rounded-lg border border-gray-200 bg-white shadow-lg dark:border-dark-700 dark:bg-dark-800"
-                >
-                  <div class="p-2">
-                    <button
-                      @click="setAutoRefreshEnabled(!autoRefreshEnabled)"
-                      class="flex w-full items-center justify-between rounded-md px-3 py-2 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-dark-700"
-                    >
-                      <span>{{ t('admin.accounts.enableAutoRefresh') }}</span>
-                      <Icon v-if="autoRefreshEnabled" name="check" size="sm" class="text-primary-500" />
-                    </button>
-                    <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
-                    <button
-                      v-for="sec in autoRefreshIntervals"
-                      :key="sec"
-                      @click="setAutoRefreshInterval(sec)"
-                      class="flex w-full items-center justify-between rounded-md px-3 py-2 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-dark-700"
-                    >
-                      <span>{{ autoRefreshIntervalLabel(sec) }}</span>
-                      <Icon v-if="autoRefreshIntervalSeconds === sec" name="check" size="sm" class="text-primary-500" />
-                    </button>
-                  </div>
+                <div v-if="showAutoRefreshDropdown"
+                  class="absolute right-0 z-50 mt-2 w-64 rounded-lg border border-gray-200 bg-white p-3 text-sm shadow-lg dark:border-dark-700 dark:bg-dark-800">
+                  <template v-if="refreshSettings">
+                    <label class="flex cursor-pointer items-center justify-between font-medium">
+                      {{ t('admin.accounts.enableAutoRefresh') }}
+                      <input type="checkbox" data-testid="auto-refresh-enabled" class="h-4 w-4 accent-primary-600"
+                        :checked="refreshSettings.enabled" :disabled="refreshSettingsBusy"
+                        @change="saveRefresh(!refreshSettings.enabled, refreshSettings.interval_minutes)" />
+                    </label>
+                    <p class="my-2 text-xs leading-5 text-gray-500 dark:text-gray-400">
+                      {{ zh ? '后台逐个刷新全部账号。每个账号从上次有效检查后单独计时。' : 'All accounts refresh in the background, each timed from its last verified check.' }}
+                    </p>
+                    <div class="grid grid-cols-3 gap-1.5">
+                      <button v-for="minutes in autoRefreshIntervals" :key="minutes" :disabled="refreshSettingsBusy"
+                        :data-testid="'refresh-minutes-' + minutes" :aria-pressed="refreshSettings.interval_minutes === minutes"
+                        class="rounded-md py-1.5 text-xs font-medium hover:bg-gray-100 dark:hover:bg-dark-700"
+                        :class="{ 'bg-primary-50 text-primary-700 dark:bg-primary-900 dark:text-primary-200': refreshSettings.interval_minutes === minutes }"
+                        @click="saveRefresh(refreshSettings.enabled, minutes)">{{ intervalLabel(minutes) }}</button>
+                    </div>
+                  </template>
+                  <span v-else-if="refreshSettingsBusy">{{ t('common.loading') }}</span>
+                  <button v-else @click="loadRefreshSettings">{{ zh ? '重新读取刷新设置' : 'Reload settings' }}</button>
                 </div>
               </div>
+              <button type="button" data-testid="audio-batch" class="btn btn-secondary"
+                :disabled="audioBatchRunning || loading || !pagination.total || !canBatchTest" :title="zh ? '仅检测当前筛选结果中可测试的账号，含已暂停账号' : 'Test eligible matches on all pages, including paused accounts'"
+                @click="runAudioBatch">
+                {{ audioBatchRunning ? (zh ? '检测中 ' : 'Checking ') + audioProgress : (zh ? '一键音频测降智' : 'Check audio') }}
+              </button>
 
               <!-- More Tools Dropdown -->
               <div class="relative" ref="accountToolsDropdownRef">
@@ -162,7 +155,7 @@
           <div class="ml-auto flex items-center gap-1">
             <select class="rounded-md border border-gray-200 bg-white px-2 py-1.5 text-xs dark:border-dark-700 dark:bg-dark-800"
               :value="sortState.sort_by" :aria-label="zh ? '排序' : 'Sort by'"
-              @change="handleSort(($event.target as HTMLSelectElement).value, sortState.sort_order)">
+              @change="handleSort(($event.target as HTMLSelectElement).value)">
               <option v-for="option in sortOptions" :key="option.key" :value="option.key">{{ option.label }}</option>
             </select>
             <button class="rounded-md p-1.5 hover:bg-gray-100 dark:hover:bg-dark-700" :aria-label="zh ? '切换排序方向' : 'Reverse sort'"
@@ -170,11 +163,6 @@
               <Icon :name="sortState.sort_order === 'asc' ? 'arrowUp' : 'arrowDown'" size="sm" />
             </button>
           </div>
-          <button type="button" data-testid="audio-batch" class="btn btn-secondary h-8 px-3 text-xs"
-            :disabled="audioBatchRunning || loading || !pagination.total || !canBatchTest" :title="zh ? '仅检测当前筛选结果中可测试的账号，含已暂停账号' : 'Test eligible matches on all pages, including paused accounts'"
-            @click="runAudioBatch">
-            {{ audioBatchRunning ? (zh ? '检测中 ' : 'Checking ') + audioProgress : (zh ? '一键音频测降智' : 'Check audio') }}
-          </button>
         </div>
         <AccountBulkActionsBar v-if="selIds.length"
           :selected-ids="selIds"
@@ -299,7 +287,7 @@ import Icon from '@/components/icons/Icon.vue'
 import ErrorPassthroughRulesModal from '@/components/admin/ErrorPassthroughRulesModal.vue'
 import TLSFingerprintProfilesModal from '@/components/admin/TLSFingerprintProfilesModal.vue'
 import { overviewCategories, categoryCounts, matchesCategory } from '@/utils/accountOverview'
-import { accountAudio, type OverviewRows } from '@/api/admin/accountAudio'
+import { accountAudio, type OverviewRows, type RefreshSettings } from '@/api/admin/accountAudio'
 import { nameMatcher } from '@/utils/nameSearch'
 import { fetchAllAccountIds } from '@/utils/accountSelection'
 import { buildAccountUsageRefreshKey } from '@/utils/accountUsageRefresh'
@@ -332,7 +320,6 @@ type AccountBulkEditTarget =
         status?: string
         group?: string
         search?: string
-        privacy_mode?: string
       }
       previewCount: number
       selectedPlatforms: AccountPlatform[]
@@ -406,10 +393,9 @@ const accountToolsDropdownStyle = computed(() => ({
 const ACCOUNT_FILTER_STORAGE_KEY = 'account-filter-values'
 type AccountFilterValues = {
   status: string
-  privacy_mode: string
 }
 const loadInitialAccountFilterValues = (): AccountFilterValues => {
-  const fallback: AccountFilterValues = { status: '', privacy_mode: '' }
+  const fallback: AccountFilterValues = { status: '' }
   try {
     const raw = localStorage.getItem(ACCOUNT_FILTER_STORAGE_KEY)
     if (!raw) return fallback
@@ -418,8 +404,7 @@ const loadInitialAccountFilterValues = (): AccountFilterValues => {
     const values = parsed as Record<string, unknown>
     const option = (value: unknown, allowed: string[]) => typeof value === 'string' && allowed.includes(value) ? value : ''
     return {
-      status: option(values.status, overviewCategories.map(([key]) => key)),
-      privacy_mode: option(values.privacy_mode, ['__unset__', 'training_on', 'training_off', 'training_pending', 'training_set_cf_blocked', 'training_set_failed'])
+      status: option(values.status, overviewCategories.map(([key]) => key))
     }
   } catch {
     return fallback
@@ -433,16 +418,19 @@ type AccountSortState = {
   sort_by: string
   sort_order: AccountSortOrder
 }
-const ACCOUNT_SORTABLE_KEYS = new Set([
-  'id',
-  'name',
-  'status',
-  'schedulable',
-  'priority',
-  'last_used_at',
-  'created_at',
-  'expires_at'
-])
+const accountSortChoices = [
+  ['remaining_5h', '5h 剩余额度', '5h remaining', 'desc'],
+  ['remaining_7d', '7d 剩余额度', '7d remaining', 'desc'],
+  ['reset_5h', '5h 重置时间', '5h reset', 'asc'],
+  ['reset_7d', '7d 重置时间', '7d reset', 'asc'],
+  ['quota_updated', '额度更新时间', 'Quota updated', 'desc'],
+  ['audio_checked_at', '音频检测时间', 'Audio checked', 'desc'],
+  ['disabled_at', '暂停时间', 'Paused at', 'desc'],
+  ['last_used_at', '最近使用', 'Last used', 'desc'],
+  ['priority', '调度优先级', 'Priority', 'asc'],
+  ['name', '账号名称', 'Account name', 'asc']
+] as const
+const sortOptions = computed(() => accountSortChoices.map(([key, cn, en]) => ({ key, label: zh.value ? cn : en })))
 const loadInitialAccountSortState = (): AccountSortState => {
   const fallback: AccountSortState = { sort_by: 'name', sort_order: 'asc' }
   try {
@@ -450,7 +438,7 @@ const loadInitialAccountSortState = (): AccountSortState => {
     if (!raw) return fallback
     const parsed = JSON.parse(raw) as { key?: string; order?: string }
     const key = typeof parsed.key === 'string' ? parsed.key : ''
-    if (!ACCOUNT_SORTABLE_KEYS.has(key)) return fallback
+    if (!accountSortChoices.some(([value]) => value === key)) return fallback
     return {
       sort_by: key,
       sort_order: parsed.order === 'desc' ? 'desc' : 'asc'
@@ -464,11 +452,11 @@ const sortState = reactive<AccountSortState>(loadInitialAccountSortState())
 // Auto refresh settings
 const showAutoRefreshDropdown = ref(false)
 const autoRefreshDropdownRef = ref<HTMLElement | null>(null)
-const AUTO_REFRESH_STORAGE_KEY = 'account-auto-refresh'
-const autoRefreshIntervals = [5, 10, 15, 30] as const
-const autoRefreshEnabled = ref(false)
-const autoRefreshIntervalSeconds = ref<(typeof autoRefreshIntervals)[number]>(30)
-const autoRefreshCountdown = ref(0)
+const autoRefreshIntervals = [1, 2, 5, 10, 30, 60]
+const refreshSettings = ref<RefreshSettings | null>(null)
+const refreshSettingsBusy = ref(false)
+const refreshingCategory = ref(false)
+const refreshProgress = ref('')
 const autoRefreshETag = ref<string | null>(null)
 const autoRefreshFetching = ref(false)
 const AUTO_REFRESH_SILENT_WINDOW_MS = 15000
@@ -659,64 +647,35 @@ const refreshTodayStatsBatch = async () => {
   }
 }
 
-const autoRefreshIntervalLabel = (sec: number) => {
-  if (sec === 5) return t('admin.accounts.refreshInterval5s')
-  if (sec === 10) return t('admin.accounts.refreshInterval10s')
-  if (sec === 15) return t('admin.accounts.refreshInterval15s')
-  if (sec === 30) return t('admin.accounts.refreshInterval30s')
-  return `${sec}s`
-}
+const intervalLabel = (minutes: number) => minutes + (zh.value ? ' 分钟' : ' min')
 
-const loadSavedAutoRefresh = () => {
+async function loadRefreshSettings() {
+  if (refreshSettingsBusy.value) return
+  refreshSettingsBusy.value = true
   try {
-    const saved = localStorage.getItem(AUTO_REFRESH_STORAGE_KEY)
-    if (!saved) return
-    const parsed = JSON.parse(saved) as { enabled?: boolean; interval_seconds?: number }
-    autoRefreshEnabled.value = parsed.enabled === true
-    const interval = Number(parsed.interval_seconds)
-    if (autoRefreshIntervals.includes(interval as any)) {
-      autoRefreshIntervalSeconds.value = interval as any
-    }
-  } catch (e) {
-    console.error('Failed to load saved auto refresh settings:', e)
+    refreshSettings.value = await accountAudio.refreshSettings()
+  } catch {
+    appStore.showError(zh.value ? '读取自动刷新设置失败' : 'Could not read refresh settings')
+  } finally {
+    refreshSettingsBusy.value = false
   }
 }
 
-const saveAutoRefreshToStorage = () => {
+function toggleRefreshMenu() {
+  showAccountToolsDropdown.value = false
+  showAutoRefreshDropdown.value = !showAutoRefreshDropdown.value
+  if (showAutoRefreshDropdown.value) void loadRefreshSettings()
+}
+
+async function saveRefresh(enabled: boolean, minutes: number) {
+  if (refreshSettingsBusy.value) return
+  refreshSettingsBusy.value = true
   try {
-    localStorage.setItem(
-      AUTO_REFRESH_STORAGE_KEY,
-      JSON.stringify({
-        enabled: autoRefreshEnabled.value,
-        interval_seconds: autoRefreshIntervalSeconds.value
-      })
-    )
-  } catch (e) {
-    console.error('Failed to save auto refresh settings:', e)
-  }
-}
-
-if (typeof window !== 'undefined') {
-  loadSavedAutoRefresh()
-}
-
-const setAutoRefreshEnabled = (enabled: boolean) => {
-  autoRefreshEnabled.value = enabled
-  saveAutoRefreshToStorage()
-  if (enabled) {
-    autoRefreshCountdown.value = autoRefreshIntervalSeconds.value
-    resumeAutoRefresh()
-  } else {
-    pauseAutoRefresh()
-    autoRefreshCountdown.value = 0
-  }
-}
-
-const setAutoRefreshInterval = (seconds: (typeof autoRefreshIntervals)[number]) => {
-  autoRefreshIntervalSeconds.value = seconds
-  saveAutoRefreshToStorage()
-  if (autoRefreshEnabled.value) {
-    autoRefreshCountdown.value = seconds
+    refreshSettings.value = await accountAudio.saveRefreshSettings(enabled, minutes)
+  } catch {
+    appStore.showError(zh.value ? '保存自动刷新设置失败' : 'Could not save refresh settings')
+  } finally {
+    refreshSettingsBusy.value = false
   }
 }
 
@@ -790,7 +749,7 @@ function selectCategory(key: string) {
   void reload()
 }
 
-const overviewFilters = () => ({ privacy_mode: params.privacy_mode, search: params.search })
+const overviewFilters = () => ({ search: params.search })
 const canBatchTest = computed(() => !overviewReady.value ||
   Object.values(overview.value).some(row => row.testable && matchesCategory(row, params.status)))
 
@@ -819,6 +778,13 @@ async function refreshOverview(reconcile = false) {
       await load()
       return
     }
+    // The overview is cheap to poll. Fetch updated rows only when visible
+    // quota windows changed. List and card snapshot reads stay local.
+    if (!inAutoRefreshSilentWindow() && accounts.value.some(row =>
+      rows[row.id]?.quota_updated && rows[row.id].quota_updated !== row.extra?.codex_usage_updated_at)) {
+      await refreshAccountsIncrementally()
+      return
+    }
     if (changed) accounts.value = accounts.value.map(row => {
       const info = rows[row.id]
       return info && info.schedulable !== row.schedulable ? { ...row, schedulable: info.schedulable } : row
@@ -829,7 +795,8 @@ async function refreshOverview(reconcile = false) {
 }
 
 useIntervalFn(() => {
-  if (!document.hidden && !loading.value && !audioBatchRunning.value) void refreshOverview(true)
+  if (document.hidden || loading.value || audioBatchRunning.value || refreshingCategory.value) return
+  void refreshOverview(true)
 }, 10000)
 
 async function testOne(id: number, batch = false) {
@@ -891,18 +858,7 @@ async function runAudioBatch() {
     if (!audioController.signal.aborted) void refreshOverview(true)
   }
 }
-const filtered = computed(() => !!(params.search || params.status || params.privacy_mode))
-const sortOptions = computed(() => [
-  { key: 'name', label: t('admin.accounts.columns.name') },
-  { key: 'id', label: 'ID' },
-  { key: 'status', label: t('admin.accounts.columns.status') },
-  { key: 'schedulable', label: t('admin.accounts.columns.schedulable') },
-  { key: 'priority', label: t('admin.accounts.columns.priority') },
-  { key: 'last_used_at', label: t('admin.accounts.columns.lastUsed') },
-  { key: 'created_at', label: t('admin.accounts.columns.createdAt') },
-  { key: 'expires_at', label: t('admin.accounts.columns.expiresAt') }
-])
-
+const filtered = computed(() => !!(params.search || params.status))
 const resetAutoRefreshCache = () => {
   autoRefreshETag.value = null
 }
@@ -928,8 +884,7 @@ const reload = async () => {
 const saveAccountFilterValues = () => {
   try {
     localStorage.setItem(ACCOUNT_FILTER_STORAGE_KEY, JSON.stringify({
-      status: params.status,
-      privacy_mode: params.privacy_mode
+      status: params.status
     }))
   } catch {
     // Filtering must remain available when browser storage is unavailable.
@@ -961,7 +916,7 @@ const handlePageSizeChange = (size: number) => {
   baseHandlePageSizeChange(size)
 }
 
-const handleSort = (key: string, order: AccountSortOrder) => {
+const handleSort = (key: string, order: AccountSortOrder = accountSortChoices.find(([value]) => value === key)?.[3] ?? 'asc') => {
   try { localStorage.setItem(ACCOUNT_SORT_STORAGE_KEY, JSON.stringify({ key, order })) } catch { /* optional */ }
   sortState.sort_by = key
   sortState.sort_order = order
@@ -1024,7 +979,6 @@ const isAnyModalOpen = computed(() => {
 
 const enterAutoRefreshSilentWindow = () => {
   autoRefreshSilentUntil.value = Date.now() + AUTO_REFRESH_SILENT_WINDOW_MS
-  autoRefreshCountdown.value = autoRefreshIntervalSeconds.value
 }
 
 const inAutoRefreshSilentWindow = () => {
@@ -1097,7 +1051,7 @@ const refreshAccountsIncrementally = async () => {
       { etag: autoRefreshETag.value }
     )
 
-    if (query !== JSON.stringify([pagination.page, pagination.page_size, params])) return
+    if (loading.value || audioController.signal.aborted || query !== JSON.stringify([pagination.page, pagination.page_size, params])) return
     if (result.etag) {
       autoRefreshETag.value = result.etag
     }
@@ -1130,9 +1084,60 @@ watch(
   }
 )
 
+const refreshLabel = computed(() => {
+  if (refreshingCategory.value) return (zh.value ? '刷新中 ' : 'Checking ') + refreshProgress.value
+  if (params.search) return zh.value ? '刷新搜索结果' : 'Refresh matches'
+  const category = overviewCategories.find(([key]) => key === params.status) ?? overviewCategories[0]
+  return zh.value ? '刷新' + category[1] : 'Refresh ' + category[2]
+})
+
 const handleManualRefresh = async () => {
-  await load()
-  for (const row of accounts.value) queueBatchedUsage(row, { force: true })
+  if (loading.value || refreshingCategory.value) return
+  refreshingCategory.value = true
+  refreshProgress.value = ''
+  const category = params.status
+  try {
+    // Freeze membership before the first request can move a row to another tab.
+    const rows = await accountAudio.overview(overviewFilters())
+    const ids = Object.keys(rows).map(Number).filter(id => rows[id].refreshable && matchesCategory(rows[id], category))
+    if (!ids.length) {
+      appStore.showInfo(zh.value ? '当前没有可刷新额度的账号' : 'No matching accounts support quota checks')
+      return
+    }
+    let failed = 0
+    let unauthorized = 0
+    refreshProgress.value = '0/' + ids.length
+    for (let i = 0; i < ids.length; i += 6) {
+      if (audioController.signal.aborted) return
+      const batch = ids.slice(i, i + 6)
+      try {
+        const result = await adminAPI.accounts.getBatchUsage(batch, true)
+        for (const id of batch) {
+          const usage = result.usage?.[id]
+          if (usage?.error_code === 'unauthenticated') unauthorized++
+          else if (!usage || usage.error_code || result.errors?.[id]) failed++
+        }
+      } catch {
+        failed += batch.length
+      }
+      for (const id of batch) usageBatchCache.delete(id)
+      refreshProgress.value = (i + batch.length) + '/' + ids.length
+    }
+    if (audioController.signal.aborted) return
+    const message = zh.value
+      ? '已检查 ' + ids.length + ' 个账号，401 异常 ' + unauthorized + ' 个，查询失败 ' + failed + ' 个'
+      : 'Checked ' + ids.length + ' accounts, 401 errors ' + unauthorized + ', failed ' + failed
+    if (failed || unauthorized) appStore.showWarning(message)
+    else appStore.showSuccess(message)
+  } catch {
+    appStore.showError(zh.value ? '无法读取当前分类的账号' : 'Could not load matching accounts')
+  } finally {
+    if (!audioController.signal.aborted && !loading.value) {
+      await refreshOverview(true)
+      if (!audioController.signal.aborted && !loading.value) await load()
+    }
+    refreshingCategory.value = false
+  }
 }
 
 const closeAccountToolsDropdown = () => {
@@ -1181,36 +1186,7 @@ const openTLSFingerprintProfiles = () => {
 const syncPendingListChanges = async () => {
   hasPendingListSync.value = false
   await load()
-  // Keep behavior consistent with manual refresh.
-  for (const row of accounts.value) queueBatchedUsage(row, { force: true })
 }
-
-const { pause: pauseAutoRefresh, resume: resumeAutoRefresh } = useIntervalFn(
-  async () => {
-    if (!autoRefreshEnabled.value) return
-    if (document.hidden) return
-    if (loading.value || autoRefreshFetching.value) return
-    if (isAnyModalOpen.value) return
-    if (menu.show || showAccountToolsDropdown.value || showAutoRefreshDropdown.value) return
-    if (inAutoRefreshSilentWindow()) {
-      autoRefreshCountdown.value = Math.max(
-        0,
-        Math.ceil((autoRefreshSilentUntil.value - Date.now()) / 1000)
-      )
-      return
-    }
-
-    if (autoRefreshCountdown.value <= 0) {
-      autoRefreshCountdown.value = autoRefreshIntervalSeconds.value
-      await refreshAccountsIncrementally()
-      return
-    }
-
-    autoRefreshCountdown.value -= 1
-  },
-  1000,
-  { immediate: false }
-)
 
 function accountDisplayEmail(row: any): string {
   return row.extra?.email_address || row.extra?.email || row.credentials?.email || row.parent_email || ''
@@ -1465,11 +1441,9 @@ const handleBulkUpdated = () => {
   reload()
 }
 const handleDataImported = () => { showImportData.value = false; reload() }
-const ACCOUNT_PRIVACY_MODE_UNSET_QUERY_VALUE = '__unset__'
 const buildAccountQueryFilters = () => ({
   platform: params.platform || '',
   status: params.status || '',
-  privacy_mode: params.privacy_mode || '',
   search: params.search || '',
   sort_by: sortState.sort_by,
   sort_order: sortState.sort_order
@@ -1477,14 +1451,6 @@ const buildAccountQueryFilters = () => ({
 const accountMatchesCurrentFilters = (account: Account) => {
   const filters = buildAccountQueryFilters()
   if (filters.platform && account.platform !== filters.platform) return false
-  const privacyMode = typeof account.extra?.privacy_mode === 'string' ? account.extra.privacy_mode : ''
-  if (filters.privacy_mode) {
-    if (filters.privacy_mode === ACCOUNT_PRIVACY_MODE_UNSET_QUERY_VALUE) {
-      if (privacyMode.trim() !== '') return false
-    } else if (privacyMode !== filters.privacy_mode) {
-      return false
-    }
-  }
   const search = String(filters.search || '').trim().toLowerCase()
   if (search && !nameMatcher(search)(account.name, accountDisplayEmail(account))) return false
   return true
@@ -1763,12 +1729,7 @@ onMounted(async () => {
   window.addEventListener('resize', handleViewportResize)
   document.addEventListener('click', handleClickOutside)
 
-  if (autoRefreshEnabled.value) {
-    autoRefreshCountdown.value = autoRefreshIntervalSeconds.value
-    resumeAutoRefresh()
-  } else {
-    pauseAutoRefresh()
-  }
+  void loadRefreshSettings()
 })
 
 onUnmounted(() => {

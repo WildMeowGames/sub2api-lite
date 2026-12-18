@@ -169,8 +169,8 @@ type openAIQuotaAuthRecorder interface {
 	RecordOpenAIQuotaAuth(ctx context.Context, accountID int64, accessToken string, unauthorized bool) error
 }
 
-func (s *OpenAIQuotaService) recordQuotaAuth(ctx context.Context, id int64, token string, unauthorized bool) {
-	recorder, ok := s.accountRepo.(openAIQuotaAuthRecorder)
+func recordOpenAIAuthCheck(ctx context.Context, repo AccountRepository, id int64, token string, unauthorized bool) {
+	recorder, ok := repo.(openAIQuotaAuthRecorder)
 	if !ok || token == "" {
 		return
 	}
@@ -226,7 +226,7 @@ func (s *OpenAIQuotaService) queryUsage(ctx context.Context, accountID int64, in
 			}
 			status := resp.StatusCode
 			if status == http.StatusUnauthorized {
-				s.recordQuotaAuth(ctx, accountID, accessToken, true)
+				recordOpenAIAuthCheck(ctx, s.accountRepo, accountID, accessToken, true)
 			}
 			if isOpenAIAutoResetContext(ctx) {
 				slog.Warn("openai_quota_query_failed", "account_id", accountID, "status", status, "source", "auto_reset")
@@ -239,7 +239,7 @@ func (s *OpenAIQuotaService) queryUsage(ctx context.Context, accountID int64, in
 		break
 	}
 
-	s.recordQuotaAuth(ctx, accountID, accessToken, false)
+	recordOpenAIAuthCheck(ctx, s.accountRepo, accountID, accessToken, false)
 	payload.FetchedAt = time.Now().Unix()
 	if !includeCredits {
 		return &payload, nil
@@ -289,9 +289,15 @@ func (s *OpenAIQuotaService) CacheCreditsSnapshot(ctx context.Context, accountID
 	if usage == nil {
 		return infraerrors.New(http.StatusBadGateway, "OPENAI_QUOTA_EMPTY_USAGE", "openai quota query returned an empty result")
 	}
-	if err := s.accountRepo.UpdateExtra(ctx, accountID, map[string]any{
-		openaiQuotaCreditsKey: openAICreditsSnapshot{Credits: usage.Credits, FetchedAt: usage.FetchedAt},
-	}); err != nil {
+	updates := buildOpenAIAutoResetUsageUpdates(usage, time.Now())
+	if account, err := s.accountRepo.GetByID(ctx, accountID); err == nil && account != nil && account.IsShadow() {
+		updates = buildCodexSparkWindowExtraUpdates(usage, time.Now())
+	}
+	if !hasOpenAIQuotaObservation(updates) {
+		updates = make(map[string]any)
+	}
+	updates[openaiQuotaCreditsKey] = openAICreditsSnapshot{Credits: usage.Credits, FetchedAt: usage.FetchedAt}
+	if err := s.accountRepo.UpdateExtra(ctx, accountID, updates); err != nil {
 		return infraerrors.New(http.StatusInternalServerError, "OPENAI_QUOTA_CACHE_WRITE_FAILED", "failed to cache Codex credits").WithCause(err)
 	}
 	return nil
@@ -358,6 +364,9 @@ func (s *OpenAIQuotaService) queryResetCreditDetails(ctx context.Context, client
 		return nil
 	}
 	if !resp.IsSuccessState() {
+		if resp.StatusCode == http.StatusUnauthorized {
+			recordOpenAIAuthCheck(ctx, s.accountRepo, accountID, accessToken, true)
+		}
 		slog.Warn("openai_quota_reset_credit_details_failed", "account_id", accountID, "status", resp.StatusCode)
 		return nil
 	}
@@ -470,7 +479,7 @@ func (s *OpenAIQuotaService) resetCredit(ctx context.Context, accountID int64, c
 			}
 			status := resp.StatusCode
 			if status == http.StatusUnauthorized {
-				s.recordQuotaAuth(ctx, accountID, accessToken, true)
+				recordOpenAIAuthCheck(ctx, s.accountRepo, accountID, accessToken, true)
 			}
 			if targeted {
 				slog.Warn("openai_quota_targeted_reset_failed", "account_id", accountID, "status", status)
@@ -483,6 +492,7 @@ func (s *OpenAIQuotaService) resetCredit(ctx context.Context, accountID int64, c
 		break
 	}
 
+	recordOpenAIAuthCheck(ctx, s.accountRepo, accountID, accessToken, false)
 	slog.Info("openai_quota_reset_success",
 		"account_id", accountID,
 		"code", payload.Code,

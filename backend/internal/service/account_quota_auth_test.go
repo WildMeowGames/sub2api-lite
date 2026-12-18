@@ -23,6 +23,16 @@ func (r *quotaAuthRepo) RecordOpenAIQuotaAuth(_ context.Context, id int64, token
 	return nil
 }
 
+func (r *quotaAuthRepo) GetByIDs(_ context.Context, ids []int64) ([]*Account, error) {
+	var out []*Account
+	for _, id := range ids {
+		if a := r.accounts[id]; a != nil {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
 func TestLiteQuotaAuth(t *testing.T) {
 	ctx := context.Background()
 	stamp := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
@@ -77,5 +87,26 @@ func TestLiteQuotaAuth(t *testing.T) {
 	require.Equal(t, "active", u.Source)
 	require.Equal(t, 26.0, u.FiveHour.Utilization)
 	require.Equal(t, []bool{true, true, false}, repo.auth)
+	require.Zero(t, details.Load())
+
+	// Browsing an account with stale quota must never reach upstream.
+	account.Status, account.Schedulable, account.Extra = StatusActive, false, nil
+	usage, failures, err := svc.GetUsageBatch(ctx, []int64{100}, false)
+	require.NoError(t, err)
+	require.Empty(t, failures)
+	require.Equal(t, "passive", usage[100].Source)
+	require.Equal(t, int32(4), reads.Load())
+
+	// Paused and abnormal accounts are both eligible for a background check.
+	response.Store(http.StatusUnauthorized)
+	svc.refreshOneQuota(ctx, 100)
+	require.True(t, repo.auth[len(repo.auth)-1])
+	account.Status = StatusError
+	response.Store(http.StatusOK)
+	svc.refreshOneQuota(ctx, 100)
+	require.False(t, repo.auth[len(repo.auth)-1])
+	require.Contains(t, repo.extraUpdates[100], "codex_5h_used_percent")
+	require.False(t, account.Schedulable)
+	require.Equal(t, int32(6), reads.Load())
 	require.Zero(t, details.Load())
 }

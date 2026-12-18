@@ -1,40 +1,106 @@
 package repository
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	dbaccount "github.com/Wei-Shaw/sub2api/ent/account"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
 // Apply the category before counting, sorting and pagination. Bulk actions and
 // exports use the same path as the cards.
-func (r *accountRepository) accountOverviewQuery(ctx context.Context, platform, kind, status, search string, groupID int64, privacy string) (*dbent.AccountQuery, error) {
+func (r *accountRepository) accountOverviewQuery(ctx context.Context, platform, kind, status, search string, groupID int64, privacy string, params pagination.PaginationParams) (*dbent.AccountQuery, []int64, error) {
 	category := ""
 	if service.IsOverviewCategory(status) {
 		category, status = status, ""
 	}
 	q := r.accountListFilteredQuery(platform, kind, status, groupID, privacy)
 	if err := filterAccountNames(ctx, q, search); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if category != "" {
-		items, err := overviewRows(ctx, q)
-		if err != nil {
-			return nil, err
+	var sortOverview bool
+	switch params.SortBy {
+	case "remaining_5h", "remaining_7d", "reset_5h", "reset_7d", "quota_updated", "audio_checked_at", "disabled_at":
+		sortOverview = true
+	}
+	if category == "" && !sortOverview {
+		return q, nil, nil
+	}
+	items, err := overviewRows(ctx, q)
+	if err != nil {
+		return nil, nil, err
+	}
+	if params.SortBy == "audio_checked_at" || params.SortBy == "disabled_at" {
+		if _, err := r.addAudioInfo(ctx, items); err != nil {
+			return nil, nil, err
 		}
-		ids := make([]int64, 0, len(items))
-		for id, row := range items {
-			if row.Matches(category) {
-				ids = append(ids, id)
+	}
+	ids := make([]int64, 0, len(items))
+	for id, row := range items {
+		if row.Matches(category) {
+			ids = append(ids, id)
+		}
+	}
+	if sortOverview {
+		orderOverviewIDs(ids, items, params.SortBy, params.NormalizedSortOrder(pagination.SortOrderAsc) == pagination.SortOrderDesc)
+		return q, ids, nil
+	}
+	return q.Where(dbaccount.IDIn(ids...)), nil, nil
+}
+
+func orderOverviewIDs(ids []int64, items map[int64]service.AccountOverview, key string, descending bool) {
+	now := time.Now()
+	values := make(map[int64]float64, len(ids))
+	for _, id := range ids {
+		if value, ok := items[id].SortValue(key, now); ok {
+			values[id] = value
+		}
+	}
+	slices.SortFunc(ids, func(a, b int64) int {
+		x, xKnown := values[a]
+		y, yKnown := values[b]
+		switch {
+		case xKnown != yKnown:
+			if xKnown {
+				return -1
 			}
+			return 1
+		case x == y:
+			return cmp.Compare(a, b)
+		case descending:
+			return cmp.Compare(y, x)
+		default:
+			return cmp.Compare(x, y)
 		}
-		q.Where(dbaccount.IDIn(ids...))
+	})
+}
+
+// Only fetch full account records for the requested page, preserving the order
+// computed from all matching windows before pagination.
+func (r *accountRepository) overviewPage(ctx context.Context, q *dbent.AccountQuery, ids []int64, params pagination.PaginationParams) ([]service.Account, *pagination.PaginationResult, error) {
+	result := paginationResultFromTotal(int64(len(ids)), params)
+	start := params.Offset()
+	if start >= len(ids) {
+		return []service.Account{}, result, nil
 	}
-	return q, nil
+	page := ids[start:min(start+params.Limit(), len(ids))]
+	rows, err := q.Where(dbaccount.IDIn(page...)).All(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	order := make(map[int64]int, len(page))
+	for i, id := range page {
+		order[id] = i
+	}
+	slices.SortFunc(rows, func(a, b *dbent.Account) int { return cmp.Compare(order[a.ID], order[b.ID]) })
+	accounts, err := r.accountsToService(ctx, rows)
+	return accounts, result, err
 }
 
 func overviewRows(ctx context.Context, q *dbent.AccountQuery) (map[int64]service.AccountOverview, error) {
@@ -58,8 +124,15 @@ func (r *accountRepository) AccountOverview(ctx context.Context, kind, search, p
 		return nil, err
 	}
 	data, err := overviewRows(ctx, q)
-	if err != nil || len(data) == 0 {
-		return data, err
+	if err != nil {
+		return nil, err
+	}
+	return r.addAudioInfo(ctx, data)
+}
+
+func (r *accountRepository) addAudioInfo(ctx context.Context, data map[int64]service.AccountOverview) (map[int64]service.AccountOverview, error) {
+	if len(data) == 0 {
+		return data, nil
 	}
 	rows, err := r.sql.QueryContext(ctx, `SELECT id,audio_check,disabled_at,COALESCE(disable_reason,'') FROM accounts
  WHERE deleted_at IS NULL AND (audio_check IS NOT NULL OR NOT schedulable)`)

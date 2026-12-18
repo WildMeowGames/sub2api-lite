@@ -88,8 +88,8 @@ describe('personal account card', () => {
       five_hour: { utilization: 79.9, resets_at }, seven_day: { utilization: 80, resets_at }
     } as AccountUsageInfo })
     const fills = card.findAll('.quota-used')
-    expect(fills[0].classes()).toContain('bg-[#25a57b]')
-    expect(fills[1].classes()).toContain('bg-[#dc9935]')
+    expect(fills[0].classes()).toContain('bg-[#12b981]')
+    expect(fills[1].classes()).toContain('bg-[#f2a51b]')
     expect(card.find('.quota-recovery').exists()).toBe(false)
     await card.setProps({ usage: { five_hour: { utilization: 99.9, resets_at } } as AccountUsageInfo })
     expect(card.text()).toContain('99%')
@@ -110,8 +110,8 @@ describe('personal account card', () => {
       track.element.querySelector<HTMLElement>('.quota-recovery')?.style.width
     ])
     expect(widths()).toEqual([['100%', '50%'], ['73%', undefined]])
-    expect(card.get('.quota-used').classes()).toContain('bg-[#d8b4b4]')
-    expect(card.get('.quota-recovery').classes()).toContain('bg-[#98aa92]')
+    expect(card.get('.quota-used').classes()).toContain('bg-[#ee6464]')
+    expect(card.get('.quota-recovery').classes()).toContain('bg-[#29bb92]')
     expect(card.findAll('time').map(el => el.text())).toEqual(['2h 30m', '1d 18h'])
     expect(card.findAll('time').map(el => el.attributes('datetime'))).toEqual([five, seven])
     await card.setProps({ compact: true, now: now + 30 * 60_000 })

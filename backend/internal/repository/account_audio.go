@@ -139,8 +139,8 @@ func (r *accountRepository) SaveAudioResult(ctx context.Context, a *service.Acco
 		return false, err
 	}
 	authChanged := false
-	if result.HTTPStatus == http.StatusUnauthorized {
-		authChanged, err = recordOpenAIAuth(ctx, tx, a.ID, token, true)
+	if result.Verdict == service.AudioHealthy || result.Verdict == service.AudioDegraded || result.HTTPStatus == http.StatusUnauthorized {
+		authChanged, err = recordOpenAIAuth(ctx, tx, a.ID, token, result.HTTPStatus == http.StatusUnauthorized)
 		if err != nil {
 			return false, err
 		}

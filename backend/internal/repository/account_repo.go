@@ -1056,9 +1056,12 @@ func (r *accountRepository) accountListFilteredQuery(platform, accountType, stat
 }
 
 func (r *accountRepository) ListWithFilters(ctx context.Context, params pagination.PaginationParams, platform, accountType, status, search string, groupID int64, privacyMode string) ([]service.Account, *pagination.PaginationResult, error) {
-	q, err := r.accountOverviewQuery(ctx, platform, accountType, status, search, groupID, privacyMode)
+	q, rankedIDs, err := r.accountOverviewQuery(ctx, platform, accountType, status, search, groupID, privacyMode, params)
 	if err != nil {
 		return nil, nil, err
+	}
+	if rankedIDs != nil {
+		return r.overviewPage(ctx, q, rankedIDs, params)
 	}
 	// Clone before Count so interceptor-appended predicates (SoftDeleteMixin's
 	// deleted_at IS NULL) don't accumulate on the shared builder and pollute the
@@ -1089,7 +1092,7 @@ func (r *accountRepository) ListWithFilters(ctx context.Context, params paginati
 }
 
 func (r *accountRepository) ListAllWithFilters(ctx context.Context, platform, accountType, status, search string, groupID int64, privacyMode string) ([]service.Account, error) {
-	q, err := r.accountOverviewQuery(ctx, platform, accountType, status, search, groupID, privacyMode)
+	q, _, err := r.accountOverviewQuery(ctx, platform, accountType, status, search, groupID, privacyMode, pagination.PaginationParams{})
 	if err != nil {
 		return nil, err
 	}
@@ -1156,8 +1159,11 @@ func accountListOrder(params pagination.PaginationParams) []func(*entsql.Selecto
 		field = dbaccount.FieldPriority
 		defaultOrder = false
 	case "last_used_at":
-		field = dbaccount.FieldLastUsedAt
-		defaultOrder = false
+		options := []entsql.OrderTermOption{entsql.OrderNullsLast()}
+		if sortOrder == pagination.SortOrderDesc {
+			options = append(options, entsql.OrderDesc())
+		}
+		return []func(*entsql.Selector){dbaccount.ByLastUsedAt(options...), dbent.Asc(dbaccount.FieldID)}
 	case "expires_at":
 		field = dbaccount.FieldExpiresAt
 		defaultOrder = false

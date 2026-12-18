@@ -31,17 +31,17 @@
         <span class="w-5 shrink-0 font-medium text-gray-500 dark:text-gray-400">{{ meter.label }}</span>
         <span class="quota-track relative h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-dark-700" aria-hidden="true">
           <span v-if="meter.used != null" class="quota-used block h-full rounded-full"
-            :class="meter.used >= 100 ? 'bg-[#d8b4b4] dark:bg-[#765859]' : meter.used >= 80 ? 'bg-[#dc9935] dark:bg-[#d9a252]' : 'bg-[#25a57b] dark:bg-[#52b993]'"
+            :class="meter.used >= 100 ? 'bg-[#ee6464] dark:bg-[#e75c64]' : meter.used >= 80 ? 'bg-[#f2a51b] dark:bg-[#f5b239]' : 'bg-[#12b981] dark:bg-[#2dd49a]'"
             :style="{ width: percentWidth(meter.used) }"></span>
-          <span v-if="meter.recovery != null" class="quota-recovery absolute inset-y-0 left-0 rounded-full bg-[#98aa92] dark:bg-[#859b7e]"
+          <span v-if="meter.recovery != null" class="quota-recovery absolute inset-y-0 left-0 rounded-full bg-[#29bb92] dark:bg-[#30c99c]"
             :style="{ width: percentWidth(meter.recovery) }"></span>
         </span>
         <span class="w-9 shrink-0 text-right text-xs font-medium"
-          :class="{ 'text-[#99676b] dark:text-[#c9a1a4]': meter.used != null && meter.used >= 100 }">
+          :class="{ 'text-[#c43b43] dark:text-[#ff8585]': meter.used != null && meter.used >= 100 }">
           <span class="sr-only">{{ zh ? '已用' : 'Used ' }}</span>{{ meter.used == null ? '—' : Math.floor(meter.used) + '%' }}
         </span>
         <span v-if="!compact && account.type !== 'apikey'" class="w-14 shrink-0 whitespace-nowrap pl-0.5"
-          :class="meter.recovery != null ? 'font-medium text-[#62765c] dark:text-[#a8bba0]' : 'text-gray-500 dark:text-gray-400'">
+          :class="meter.recovery != null ? 'font-medium text-[#078467] dark:text-[#4ed9ac]' : 'text-gray-500 dark:text-gray-400'">
           <span v-if="meter.reset && meter.reset.end > now" class="sr-only">{{ zh ? '距重置' : 'Resets in ' }}</span>
           <time v-if="meter.reset" :datetime="meter.reset.at">{{ formatTimeLeft(meter.reset.end - now) }}</time>
           <span v-else>—</span>
