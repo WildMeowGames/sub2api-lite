@@ -45,7 +45,9 @@
             >可能变化区间　{{ stamp(data.prior) }} 正常 → {{ stamp(data.detected) }} 降智</strong
           >
           <strong v-else>{{ stamp(data.detected) }} 首次观察到降智，缺少先前的正常检测</strong>
-          <p class="mt-1 text-xs">通过音频测试判断是否接受音频输入。检出后暂停属于后续处理。</p>
+          <p class="mt-1 text-xs">
+            通过音频测试判断是否接受音频输入。<template v-if="data.verdict === 'degraded'">检出后暂停属于后续处理。</template>
+          </p>
         </div>
         <div>
           <p class="mb-2 text-xs text-gray-500">
@@ -164,7 +166,7 @@
               : tab === 1
                 ? '开始和完成分别计时。悬停并发值可查看各并发持续时间。'
                 : '每分钟取最后一次读数。'
-          }}{{ data.id ? ' 浅黄色为可能变化区间。较长空档仅展示两端的负载和额度。' : '' }}
+          }}{{ data.prior ? ' 高亮显示两次检测之间的记录。较长空档仅展示两端的负载和额度。' : '' }}
         </p>
       </template>
     </section>
@@ -315,7 +317,7 @@ const levels = (m: Minute) =>
 function phase(at: string) {
   const r = data.value
   return r?.prior && Date.parse(at) > Date.parse(r.prior) && Date.parse(at) <= Date.parse(r.detected)
-    ? 'bg-amber-50 dark:bg-amber-950/40'
+    ? r.verdict === 'healthy' ? 'bg-emerald-50 dark:bg-emerald-950/40' : 'bg-amber-50 dark:bg-amber-950/40'
     : ''
 }
 let pending: AbortController | undefined

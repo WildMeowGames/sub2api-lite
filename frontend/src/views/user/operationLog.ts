@@ -68,7 +68,7 @@ export const fieldLabels: Record<string, string> = {
   payment_state: '付款状态', page_amount: '页面金额', paid_at: '支付时间', payment_fee: '手续费',
   shop: '商家', merchant_order: '商家订单号', transaction_no: '交易号', account_name: '账号名称',
   email: '邮箱', service_ref: '服务流水号', unit_label: '库存标识',
-  observed_at: '结果发生时间', elapsed_ms: '预留至核对 (ms)', billing: '扣费状态', delivery_result: '实际交付', review_id: '核对编号',
+  observed_at: '结果发生时间', elapsed_ms: '核对用时 (ms)', billing: '扣费状态', delivery_result: '实际交付', review_id: '核对编号',
   previous_review: '上次核对编号', previous_delivery: '上次交付状态',
   checkout_id: '结算记录编号',
   origin: '任务来源', budget_ms: '单次处理时限 (ms)', error_type: '异常类型', error_code: '错误码',

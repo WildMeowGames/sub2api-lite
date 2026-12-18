@@ -31,12 +31,12 @@
         查看七日样本 · 净成本 {{ money(r.weekCost, r.currency) }} ÷ {{ r.healthy }} 个明确正常账号
       </summary>
       <div class="mt-3 max-h-80 overflow-auto">
-        <table>
+        <table class="w-full whitespace-nowrap text-left tabular-nums">
           <thead><tr><th>账号 / 批次</th><th>启用满七天</th><th>判定</th><th>依据 / 观察时间</th>
             <th>购入及分摊</th><th>接码</th><th>净成本</th></tr></thead>
           <tbody>
             <tr v-for="s in r.week" :key="s.id">
-              <td><button v-if="s.owner" @click="$emit('review', s.owner)">{{ s.owner.name }}</button>
+              <td><button v-if="s.owner" class="text-primary-600 hover:underline" @click="$emit('review', s.owner)">{{ s.owner.name }}</button>
                 <span v-else>#{{ s.id }}</span> ·
                 <RouterLink class="text-primary-600" :to="{ query: { view: 'orders', order: s.unit.order_id } }">
                   批次 #{{ s.unit.order_id }}
@@ -45,7 +45,7 @@
               <td>{{ dateTime(s.evidence?.as_of) }}</td>
               <td>{{ verdict[s.verdict] }}</td>
               <td>{{ evidence[s.evidence?.result ?? ''] ?? '无有效记录' }}
-                <small v-if="s.evidence?.observed_at">{{ dateTime(s.evidence.observed_at) }}</small>
+                <small v-if="s.evidence?.observed_at" class="mt-1 block text-xs text-gray-500">{{ dateTime(s.evidence.observed_at) }}</small>
               </td>
               <td>{{ money(s.paid, r.currency) }}</td><td>{{ money(s.service, r.currency) }}</td>
               <td>{{ money(s.cost, r.currency) }}</td>
@@ -86,3 +86,17 @@ watch(() => props.books, async (_, __, onCleanup) => {
 }, { immediate: true })
 const rows = computed(() => merchantQuality(props.books, props.search, live.value))
 </script>
+
+<style scoped>
+th, td {
+  padding: 10px 12px;
+  border-bottom: 1px solid rgb(148 163 184 / 0.18);
+}
+th {
+  color: #64748b;
+  font-weight: 500;
+}
+th:nth-last-child(-n+3), td:nth-last-child(-n+3) {
+  text-align: right;
+}
+</style>
