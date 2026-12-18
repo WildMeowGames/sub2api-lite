@@ -22,6 +22,15 @@ func (r *accountRepository) AddActivity(ctx context.Context, a service.LiteActiv
 	return err
 }
 
+// The same event can be delivered by an older tab and again after a reload.
+// This insert never invokes a purchase or authorization command.
+func (r *personalRepository) AddClientActivity(ctx context.Context, event string, a service.LiteActivity) error {
+	_, err := r.db.ExecContext(ctx, `INSERT INTO lite_activity(trace_id,scope,step,outcome,reason,account_id,order_id,job_id,info,browser_event)
+          VALUES($1,$2,$3,$4,$5,nullif($6::bigint,0),nullif($7::bigint,0),nullif($8::bigint,0),$9::jsonb,$10::uuid)
+          ON CONFLICT(browser_event) DO NOTHING`, append(activityArgs(a), event)...)
+	return err
+}
+
 // Keyset pagination keeps the original microseconds and the signed ID so
 // concurrent writes do not shift older pages, even for simultaneous events.
 func (r *personalRepository) ListActivity(ctx context.Context, q service.LiteActivityFilter) (json.RawMessage, error) {

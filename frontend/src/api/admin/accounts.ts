@@ -4,6 +4,7 @@
  */
 
 import { apiClient } from '../client'
+import { observeRequestFailure } from '../clientObservations'
 import type { OpenAIReferralRefreshResult, OpenAIReferralSendResult } from '@/types/openaiReferrals'
 import type {
   Account,
@@ -143,12 +144,23 @@ export interface AuthorizationTrace {
   account?: number
 }
 
-function traceConfig(trace?: AuthorizationTrace) {
-  if (!trace) return undefined
+function authRequest<T>(endpoint: string, data: unknown, trace?: AuthorizationTrace) {
+  if (!trace) return apiClient.post<T>(endpoint, data)
   const headers: Record<string, string> = { 'X-Lite-Trace': trace.id }
   if (trace.job) headers['X-Lite-Job'] = String(trace.job)
   if (trace.account) headers['X-Lite-Account'] = String(trace.account)
-  return { headers }
+  const started = performance.now()
+  return apiClient.post<T>(endpoint, data, { headers }).catch(error => {
+    const action = endpoint.endsWith('/generate-auth-url') ? 'authorization_url' :
+      endpoint.endsWith('/exchange-code') ? 'exchange_identity' :
+      endpoint.endsWith('/refresh-token') ? 'verify_renewal' :
+      endpoint.endsWith('/apply-oauth-credentials') ? 'apply_identity' : 'create_account'
+    observeRequestFailure({
+      trace: trace.id, job: trace.job, account: trace.account, action,
+      duration_ms: Math.round(performance.now() - started)
+    }, error)
+    throw error
+  })
 }
 
 /**
@@ -157,7 +169,7 @@ function traceConfig(trace?: AuthorizationTrace) {
  * @returns Created account
  */
 export async function create(accountData: CreateAccountRequest, trace?: AuthorizationTrace): Promise<Account> {
-  const { data } = await apiClient.post<Account>('/admin/accounts', accountData, traceConfig(trace))
+  const { data } = await authRequest<Account>('/admin/accounts', accountData, trace)
   return data
 }
 
@@ -314,10 +326,10 @@ export async function applyOAuthCredentials(
   },
   trace?: AuthorizationTrace
 ): Promise<Account> {
-  const { data } = await apiClient.post<Account>(
+  const { data } = await authRequest<Account>(
     `/admin/accounts/${id}/apply-oauth-credentials`,
     payload,
-    traceConfig(trace)
+    trace
   )
   return data
 }
@@ -442,7 +454,7 @@ export async function generateAuthUrl(
   config: { proxy_id?: number },
   trace?: AuthorizationTrace
 ): Promise<{ auth_url: string; session_id: string }> {
-  const { data } = await apiClient.post<{ auth_url: string; session_id: string }>(endpoint, config, traceConfig(trace))
+  const { data } = await authRequest<{ auth_url: string; session_id: string }>(endpoint, config, trace)
   return data
 }
 
@@ -457,7 +469,7 @@ export async function exchangeCode(
   exchangeData: { session_id: string; code: string; state?: string; proxy_id?: number },
   trace?: AuthorizationTrace
 ): Promise<Record<string, unknown>> {
-  const { data } = await apiClient.post<Record<string, unknown>>(endpoint, exchangeData, traceConfig(trace))
+  const { data } = await authRequest<Record<string, unknown>>(endpoint, exchangeData, trace)
   return data
 }
 
@@ -780,7 +792,7 @@ export async function refreshOpenAIToken(
   if (clientId) {
     payload.client_id = clientId
   }
-  const { data } = await apiClient.post<Record<string, unknown>>(endpoint, payload, traceConfig(trace))
+  const { data } = await authRequest<Record<string, unknown>>(endpoint, payload, trace)
   return data
 }
 

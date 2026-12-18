@@ -38,13 +38,20 @@ export interface ReceiptFields {
   paid_at: string
 }
 
+export class ReceiptError extends Error {
+  constructor(readonly reason: string, message: string) {
+    super(message)
+  }
+}
+
 // Parse only explicitly labelled order metadata in the browser. Never persist
 // the clipboard, an entire success page, customer details or delivered goods.
-export function readReceipt(text: string): Partial<ReceiptFields> {
-  if (text.length > 32000) throw new Error('请只复制一笔订单的付款摘要')
+export function readReceipt(text: string, recognized?: Set<string>): Partial<ReceiptFields> {
+  if (text.length > 32000) throw new ReceiptError('receipt_too_long', '请只复制一笔订单的付款摘要')
   const fields: Partial<ReceiptFields> = {}
   const add = <K extends keyof ReceiptFields>(key: K, value: ReceiptFields[K]) => {
-    if (fields[key] && fields[key] !== value) throw new Error('发现不同的订单信息，请每次只粘贴一笔订单')
+    recognized?.add(key)
+    if (fields[key] && fields[key] !== value) throw new ReceiptError('ambiguous_receipt', '发现不同的订单信息，请每次只粘贴一笔订单')
     fields[key] = value
   }
   // Merchants show both pending and paid orders in the same detail view.
@@ -65,7 +72,7 @@ export function readReceipt(text: string): Partial<ReceiptFields> {
       // Still reject a second order after the delivery. Do not extract any
       // values from that section or mix them into the first order.
       if (lines.slice(i + 1).some(s => /^(?:商家订单号|商户订单号|订单号|订单编号)(?:[\s:：]|$)/.test(s)))
-        throw new Error('发现不同的订单信息，请每次只粘贴一笔订单')
+        throw new ReceiptError('ambiguous_receipt', '发现不同的订单信息，请每次只粘贴一笔订单')
       break
     }
     const pair =
@@ -111,10 +118,10 @@ export function readReceipt(text: string): Partial<ReceiptFields> {
       if (/^(已退款|订单已退款|订单已全额退款|退款成功)$/.test(value)) add('payment_state', 'refunded')
     }
   }
-  if (!fields.merchant_order && !fields.transaction_no) throw new Error('未识别到订单号或交易号，请手动填写')
+  if (!fields.merchant_order && !fields.transaction_no) throw new ReceiptError('receipt_no_reference', '未识别到订单号或交易号，请手动填写')
   if (successTime && !fields.payment_state) add('payment_state', 'paid')
   if (reportedActual && Number(reportedActual) > 0 && fields.payment_state === 'paid') add('amount', reportedActual)
   if (fields.quantity && fields.delivered && Number(fields.delivered) > Number(fields.quantity))
-    throw new Error('交付数量大于购买数量，请核对当前订单')
+    throw new ReceiptError('receipt_delivery_overflow', '交付数量大于购买数量，请核对当前订单')
   return fields
 }

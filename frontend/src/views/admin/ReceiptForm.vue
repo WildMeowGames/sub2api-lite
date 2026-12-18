@@ -94,7 +94,8 @@
 import { computed, reactive, ref, watch } from 'vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { bookAPI, dateTime, minor, money, names, paymentFee, type DeliveryCheck, type Order, type Receipt } from '@/api/purchaseBook'
-import { deliveryLabel, localTime, paymentLabels, readReceipt, type ReceiptFields } from './receipt'
+import { observeClient } from '@/api/clientObservations'
+import { ReceiptError, deliveryLabel, localTime, paymentLabels, readReceipt, type ReceiptFields } from './receipt'
 const props = defineProps<{ order: Order; history: Receipt[]; checks?: Record<number, DeliveryCheck> }>()
 const emit = defineEmits<{ close: []; saved: [id: number] }>()
 const latest = props.history[0]
@@ -133,17 +134,27 @@ function close() {
 }
 function paste(event: ClipboardEvent) {
   error.value = parsed.value = ''
+  const recognized = new Set<string>()
+  const text = event.clipboardData?.getData('text/plain') || ''
+  let reason = 'parsed'
+  submitted.value = true
+  confirmed.value = false
   try {
-    const fields = readReceipt(event.clipboardData?.getData('text/plain') || '')
+    const fields = readReceipt(text, recognized)
     if (form.merchant_order && fields.merchant_order && form.merchant_order !== fields.merchant_order)
-      throw new Error('商家单号不一致，请核对当前批次')
+      throw new ReceiptError('receipt_wrong_order', '商家单号不一致，请核对当前批次')
     if (form.transaction_no && fields.transaction_no && form.transaction_no !== fields.transaction_no)
-      throw new Error('付款交易号不一致，请核对原单')
-    confirmed.value = false
+      throw new ReceiptError('receipt_wrong_transaction', '付款交易号不一致，请核对原单')
     Object.assign(form, fields)
     parsed.value = '已识别 ' + Object.keys(fields).length + ' 项，请核对。粘贴的原文不会上传。'
   } catch (e) {
+    reason = e instanceof ReceiptError ? e.reason : 'receipt_invalid'
     error.value = (e as Error).message
+  } finally {
+    observeClient({
+      trace: request, action: 'receipt_parse', order: order.id, reason, version: 1,
+      lines: text.slice(0, 32000).split(/\r\n?|\n/).length, fields: [...recognized]
+    })
   }
 }
 async function save() {

@@ -31,6 +31,12 @@ export const labels: Record<string, string> = {
   job_state: '授权状态', claim_job: '领取授权任务', save_job: '保存授权结果', hold_state: '权益占用',
   phone_review: '接码扣费与交付核对', owner: '本人核对', manual_review: '人工核对', no_delivery: '未收到交付', rejected: '服务方拒绝', unexpected: '其他异常',
   delivery_check: '核对收货', applied: '已核对入库', superseded: '已被新回执替代', withdrawn: '已撤回确认',
+  browser: '浏览器', browser_request: '浏览器未收到结果', receipt_parse: '识别回执摘要',
+  parsed: '已识别，待本人核对', ambiguous_receipt: '同一摘要包含不同订单信息', receipt_no_reference: '未识别到订单号或交易号',
+  receipt_too_long: '摘要过长', receipt_delivery_overflow: '交付超过成交数量', receipt_invalid: '回执识别异常',
+  receipt_wrong_order: '商家单号不匹配', receipt_wrong_transaction: '付款交易号不匹配',
+  browser_timeout: '浏览器等待超时', browser_offline: '浏览器离线', browser_network: '未收到响应，需核对服务端结果',
+  invalid_fields: '表单校验失败',
   authorization_url: '生成授权链接', exchange_identity: '核对授权回调', apply_identity: '更新账号身份',
   create_account: '添加账号', verify_renewal: '验证续期信息', manual_renewal: '手动续期', import_identity: '导入身份',
   verify_quota: '复查额度', verify_identity: '复核账号状态', load_identity: '读取账号身份', renew_identity: '后台续期',
@@ -57,6 +63,8 @@ export const labels: Record<string, string> = {
   'openai-phone-verification': '接码报价'
 }
 export const fieldLabels: Record<string, string> = {
+  action: '相关操作', parser_version: '识别版本', lines: '摘要行数', recognized: '识别到的字段',
+  payment_state: '付款状态', page_amount: '页面金额', paid_at: '支付时间', payment_fee: '手续费',
   shop: '商家', merchant_order: '商家订单号', transaction_no: '交易号', account_name: '账号名称',
   email: '邮箱', service_ref: '服务流水号', unit_label: '库存标识',
   observed_at: '结果发生时间', elapsed_ms: '预留至核对 (ms)', billing: '扣费状态', delivery_result: '实际交付', review_id: '核对编号',
@@ -79,6 +87,8 @@ export function displayValue(key: string, value: string | number | string[], ste
   if (key === 'observed_at') return new Date(String(value)).toLocaleString('sv-SE')
   if (key === 'delivery_result') return phoneDelivery[String(value) as keyof typeof phoneDelivery] || String(value)
   if (key === 'billing') return ({ used: '已扣费', released: '未扣费', uncertain: '扣费待核对' } as Record<string, string>)[String(value)] || String(value)
+  if (key === 'action') return labels[String(value)] || String(value)
+  if (key === 'recognized' && Array.isArray(value)) return value.map(v => v === 'amount' ? '实付' : fieldLabels[v] || v).join('、')
   if (Array.isArray(value)) return value.map(v => labels[v] || v).join('、')
   if (!['source', 'before', 'after', 'method', 'origin'].includes(key)) return String(value)
   return labels[value] || String(value)
@@ -87,6 +97,7 @@ export function displayValue(key: string, value: string | number | string[], ste
 export function summary(event: OperationEntry) {
   const v = event.info
   const parts: string[] = []
+  if (v.action) parts.push(displayValue('action', v.action))
   if (v.source) parts.push(displayValue('source', v.source))
   if (v.item) parts.push(String(v.item))
   if (v.after) {

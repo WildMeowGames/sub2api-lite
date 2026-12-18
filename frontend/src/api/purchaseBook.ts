@@ -1,4 +1,5 @@
 import { apiClient } from './client'
+import { observeRequestFailure } from './clientObservations'
 import type { ProcurementOffer, ProcurementProduct } from './workspace'
 
 export type Product = 'account' | 'phone' | 'fee'
@@ -255,7 +256,18 @@ export const bookAPI = {
     return (await apiClient.get<Books>('/procurement/books')).data
   },
   async save(action: string, data: Record<string, unknown>, request = crypto.randomUUID()) {
-    return (await apiClient.post<{ id: number }>('/procurement/actions/' + action, { data, request })).data.id
+    const started = performance.now()
+    try {
+      return (await apiClient.post<{ id: number }>('/procurement/actions/' + action, { data, request })).data.id
+    } catch (error) {
+      const id = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined
+      observeRequestFailure({
+        trace: request, action, order: id(data.order_id), job: id(data.job_id),
+        account: id(data.account_id), hold: id(data.hold_id),
+        duration_ms: Math.round(performance.now() - started)
+      }, error)
+      throw error
+    }
   },
   async upload(id: number, file: File) {
     await apiClient.post('/procurement/vouchers/' + id, file, { headers: { 'Content-Type': file.type } })

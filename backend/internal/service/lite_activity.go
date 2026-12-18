@@ -19,6 +19,12 @@ import (
 // Only explicit diagnostic fields may reach this journal. Never pass a request,
 // response, raw exception, profile, user-entered label or credential.
 type LiteActivityInfo struct {
+	ObservedAt    string   `json:"observed_at,omitempty"`
+	Action        string   `json:"action,omitempty"`
+	ParserVersion int      `json:"parser_version,omitempty"`
+	Lines         int      `json:"lines,omitempty"`
+	Recognized    []string `json:"recognized,omitempty"`
+
 	FailureAt string   `json:"failure_at,omitempty"`
 	ErrorType string   `json:"error_type,omitempty"`
 	ErrorCode string   `json:"error_code,omitempty"`
@@ -60,6 +66,9 @@ type LiteActivityFilter struct {
 	Scope, Trace, Outcome               string
 	AccountID, OrderID, JobID, BeforeID int64
 	From, To, Before                    *time.Time
+}
+type ClientActivityWriter interface {
+	AddClientActivity(context.Context, string, LiteActivity) error
 }
 type LiteActivityReader interface {
 	ListActivity(context.Context, LiteActivityFilter) (json.RawMessage, error)

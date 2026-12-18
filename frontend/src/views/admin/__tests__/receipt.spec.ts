@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { observeClient } from '@/api/clientObservations'
 import { readReceipt, orderPhase } from '../receipt'
 import { bookAPI, type Order } from '@/api/purchaseBook'
 import ReceiptForm from '../ReceiptForm.vue'
 import BookAction from '../BookAction.vue'
+vi.mock('@/api/clientObservations', () => ({ observeClient: vi.fn() }))
 vi.mock('@/api/client', () => ({ apiClient: {} }))
 vi.mock('@/components/common/BaseDialog.vue', () => ({ default: { template: '<div><slot/></div>' } }))
 const order = {
@@ -229,5 +231,17 @@ describe('付款后回执', () => {
       service_ref: 'TEST-REF', delivery_result: 'missing'
     }), expect.any(String))
     save.mockRestore()
+  })
+  it('同时复制两笔订单会留下识别失败原因，诊断不包含粘贴内容', async () => {
+    vi.mocked(observeClient).mockClear()
+    const w = mount(ReceiptForm, { props: { order, history: [] } })
+    await w.get('[aria-label="粘贴订单摘要"]').trigger('paste', {
+      clipboardData: { getData: () => text + '\n订单号：test_0002' }
+    })
+    expect(w.get('[role=alert]').text()).toContain('只粘贴一笔')
+    expect(observeClient).toHaveBeenCalledWith(expect.objectContaining({
+      reason: 'ambiguous_receipt', lines: 13, order: 3, fields: expect.arrayContaining(['merchant_order', 'amount'])
+    }))
+    expect(JSON.stringify(vi.mocked(observeClient).mock.calls)).not.toMatch(/secret-content|private-data|123456|test_0001/)
   })
 })
