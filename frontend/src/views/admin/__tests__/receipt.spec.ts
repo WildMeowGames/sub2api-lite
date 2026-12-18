@@ -232,6 +232,27 @@ describe('付款后回执', () => {
     }), expect.any(String))
     save.mockRestore()
   })
+  it('任务结束后补记迟到交付，锁定原扣费流水，不再提交消耗操作', async () => {
+    const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(11)
+    const w = mount(BookAction, { props: {
+      edit: { action: 'review_phone', job: { id: 3, status: 'done' }, hold: { id: 11, unit_id: 20, state: 'used' } } as any,
+      books: { orders: [], receipts: [], phone_reviews: [
+        { id: 13, hold_id: 11, billing: 'used', service_ref: 'TEST-REF', reason: 'timeout', delivery: 'missing' }
+      ] } as any
+    } })
+    expect(w.text()).toContain('库存和费用不变')
+    expect(w.get('input[maxlength="128"]').attributes('readonly')).toBeDefined()
+    expect(w.get('option[value="unknown"]').attributes('disabled')).toBeDefined()
+    await w.findAll('select')[0].setValue('received')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(save).toHaveBeenCalledOnce()
+    expect(save).toHaveBeenCalledWith('review_phone', expect.objectContaining({
+      job_id: 3, hold_id: 11, previous_review: 13, review_reason: 'manual_review',
+      service_ref: 'TEST-REF', delivery_result: 'received'
+    }), expect.any(String))
+    save.mockRestore()
+  })
   it('同时复制两笔订单会留下识别失败原因，诊断不包含粘贴内容', async () => {
     vi.mocked(observeClient).mockClear()
     const w = mount(ReceiptForm, { props: { order, history: [] } })

@@ -368,6 +368,8 @@
                         {{ h.state === 'reserved' ? '待核对' : '补充核对' }}
                       </button>
                     </template>
+                    <button v-else-if="h.state === 'used' && (pendingDelivery(h) || !reviewsByHold.get(h.id)?.[0].service_ref)"
+                      @click="edit = { action: 'review_phone', job: j, hold: h }">补记交付</button>
                     <details v-if="reviewsByHold.get(h.id)?.length" class="mt-1 text-xs text-gray-500">
                       <summary class="cursor-pointer">{{ phoneDelivery[reviewsByHold.get(h.id)![0].delivery] }} · {{ reviewsByHold.get(h.id)?.length }} 次核对</summary>
                       <p v-for="r in reviewsByHold.get(h.id)" :key="r.id" class="mt-1">
@@ -494,6 +496,7 @@ import {
   type Books,
   type Cash,
   type Edit,
+  type Hold,
   type Job,
   type Order,
   type Owner
@@ -536,7 +539,7 @@ const filters = computed(
       ({
         orders: ['pending', 'review', 'paid', 'partial', 'delivered', 'refunded', 'cancelled'],
         stock: ['ready', 'reserved', 'used', 'pending', 'expired', 'void'],
-        jobs: ['waiting', 'uncertain', 'failed', 'paused', 'renew', 'checking', 'verify', 'done', 'skipped']
+        jobs: ['waiting', 'uncertain', 'phone_pending', 'failed', 'paused', 'renew', 'checking', 'verify', 'done', 'skipped']
       }) as Record<string, string[]>
     )[props.section] || []
 )
@@ -555,6 +558,7 @@ function byId<T>(rows: T[], key: (row: T) => number) {
   return groups
 }
 const reviewsByHold = computed(() => byId(books.value?.phone_reviews ?? [], r => r.hold_id))
+const pendingDelivery = (h: Hold) => h.state === 'used' && reviewsByHold.value.get(h.id)?.[0].delivery !== 'received'
 const receiptsByOrder = computed(() => byId(books.value?.receipts ?? [], (r) => r.order_id))
 const holdsByJob = computed(() => byId(books.value?.holds ?? [], (h) => h.job_id))
 const receipts = (id: number) => receiptsByOrder.value.get(id) || []
@@ -605,13 +609,14 @@ const jobs = computed(
       (j) =>
         (!status.value ||
           j.status === status.value ||
+          (status.value === 'phone_pending' && holds(j.id).some(pendingDelivery)) ||
           (status.value === 'uncertain' && holds(j.id).some((h) => h.state === 'uncertain'))) &&
         match.value(
           j.proposed_name,
           owner(j.account_id)?.name || '',
           unit(j.unit_id)?.label || '',
           String(j.id),
-          ...holds(j.id).map((h) => String(h.unit_id))
+          ...holds(j.id).flatMap((h) => [String(h.unit_id), reviewsByHold.value.get(h.id)?.[0].service_ref || ''])
         )
     ) || []
 )

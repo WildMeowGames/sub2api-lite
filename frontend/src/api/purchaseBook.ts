@@ -196,6 +196,8 @@ export const names: Record<string, string> = {
   release_phone: '确认未扣费并释放',
   uncertain_phone: '标记扣费待核对',
   spent_phone: '确认已消耗',
+  review_phone: '补记交付结果',
+  phone_pending: '已扣费待交付核对',
   uncertain: '扣费待核对',
   released: '已释放',
   cancelled: '已取消',

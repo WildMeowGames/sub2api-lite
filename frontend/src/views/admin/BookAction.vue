@@ -217,17 +217,21 @@
             ? '已确认扣费？记录后将计入本次任务成本。'
             : action === 'release_phone'
               ? '已确认未扣费？释放后这份权益可供其他任务使用。'
-              : '结果未知期间保留占用，跳过或完成任务后仍需核对。'
+              : action === 'review_phone'
+                ? '已扣费。本次只补记交付情况，保留原记录，库存和费用不变。'
+                : '结果未知期间保留占用，跳过或完成任务后仍需核对。'
         }}
       </p>
       <template v-if="edit.hold">
         <label>实际交付<select v-model="deliveryResult" class="input">
-          <option v-for="(value, key) in phoneDelivery" :key="key" :value="key">{{ value }}</option>
+          <option v-for="(value, key) in phoneDelivery" :key="key" :value="key"
+            :disabled="action === 'review_phone' && (lastReview?.delivery === 'received' ? key !== 'received' : key === 'unknown' && lastReview?.delivery !== 'unknown')">{{ value }}</option>
         </select></label>
         <label>核对原因<select v-model="reviewReason" class="input">
           <option v-for="(value, key) in phoneReason" :key="key" :value="key">{{ value }}</option>
         </select></label>
-        <label>单次服务流水号（选填）<input v-model.trim="serviceRef" class="input" maxlength="128" placeholder="服务方流水号，非验证码" /></label>
+        <label>单次服务流水号（选填）<input v-model.trim="serviceRef" class="input" maxlength="128"
+          :readonly="action === 'review_phone' && !!lastReview?.service_ref" placeholder="服务方流水号，非验证码" /></label>
         <label>结果发生时间<input v-model="observedAt" type="datetime-local" step="1" class="input" /></label>
         <p v-if="action === 'spent_phone' && ['missing', 'expired'].includes(deliveryResult)"
           class="col-span-2 text-xs text-amber-600">将登记已扣费，交付异常单独保留，便于向服务方核对。</p>
@@ -283,7 +287,7 @@
       </p>
       <div class="col-span-2 mt-2 flex justify-end gap-2">
         <button type="button" :disabled="saving" class="btn btn-secondary" @click="close">返回</button>
-        <button class="btn btn-primary" :disabled="saving || draftBlocked || !!quoteIssue">
+        <button class="btn btn-primary" :disabled="saving || draftBlocked || !!quoteIssue || unchangedReview">
           {{ saving ? '保存中…' : action === 'order' ? '保存采购单' : names[action] }}
         </button>
       </div>
@@ -307,8 +311,10 @@ const phone = ref<number | ''>('')
 const lastReview = props.books?.phone_reviews?.find(r => r.hold_id === props.edit.hold?.id)
 const serviceRef = ref(lastReview?.service_ref || '')
 const observedAt = ref('')
-const reviewReason = ref(lastReview?.reason ?? 'manual_review')
+const reviewReason = ref(action === 'review_phone' ? 'manual_review' : lastReview?.reason ?? 'manual_review')
 const deliveryResult = ref(lastReview?.delivery ?? 'unknown')
+const unchangedReview = computed(() => action === 'review_phone' && deliveryResult.value === lastReview?.delivery &&
+  serviceRef.value === (lastReview?.service_ref || '') && reviewReason.value === lastReview?.reason)
 const acceptChanges = ref(false)
 const check = receipt ? props.books?.delivery_checks?.[receipt.id] : undefined
 const confirmDelivery = ref(check?.state === 'waiting')
@@ -416,7 +422,7 @@ function close() {
   if (!saving.value) emit('close')
 }
 async function submit() {
-  if (saving.value || draftBlocked.value || quoteIssue.value) return
+  if (saving.value || draftBlocked.value || quoteIssue.value || unchangedReview.value) return
   problem.value = ''
   saving.value = true
   try {

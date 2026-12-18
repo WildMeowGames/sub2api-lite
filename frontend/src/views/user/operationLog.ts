@@ -68,6 +68,7 @@ export const fieldLabels: Record<string, string> = {
   shop: '商家', merchant_order: '商家订单号', transaction_no: '交易号', account_name: '账号名称',
   email: '邮箱', service_ref: '服务流水号', unit_label: '库存标识',
   observed_at: '结果发生时间', elapsed_ms: '预留至核对 (ms)', billing: '扣费状态', delivery_result: '实际交付', review_id: '核对编号',
+  previous_review: '上次核对编号', previous_delivery: '上次交付状态',
   origin: '任务来源', budget_ms: '单次处理时限 (ms)', error_type: '异常类型', error_code: '错误码',
   failure_at: '报错位置', returned: '已返回字段', missing: '缺少字段', expected_delivered: '提交前已入库',
   offset: '报价起始位置', quoted_total: '整单应付（分）', quoted_fee: '报价手续费（元）', method: '支付方式', duration_ms: '耗时 (ms)', http_status: 'HTTP 状态', source: '来源', item: '商品编号', attempt: '尝试次数',
@@ -85,7 +86,7 @@ export function displayValue(key: string, value: string | number | string[], ste
     if (step === 'receipt_state' && value === 'paid') return '已支付'
   }
   if (key === 'observed_at') return new Date(String(value)).toLocaleString('sv-SE')
-  if (key === 'delivery_result') return phoneDelivery[String(value) as keyof typeof phoneDelivery] || String(value)
+  if (key === 'delivery_result' || key === 'previous_delivery') return phoneDelivery[String(value) as keyof typeof phoneDelivery] || String(value)
   if (key === 'billing') return ({ used: '已扣费', released: '未扣费', uncertain: '扣费待核对' } as Record<string, string>)[String(value)] || String(value)
   if (key === 'action') return labels[String(value)] || String(value)
   if (key === 'recognized' && Array.isArray(value)) return value.map(v => v === 'amount' ? '实付' : fieldLabels[v] || v).join('、')
