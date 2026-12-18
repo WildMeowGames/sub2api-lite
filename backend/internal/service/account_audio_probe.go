@@ -235,6 +235,10 @@ func (s *AccountTestService) CheckAudio(ctx context.Context, id int64, scan *Aud
 	}
 	result.CheckedAt = time.Now().UTC()
 	result.Automatic = scan != nil
+	result.Model, result.Version = AudioModel, 1
+	if scan != nil {
+		result.IntervalMinutes = scan.IntervalMinutes
+	}
 	saved, err := repo.SaveAudioResult(ctx, a, result, scan, token)
 	if err != nil {
 		return AudioResult{}, err

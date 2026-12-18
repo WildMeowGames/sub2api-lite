@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -53,7 +54,7 @@ func (r *accountRepository) ClaimAudioScan(ctx context.Context) (scan service.Au
     COALESCE(last_scan_at,date_trunc('minute',enabled_at)) + make_interval(mins=>interval_minutes)
   RETURNING last_scan_at,revision,enabled_at,interval_minutes
  )
- SELECT t.last_scan_at,t.revision,a.id,u.account_id IS NOT NULL
+ SELECT t.last_scan_at,t.revision,t.interval_minutes,a.id,u.account_id IS NOT NULL
  FROM tick t JOIN accounts a ON a.deleted_at IS NULL AND a.platform='openai' AND a.type IN ('oauth','setup-token')
  LEFT JOIN LATERAL (
   SELECT DISTINCT account_id FROM usage_logs
@@ -73,7 +74,7 @@ func (r *accountRepository) ClaimAudioScan(ctx context.Context) (scan service.Au
 	for rows.Next() {
 		var id int64
 		var recent bool
-		if err = rows.Scan(&scan.At, &scan.Revision, &id, &recent); err != nil {
+		if err = rows.Scan(&scan.At, &scan.Revision, &scan.IntervalMinutes, &id, &recent); err != nil {
 			return scan, err
 		}
 		if recent {
@@ -122,6 +123,11 @@ func (r *accountRepository) SaveAudioResult(ctx context.Context, a *service.Acco
 			return false, err
 		}
 	}
+	// Discard late probe results after a credential change.
+	if token == "" {
+		token = a.GetOpenAIAccessToken()
+	}
+	fingerprint := sha256.Sum256([]byte(token))
 	pause := scan != nil && result.Verdict == service.AudioDegraded && result.Reason == "audio_unsupported"
 	res, err := tx.ExecContext(ctx, `UPDATE accounts SET audio_check=$2::jsonb,
  schedulable=CASE WHEN $3 THEN false ELSE schedulable END,
@@ -129,8 +135,9 @@ func (r *accountRepository) SaveAudioResult(ctx context.Context, a *service.Acco
  WHERE id=$1 AND deleted_at IS NULL AND platform='openai'
  AND COALESCE(credentials->>'chatgpt_account_id','')=$4
  AND (NOT $5 OR (status='active' AND schedulable))
+ AND sha256(convert_to(COALESCE(credentials->>'access_token',''),'UTF8'))=$7
  AND (audio_check IS NULL OR (audio_check->>'checked_at')::timestamptz < $6)`,
-		a.ID, string(raw), pause, a.GetCredential("chatgpt_account_id"), scan != nil, result.CheckedAt)
+		a.ID, string(raw), pause, a.GetCredential("chatgpt_account_id"), scan != nil, result.CheckedAt, fingerprint[:])
 	if err != nil {
 		return false, err
 	}

@@ -20,11 +20,14 @@ type AudioSettings struct {
 }
 
 type AudioResult struct {
-	CheckedAt  time.Time `json:"checked_at"`
-	Verdict    string    `json:"verdict"`
-	Reason     string    `json:"reason"`
-	HTTPStatus int       `json:"http_status,omitempty"`
-	Automatic  bool      `json:"automatic"`
+	CheckedAt       time.Time `json:"checked_at"`
+	Verdict         string    `json:"verdict"`
+	Reason          string    `json:"reason"`
+	HTTPStatus      int       `json:"http_status,omitempty"`
+	Automatic       bool      `json:"automatic"`
+	Model           string    `json:"model,omitempty"`
+	Version         int       `json:"version,omitempty"`
+	IntervalMinutes int       `json:"interval_minutes,omitempty"`
 }
 
 type AccountOverview struct {
@@ -143,10 +146,11 @@ func (o AccountOverview) SortValue(key string, now time.Time) (float64, bool) {
 }
 
 type AudioScan struct {
-	At         time.Time
-	Revision   int64
-	IDs        []int64
-	Candidates []int64
+	At              time.Time
+	Revision        int64
+	IntervalMinutes int
+	IDs             []int64
+	Candidates      []int64
 }
 
 type AccountAudioRepository interface {
