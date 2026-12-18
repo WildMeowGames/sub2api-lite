@@ -1615,6 +1615,10 @@ func (h *AccountHandler) ApplyOAuthCredentials(c *gin.Context) {
 		return
 	}
 
+	if !service.SameLiteIdentity(existing, req.Credentials) {
+		response.BadRequest(c, "授权身份与原账号不符，请核对后重试")
+		return
+	}
 	// Re-auth only returns authentication fields. Preserve account configuration
 	// stored alongside them (for example model_mapping), while allowing the new
 	// OAuth values to replace their existing counterparts.
@@ -1668,7 +1672,10 @@ func (h *AccountHandler) ApplyOAuthCredentials(c *gin.Context) {
 		}
 	}
 
-	if cleared, clearErr := h.adminService.ClearAccountError(ctx, accountID); clearErr != nil {
+	// Keep a 401 blocked until a fresh authenticated quota response verifies the new token.
+	if existing.IsOpenAIOAuth() && strings.HasPrefix(existing.ErrorMessage, "HTTP 401") {
+		// The durable renewal worker verifies it without changing a manual pause.
+	} else if cleared, clearErr := h.adminService.ClearAccountError(ctx, accountID); clearErr != nil {
 		slog.Warn("apply_oauth_credentials.clear_error_failed",
 			"account_id", accountID,
 			"err", clearErr,

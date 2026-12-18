@@ -134,8 +134,9 @@ func (r *accountRepository) addAudioInfo(ctx context.Context, data map[int64]ser
 	if len(data) == 0 {
 		return data, nil
 	}
-	rows, err := r.sql.QueryContext(ctx, `SELECT id,audio_check,disabled_at,COALESCE(disable_reason,'') FROM accounts
- WHERE deleted_at IS NULL AND (audio_check IS NOT NULL OR NOT schedulable)`)
+	rows, err := r.sql.QueryContext(ctx, `SELECT id,audio_check,disabled_at,COALESCE(disable_reason,''),
+    coalesce((SELECT nullif(after_value,'ok') FROM lite_account_events WHERE account_id=a.id AND kind='quota_query' ORDER BY id DESC LIMIT 1),'')
+    FROM accounts a WHERE deleted_at IS NULL`)
 	if err != nil {
 		return nil, err
 	}
@@ -144,8 +145,8 @@ func (r *accountRepository) addAudioInfo(ctx context.Context, data map[int64]ser
 		var id int64
 		var raw []byte
 		var at *time.Time
-		var reason string
-		if err = rows.Scan(&id, &raw, &at, &reason); err != nil {
+		var reason, quotaError string
+		if err = rows.Scan(&id, &raw, &at, &reason, &quotaError); err != nil {
 			return nil, err
 		}
 		entry, ok := data[id]
@@ -157,6 +158,7 @@ func (r *accountRepository) addAudioInfo(ctx context.Context, data map[int64]ser
 				return nil, err
 			}
 		}
+		entry.QuotaError = quotaError
 		entry.DisabledAt = at
 		entry.DisableReason = reason
 		data[id] = entry

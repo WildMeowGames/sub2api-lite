@@ -37,6 +37,7 @@ type AccountOverview struct {
 	SevenFull     bool         `json:"seven_full"`
 	Schedulable   bool         `json:"schedulable"`
 	Refreshable   bool         `json:"refreshable"`
+	QuotaError    string       `json:"quota_error,omitempty"`
 	QuotaUpdated  string       `json:"quota_updated,omitempty"`
 	Testable      bool         `json:"testable"`
 	Audio         *AudioResult `json:"audio,omitempty"`
