@@ -84,10 +84,7 @@
           :key="key"
           class="rounded-md px-3 py-1.5 text-xs"
           :class="filter === key ? 'bg-primary-600 text-white' : 'bg-gray-100 dark:bg-dark-700'"
-          @click="
-            filter = String(key)
-            focus = ''
-          "
+          @click="selectCategory(String(key))"
         >
           {{ label }} {{ count(String(key)) }}
         </button>
@@ -219,6 +216,11 @@ const simultaneous = computed(() => {
   }
   return m
 })
+function selectCategory(key:string) {
+  filter.value=key
+  focus.value=''
+  limit.value=100
+}
 function group(r: Row) {
   switch (dimension.value) {
     case '账号':
