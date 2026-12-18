@@ -62,18 +62,57 @@ describe('personal account card', () => {
     expect(card.find('.quota-actions').exists()).toBe(true)
   })
 
-  it('shows both reset times next to their windows only in full mode', async () => {
+  it('stacks usage over the time left in each window in both card modes', async () => {
     const card = mountCard()
     const five = '2026-12-17T14:30:00Z'
-    const seven = '2026-12-24T10:00:00Z'
-    await card.setProps({ usage: {
+    const seven = '2026-12-19T06:00:00Z'
+    const now = Date.parse('2026-12-17T12:00:00Z')
+    await card.setProps({ now, usage: {
       five_hour: { utilization: 32, resets_at: five }, seven_day: { utilization: 73, resets_at: seven }
     } as AccountUsageInfo })
+    const widths = () => card.findAll('.quota-fill').map(fill => (fill.element as HTMLElement).style.width)
+    expect(widths()).toEqual(['32%', '50%', '73%', '25%'])
+    expect(card.findAll('time').map(el => el.text())).toEqual(['2小时30分', '1天18小时'])
     expect(card.findAll('time').map(el => el.attributes('datetime'))).toEqual([five, seven])
-    expect(card.text()).toContain('重置')
-    await card.setProps({ compact: true })
-    expect(card.find('time').exists()).toBe(false)
-    expect(card.find('[title*="重置时间"]').exists()).toBe(true)
+    await card.setProps({ compact: true, now: now + 30 * 60_000 })
+    expect(widths().slice(0, 3)).toEqual(['32%', '40%', '73%'])
+    expect(card.findAll('time').map(el => el.text())).toEqual(['2小时0分', '1天17小时'])
+    expect(card.findAll('[title*="重置时间"]').map(el => el.attributes('title'))).toEqual([
+      expect.stringContaining(five), expect.stringContaining(seven)
+    ])
+    await card.get('.quota-remaining').trigger('click')
+    expect(card.emitted('details')).toHaveLength(1)
+  })
+
+  it('counts down to zero without changing the last usage reading or inventing a reset time', async () => {
+    const card = mountCard()
+    const at = '2026-12-17T13:00:00Z'
+    const end = Date.parse(at)
+    await card.setProps({ now: end - 2 * 60_000, usage: {
+      five_hour: { utilization: 100, resets_at: at }, seven_day: { utilization: 0, resets_at: 'invalid' }
+    } as AccountUsageInfo })
+    expect(card.findAll('.quota-remaining')).toHaveLength(1)
+    expect(card.get('time').text()).toBe('2分钟')
+    await card.setProps({ now: end - 15_000 })
+    expect(card.get('time').text()).toBe('<1分钟')
+    await card.setProps({ now: end + 15_000 })
+    expect(card.get('time').text()).toBe('待更新')
+    expect(card.get('.quota-remaining').attributes('style')).toContain('width: 0%')
+    expect(card.text()).toContain('100%')
+  })
+
+  it('keeps time independent from unknown usage and clamps both fills to the track', async () => {
+    const card = mountCard()
+    const now = Date.parse('2026-12-17T12:00:00Z')
+    await card.setProps({ now, usage: {
+      five_hour: { utilization_unknown: true, resets_at: '2026-12-17T17:10:00Z' },
+      seven_day: { utilization: 101, resets_at: null }
+    } as AccountUsageInfo })
+    expect(card.findAll('.quota-fill')).toHaveLength(2)
+    expect(card.get('.quota-remaining').attributes('style')).toContain('width: 100%')
+    expect(card.get('.quota-high').attributes('style')).toContain('width: 100%')
+    expect(card.get('time').text()).toBe('5小时10分')
+    expect(card.text()).toContain('101%')
   })
 
   it('keeps manual sampling available without data and omits OAuth actions for keys', async () => {

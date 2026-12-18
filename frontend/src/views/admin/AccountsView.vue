@@ -150,7 +150,7 @@
             {{ zh ? '全选本页' : 'Select page' }}
           </label>
           <span>{{ zh ? '共 ' + pagination.total + ' 个账号' : pagination.total + ' accounts' }}</span>
-          <span class="hidden sm:inline">{{ zh ? '进度条为已用额度' : 'Bars show quota used' }}</span>
+          <span class="hidden sm:inline">{{ zh ? '上层为已用额度，下层为重置倒计时' : 'Upper bar shows quota used, lower bar shows time until reset' }}</span>
           <label class="ml-auto flex cursor-pointer items-center gap-1.5">
             <input v-model="compactCards" type="checkbox" class="h-4 w-4 rounded accent-primary-600" data-testid="compact-cards" />
             {{ zh ? '简洁模式' : 'Compact mode' }}
@@ -395,21 +395,23 @@ const accountToolsDropdownStyle = computed(() => ({
 // Account filter settings
 const ACCOUNT_FILTER_STORAGE_KEY = 'account-filter-values'
 type AccountFilterValues = {
-  platform: string
+  type: string
   status: string
+  privacy_mode: string
 }
 const loadInitialAccountFilterValues = (): AccountFilterValues => {
-  const fallback: AccountFilterValues = { platform: '', status: '' }
+  const fallback: AccountFilterValues = { type: '', status: '', privacy_mode: '' }
   try {
     const raw = localStorage.getItem(ACCOUNT_FILTER_STORAGE_KEY)
     if (!raw) return fallback
     const parsed: unknown = JSON.parse(raw)
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return fallback
     const values = parsed as Record<string, unknown>
+    const option = (value: unknown, allowed: string[]) => typeof value === 'string' && allowed.includes(value) ? value : ''
     return {
-      platform: '',
-      status: typeof values.status === 'string' && ['active', 'inactive', 'error', 'rate_limited', 'temp_unschedulable', 'unschedulable'].includes(values.status)
-        ? values.status : ''
+      type: option(values.type, ['oauth', 'apikey']),
+      status: option(values.status, ['active', 'inactive', 'error', 'rate_limited', 'temp_unschedulable', 'unschedulable']),
+      privacy_mode: option(values.privacy_mode, ['__unset__', 'training_on', 'training_off', 'training_pending', 'training_set_cf_blocked', 'training_set_failed'])
     }
   } catch {
     return fallback
@@ -721,8 +723,7 @@ const {
   fetchFn: adminAPI.accounts.list,
   initialParams: {
     ...loadInitialAccountFilterValues(),
-    type: '',
-    privacy_mode: '',
+    platform: '',
     search: '',
     lite: '1',
     sort_by: sortState.sort_by,
@@ -804,8 +805,9 @@ const reload = async () => {
 const saveAccountFilterValues = () => {
   try {
     localStorage.setItem(ACCOUNT_FILTER_STORAGE_KEY, JSON.stringify({
-      platform: params.platform,
-      status: params.status
+      type: params.type,
+      status: params.status,
+      privacy_mode: params.privacy_mode
     }))
   } catch {
     // Filtering must remain available when browser storage is unavailable.

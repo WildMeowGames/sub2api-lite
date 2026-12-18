@@ -4,6 +4,7 @@ import { defineComponent } from 'vue'
 
 import AccountsView from '../AccountsView.vue'
 import AccountCard from '@/components/account/AccountCard.vue'
+import AccountTableFilters from '@/components/admin/account/AccountTableFilters.vue'
 
 const {
   listAccounts,
@@ -185,6 +186,25 @@ describe('Lite account cards', () => {
     expect(reopened.getComponent(AccountCard).props('compact')).toBe(true)
     await reopened.get('[data-testid="compact-cards"]').setValue(false)
     expect(reopened.find('.quota-actions').exists()).toBe(true)
+  })
+
+  it('restores filter preferences without saving searches or selecting accounts on reopen', async () => {
+    const view = mountView()
+    await flushPromises()
+    const filters = { type: 'oauth', status: 'active', privacy_mode: 'training_on' }
+    const controls = view.getComponent(AccountTableFilters)
+    controls.vm.$emit('update:filters', filters)
+    controls.vm.$emit('change')
+    controls.vm.$emit('update:searchQuery', 'one-time query')
+    await vi.advanceTimersByTimeAsync(310)
+    await view.getComponent(AccountCard).get('input').setValue(true)
+    expect(view.getComponent(AccountCard).props('selected')).toBe(true)
+    expect(JSON.parse(localStorage.getItem('account-filter-values')!)).toEqual(filters)
+    view.unmount()
+    const reopened = mountView()
+    await flushPromises()
+    expect(listAccounts.mock.lastCall?.[2]).toMatchObject({ ...filters, search: '' })
+    expect(reopened.getComponent(AccountCard).props('selected')).toBe(false)
   })
 
   it('opens details without duplicating the quota windows or buttons', async () => {

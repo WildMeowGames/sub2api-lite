@@ -27,17 +27,28 @@
       </span>
     </div>
     <button class="flex min-h-9 flex-col justify-center gap-1 rounded text-left text-[11px] leading-4 tabular-nums" @click="emit('details')">
-      <span v-for="meter in meters" :key="meter.label" class="flex w-full items-center gap-2" :title="meter.hint">
-        <span class="w-7 shrink-0 text-gray-500 dark:text-gray-400">{{ meter.label }}</span>
-        <span class="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700">
-          <span v-if="meter.used != null" class="block h-full rounded-full" :class="meter.used >= 90 ? 'bg-rose-500' : meter.used >= 75 ? 'bg-amber-500' : 'bg-primary-500'"
-            :style="{ width: Math.min(100, Math.max(0, meter.used)) + '%' }"></span>
+      <span v-for="meter in meters" :key="meter.label" class="flex w-full items-center gap-1.5" :title="meter.hint">
+        <span class="w-5 shrink-0 font-medium text-gray-500 dark:text-gray-400">{{ meter.label }}</span>
+        <span class="flex min-w-0 flex-1 flex-col gap-0.5" aria-hidden="true">
+          <span class="quota-track h-1.5">
+            <span v-if="meter.used != null" class="quota-fill"
+              :class="meter.used >= 90 ? 'quota-high' : meter.used >= 75 ? 'quota-warn' : 'quota-normal'"
+              :style="{ width: percentWidth(meter.used) }"></span>
+          </span>
+          <span v-if="meter.reset" class="quota-track h-1">
+            <span class="quota-fill quota-remaining" :class="{ 'min-w-0.5': meter.reset.end > now }"
+              :style="{ width: percentWidth(100 * (meter.reset.end - now) / meter.reset.duration) }"></span>
+          </span>
         </span>
-        <span class="w-9 text-right font-medium" :class="meter.used == null ? 'text-gray-400' : ''">{{ meter.used == null ? '—' : Math.round(meter.used) + '%' }}</span>
-        <time v-if="!compact && meter.resetAt" :datetime="meter.resetAt"
-          class="shrink-0 whitespace-nowrap text-[10px] text-gray-500 dark:text-gray-400">
-          {{ meter.resetText }} {{ zh ? '重置' : 'reset' }}
-        </time>
+        <span class="w-8 shrink-0 text-right font-medium" :class="{ 'text-gray-400': meter.used == null }">
+          <span class="sr-only">{{ zh ? '已用' : 'Used ' }}</span>{{ meter.used == null ? '—' : Math.round(meter.used) + '%' }}
+        </span>
+        <span v-if="account.type !== 'apikey'" class="flex w-[76px] shrink-0 items-center gap-1 whitespace-nowrap text-slate-600 dark:text-slate-300">
+          <Icon name="clock" size="xs" aria-hidden="true" class="text-[#667d9a] dark:text-[#93aac6]" />
+          <span v-if="meter.reset && meter.reset.end > now" class="sr-only">{{ zh ? '距重置' : 'Resets in ' }}</span>
+          <time v-if="meter.reset" :datetime="meter.reset.at">{{ formatTimeLeft(meter.reset.end - now) }}</time>
+          <span v-else>—</span>
+        </span>
       </span>
       <span v-if="!meters.length" class="text-xs text-gray-500 dark:text-gray-400">{{ usageText }}</span>
     </button>
@@ -53,9 +64,9 @@
         </div>
         <OpenAIQuotaResetCell :account="account" @account-updated="emit('updated', $event)" @reset="emit('query')">
           <template #pre-actions>
-            <button type="button" data-testid="query-usage" class="inline-flex items-center gap-1 text-primary-600 hover:bg-primary-50 dark:text-primary-400 dark:hover:bg-primary-900/30"
+            <button type="button" data-testid="query-usage" class="inline-flex items-center gap-0.5 text-primary-600 hover:bg-primary-50 dark:text-primary-400 dark:hover:bg-primary-900/30"
               :disabled="usageLoading" @click="emit('query')">
-              <Icon name="refresh" class="h-3 w-3" :class="{ 'animate-spin': usageLoading }" />
+              <Icon name="refresh" class="!h-2.5 !w-2.5" :stroke-width="2" :class="{ 'animate-spin': usageLoading }" />
               {{ t('admin.accounts.usageWindow.activeQuery') }}
             </button>
           </template>
@@ -130,18 +141,35 @@ const status = computed(() => {
   if (!a.schedulable) return { text: zh.value ? '已暂停' : 'Paused', color: 'text-gray-500 dark:text-gray-400' }
   return { text: t('admin.accounts.status.active'), color: 'text-emerald-600 dark:text-emerald-400' }
 })
+const hourMs = 60 * 60 * 1000
+const percentWidth = (value: number) => Math.min(100, Math.max(0, value)) + '%'
+
+function formatTimeLeft(ms: number) {
+  if (ms <= 0) return zh.value ? '待更新' : 'Due'
+  if (ms < 60_000) return zh.value ? '<1分钟' : '<1m'
+  const hours = Math.floor(ms / hourMs)
+  const minutes = Math.floor(ms / 60_000) % 60
+  if (hours >= 24) {
+    const days = Math.floor(hours / 24)
+    return zh.value ? `${days}天${hours % 24}小时` : `${days}d ${hours % 24}h`
+  }
+  if (hours > 0) return zh.value ? `${hours}小时${minutes}分` : `${hours}h ${minutes}m`
+  return zh.value ? `${minutes}分钟` : `${minutes}m`
+}
+
 const meters = computed(() => {
   const a = props.account
-  const items: Array<{ label: string; used: number | null; hint: string; resetAt?: string; resetText?: string }> = []
-  const addWindow = (label: string, value?: UsageProgress | null) => {
+  const items: Array<{ label: string; used: number | null; hint: string; reset?: { at: string; end: number; duration: number } }> = []
+  const addWindow = (label: string, duration: number, value?: UsageProgress | null) => {
     if (!value) return
     const used = value.utilization_unknown ? null : value.utilization
-    const resetAt = value.resets_at && Number.isFinite(Date.parse(value.resets_at)) ? value.resets_at : undefined
-    const hint = resetAt ? (zh.value ? '重置时间 ' : 'Resets ') + formatDateTime(resetAt) : ''
-    const resetText = resetAt ? formatDateTime(resetAt, {
-      month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
-    }) : ''
-    items.push({ label, used, hint, resetAt, resetText })
+    const at = value.resets_at
+    const end = at ? Date.parse(at) : NaN
+    const reset = at && Number.isFinite(end) ? { at, end, duration } : undefined
+    const hint = reset
+      ? (zh.value ? '上层显示已用额度，下层显示剩余时间\n重置时间 ' : 'Upper bar shows quota used, lower bar shows time left.\nResets ') + formatDateTime(reset.at)
+      : ''
+    items.push({ label, used, hint, reset })
   }
   const addQuota = (label: string, used?: number | null, limit?: number | null) => {
     if (!limit || limit <= 0) return
@@ -152,8 +180,8 @@ const meters = computed(() => {
     addQuota(zh.value ? '周' : '7d', a.quota_weekly_used, a.quota_weekly_limit)
     addQuota(zh.value ? '总' : 'All', a.quota_used, a.quota_limit)
   } else {
-    addWindow('5h', props.usage?.five_hour)
-    addWindow('7d', props.usage?.seven_day)
+    addWindow('5h', 5 * hourMs, props.usage?.five_hour)
+    addWindow('7d', 7 * 24 * hourMs, props.usage?.seven_day)
   }
   return items
 })
@@ -168,6 +196,24 @@ const usageText = computed(() => {
 </script>
 
 <style scoped>
+.quota-track {
+  @apply overflow-hidden rounded-full bg-slate-100 dark:bg-dark-700;
+}
+.quota-fill {
+  @apply block h-full rounded-full;
+}
+.quota-normal {
+  @apply bg-[#57877f] dark:bg-[#72a098];
+}
+.quota-warn {
+  @apply bg-[#b38955] dark:bg-[#c1a06c];
+}
+.quota-high {
+  @apply bg-[#b16b6b] dark:bg-[#c68787];
+}
+.quota-remaining {
+  @apply bg-[#798fa9] dark:bg-[#879eb9];
+}
 .card-action {
   @apply inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md px-1 text-xs text-gray-500 hover:bg-gray-100 hover:text-primary-600 dark:text-gray-400 dark:hover:bg-dark-700;
 }
