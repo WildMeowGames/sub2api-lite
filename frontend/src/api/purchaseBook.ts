@@ -158,6 +158,12 @@ export interface CheckoutAttempt {
   resolved_at: string | null
 }
 export interface Books {
+  source_history?: Record<number, { degraded_at?: string; removed_at?: string; upstream_at?: string }>
+  phone_attribution?: Record<number, {
+    target_unit: number | null
+    charged_at: string
+    reason: 'task' | 'time' | 'no_owner' | 'no_source' | 'currency'
+  }>
   purchase_sets?: Record<number, number>
   checkouts?: Record<number, CheckoutAttempt>
   quotes?: Record<number, StoredQuote>

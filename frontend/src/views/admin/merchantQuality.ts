@@ -15,25 +15,36 @@ function group<T, K>(values: T[], by: (v: T) => K) {
   return map
 }
 
-// One consumed entitlement belongs to one source. Prefer the original task
-// when its owner still matches. Manual consumption uses the source at use time.
-function phoneCosts(b: Books, units: Stock[]) {
-  const result = new Map<number, number>()
-  const byAccount = group(units.filter(s => s.account_id && s.used_at).sort((a, b) => at(a) - at(b) || a.id - b.id), s => s.account_id)
-  const tasks = new Map(b.jobs.map(j => [j.id, j.unit_id]))
-  const bound = new Map(b.holds.filter(h => h.state === 'used').map(h => [h.unit_id, tasks.get(h.job_id)]))
-  for (const phone of b.stock) {
-    if (phone.product !== 'phone' || !phone.used_at || !phone.account_id) continue
-    const sources = byAccount.get(phone.account_id)
-    if (!sources?.length) continue
-    const target = sources.find(s => s.id === bound.get(phone.id))
-      ?? [...sources].reverse().find(s => at(s) <= at(phone)) ?? sources[0]
-    if (target.currency === phone.currency) result.set(target.id, (result.get(target.id) ?? 0) + phone.cost)
+export function sourceCounts(b: Books, units: Stock[]) {
+  const degraded = new Set<number>(), removed = new Set<number>(), upstream = new Set<number>()
+  for (const s of units) {
+    if (s.product !== 'account' || !s.account_id) continue
+    const history = b.source_history?.[s.id]
+    if (history?.degraded_at) degraded.add(s.account_id)
+    if (history?.removed_at) removed.add(s.account_id)
+    if (history?.upstream_at) upstream.add(s.account_id)
   }
-  return result
+  return { degraded: degraded.size, removed: removed.size, upstream: upstream.size }
 }
 
-export function merchantQuality(b: Books, search: string, live?: OverviewRows, now = Date.now()) {
+export function phoneCosts(b: Books) {
+  const allocated = new Map<number, number>()
+  const unassigned = new Map<string, { amount: number; units: Stock[] }>()
+  for (const phone of b.stock) {
+    if (phone.product !== 'phone' || !phone.used_at) continue
+    const target = b.phone_attribution?.[phone.id]?.target_unit
+    if (target) allocated.set(target, (allocated.get(target) ?? 0) + phone.cost)
+    else {
+      const row = unassigned.get(phone.currency) ?? { amount: 0, units: [] }
+      row.amount += phone.cost
+      row.units.push(phone)
+      unassigned.set(phone.currency, row)
+    }
+  }
+  return { allocated, unassigned }
+}
+
+export function merchantQuality(b: Books, search: string, live?: OverviewRows, now = Date.now(), phone = phoneCosts(b).allocated) {
   const orders = b.orders.filter(o => o.paid_at && o.product === 'account')
   const byOrder = new Map(orders.map(o => [o.id, o]))
   const accountUnits = b.stock.filter(s => s.product === 'account' && byOrder.has(s.order_id))
@@ -41,7 +52,6 @@ export function merchantQuality(b: Books, search: string, live?: OverviewRows, n
   const owners = new Map(b.accounts.map(a => [a.id, a]))
   const shared = new Map<number, number>()
   for (const a of b.allocations) shared.set(a.target_order, (shared.get(a.target_order) ?? 0) + a.amount)
-  const phone = phoneCosts(b, accountUnits)
   const match = nameMatcher(search)
   const replacement = new Map(accountUnits.filter(s => s.replacement_for).map(s => [s.replacement_for, s]))
   // A replacement made before first use inherits the original paid share.
@@ -58,6 +68,7 @@ export function merchantQuality(b: Books, search: string, live?: OverviewRows, n
   return [...group(orders, key)].filter(([, batches]) => batches.some(o => match(o.shop))).map(([k, batches]) => {
     const base = batches[0]
     const units = stocks.get(k) ?? []
+    const history = sourceCounts(b, units)
     const ids = new Set(units.flatMap(s => s.account_id ? [s.account_id] : []))
     const accounts = [...ids].flatMap(id => owners.get(id) ?? [])
     const cost = batches.reduce((sum, o) => sum + (o.net ?? 0) + (shared.get(o.id) ?? 0), 0)
@@ -96,9 +107,9 @@ export function merchantQuality(b: Books, search: string, live?: OverviewRows, n
         ['未启用库存', units.filter(s => ['ready', 'reserved'].includes(s.state)).length],
         ['当前可用', live ? accounts.filter(a => live[a.id]?.category === 'available' &&
           enabled.some(s => s.account_id === a.id && !s.void_at)).length : '—'],
-        ['曾降智', accounts.filter(a => a.ever_degraded).length],
-        ['本地移除', accounts.filter(a => a.removed_at).length],
-        ['上游删除', accounts.filter(a => a.upstream_at).length],
+        ['曾降智', history.degraded],
+        ['本地移除', history.removed],
+        ['上游删除', history.upstream],
         ['免费补发', units.filter(s => s.replacement_for).length]
       ] as const
     }

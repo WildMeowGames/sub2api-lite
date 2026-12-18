@@ -1,5 +1,25 @@
 <template>
-  <p class="text-xs text-gray-500">按商家与币种分开统计。曾降智、已移除和上游删除可能重叠。点商家查看对应库存。</p>
+  <p class="text-xs text-gray-500">按商家与币种统计。降智和移除按发生时的账号来源归属，同一账号在每项中只计一次。点商家查看对应库存。</p>
+  <details v-if="charges.unassigned.size && !search" class="card p-4 text-xs">
+    <summary class="cursor-pointer font-medium">未计入账号批次的接码消耗
+      <span v-for="[currency, item] of charges.unassigned" :key="currency" class="ml-3">
+        {{ item.units.length }} 份 · {{ money(item.amount, currency) }}
+      </span>
+    </summary>
+    <p class="mt-2 text-gray-500">这些费用保留在原接码订单中。没有对应账号来源或币种不同时，不计入商家账号成本。</p>
+    <div class="mt-2 max-h-64 overflow-auto">
+      <template v-for="[currency, item] of charges.unassigned" :key="currency">
+        <div v-for="s in item.units" :key="s.id" class="flex items-center gap-4 border-t py-2 dark:border-dark-700">
+          <RouterLink class="text-primary-600" :to="{ query: { view: 'stock', order: s.order_id } }">
+            {{ s.shop }} · 批次 #{{ s.order_id }} · 第 {{ s.ordinal }} 份
+          </RouterLink>
+          <span>{{ dateTime(books.phone_attribution?.[s.id]?.charged_at ?? s.used_at) }}</span>
+          <span>{{ chargeReason[books.phone_attribution?.[s.id]?.reason ?? ''] ?? '待核对来源' }}</span>
+          <strong class="ml-auto">{{ money(s.cost, currency) }}</strong>
+        </div>
+      </template>
+    </div>
+  </details>
   <article v-for="r in rows" :key="r.key" class="card space-y-4 p-5">
     <header class="flex items-center justify-between">
       <button class="font-semibold text-primary-600 hover:underline" @click="$emit('filter', r.id)">
@@ -44,7 +64,7 @@
               </td>
               <td>{{ dateTime(s.evidence?.as_of) }}</td>
               <td>{{ verdict[s.verdict] }}</td>
-              <td>{{ evidence[s.evidence?.result ?? ''] ?? '无有效记录' }}
+              <td>{{ evidence[s.evidence?.result ?? ''] ?? (s.unit.void_at && s.evidence && Date.parse(s.unit.void_at) <= Date.parse(s.evidence.as_of) ? '来源已失效' : '无有效记录') }}
                 <small v-if="s.evidence?.observed_at" class="mt-1 block text-xs text-gray-500">{{ dateTime(s.evidence.observed_at) }}</small>
               </td>
               <td>{{ money(s.paid, r.currency) }}</td><td>{{ money(s.service, r.currency) }}</td>
@@ -57,15 +77,15 @@
   </article>
   <p v-if="!rows.length" class="card p-12 text-center text-gray-500">暂无已付款账号批次</p>
   <p class="text-xs text-gray-500">
-    成本含同币种分摊费用和实际接码消耗。启用第 7 天取最后 24 小时的明确检测，认证异常和已确认的上游删除优先。
-    本地移除或缺少依据归为未知。后台每 10 分钟补记。
+    成本含同币种分摊费用和已归属的接码消耗。启用满 7 天时取最近 24 小时的明确检测，期间未恢复的认证异常和已确认的上游删除优先。
+    仅本地移除、来源已失效或缺少依据时归为未知。后台每 10 分钟补记。
   </p>
 </template>
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { accountAudio, type OverviewRows } from '@/api/admin/accountAudio'
 import { dateTime, money, type Books, type Owner } from '@/api/purchaseBook'
-import { merchantQuality } from './merchantQuality'
+import { merchantQuality, phoneCosts } from './merchantQuality'
 
 const props = defineProps<{ books: Books; search: string }>()
 defineEmits<{ filter: [id: number]; review: [owner: Owner] }>()
@@ -84,7 +104,9 @@ watch(() => props.books, async (_, __, onCleanup) => {
     if (current) live.value = overview
   } catch { /* Unavailable counts are shown separately from zero. */ }
 }, { immediate: true })
-const rows = computed(() => merchantQuality(props.books, props.search, live.value))
+const chargeReason: Record<string, string> = { no_owner: '尚未关联账号', no_source: '扣费时无有效来源', currency: '与账号批次币种不同' }
+const charges = computed(() => phoneCosts(props.books))
+const rows = computed(() => merchantQuality(props.books, props.search, live.value, Date.now(), charges.value.allocated))
 </script>
 
 <style scoped>

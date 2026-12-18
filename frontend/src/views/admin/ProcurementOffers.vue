@@ -82,7 +82,8 @@
         </header>
         <RouterLink v-if="summary.has(shop.id)" class="mt-1 block text-xs text-primary-600 hover:underline dark:text-primary-400"
           :to="{path:'/admin/procurement',query:{view:'stock',merchant:summary.get(shop.id)?.id}}">
-          已购 {{ summary.get(shop.id)?.paid }} · 已启用 {{ summary.get(shop.id)?.used }} · 曾降智 {{ summary.get(shop.id)?.bad }} · 已移除 {{ summary.get(shop.id)?.removed }}
+          已购 {{ summary.get(shop.id)?.paid }} · {{ product === 'chatgpt-plus' ? '已启用' : '已消耗' }} {{ summary.get(shop.id)?.used }}
+          <template v-if="product === 'chatgpt-plus'"> · 曾降智 {{ summary.get(shop.id)?.bad }} · 已移除 {{ summary.get(shop.id)?.removed }}</template>
         </RouterLink>
 
         <div v-for="offer in expanded.has(shop.id) ? shop.offers : shop.offers.slice(0, 1)" :key="offer.id"
@@ -139,6 +140,7 @@ import { useStorage } from '@vueuse/core'
 import { workspaceAPI, type ProcurementOffer, type ProcurementProduct } from '@/api/workspace'
 import Icon from '@/components/icons/Icon.vue'
 import { availability, formatQuote, groupMerchants } from './procurement'
+import { sourceCounts } from './merchantQuality'
 import { bookAPI } from '@/api/purchaseBook'
 import PlusPurchaseRow from './PlusPurchaseRow.vue'
 import ProcurementTrend from './ProcurementTrend.vue'
@@ -276,9 +278,8 @@ async function refreshSummary(){
     if(!order.paid_at||order.product!==product||order.platform==='manual')continue
     const key=order.external_id
     if(!rows.has(key)){
-      const ids=new Set(books.stock.filter(s=>s.merchant_id===order.merchant_id&&s.product===product).map(s=>s.account_id))
-      const accounts=books.accounts.filter(a=>ids.has(a.id))
-      rows.set(key,{id:order.merchant_id,paid:0,used:0,bad:accounts.filter(a=>a.ever_degraded).length,removed:accounts.filter(a=>a.removed_at).length})
+      const counts = sourceCounts(books, books.stock.filter(s => s.merchant_id === order.merchant_id && s.product === product))
+      rows.set(key,{id:order.merchant_id,paid:0,used:0,bad:counts.degraded,removed:counts.removed})
     }
     const row=rows.get(key)!
     row.paid+=order.quantity
