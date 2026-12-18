@@ -62,7 +62,7 @@ describe('personal account card', () => {
     expect(card.find('.quota-actions').exists()).toBe(true)
   })
 
-  it('stacks usage over the time left in each window in both card modes', async () => {
+  it('overlays usage and time on one track per window and hides times in compact mode', async () => {
     const card = mountCard()
     const five = '2026-12-17T14:30:00Z'
     const seven = '2026-12-19T06:00:00Z'
@@ -70,18 +70,24 @@ describe('personal account card', () => {
     await card.setProps({ now, usage: {
       five_hour: { utilization: 32, resets_at: five }, seven_day: { utilization: 73, resets_at: seven }
     } as AccountUsageInfo })
-    const widths = () => card.findAll('.quota-fill').map(fill => (fill.element as HTMLElement).style.width)
-    expect(widths()).toEqual(['32%', '50%', '73%', '25%'])
+    const widths = () => card.findAll('.quota-track').map(track => [
+      (track.get('.quota-used').element as HTMLElement).style.width,
+      (track.get('.quota-remaining').element as HTMLElement).style.width
+    ])
+    expect(widths()).toEqual([['32%', '50%'], ['73%', '25%']])
     expect(card.findAll('time').map(el => el.text())).toEqual(['2小时30分', '1天18小时'])
     expect(card.findAll('time').map(el => el.attributes('datetime'))).toEqual([five, seven])
     await card.setProps({ compact: true, now: now + 30 * 60_000 })
-    expect(widths().slice(0, 3)).toEqual(['32%', '40%', '73%'])
-    expect(card.findAll('time').map(el => el.text())).toEqual(['2小时0分', '1天17小时'])
+    expect(widths()[0]).toEqual(['32%', '40%'])
+    expect(card.find('time').exists()).toBe(false)
+    expect(card.text()).not.toContain('距重置')
     expect(card.findAll('[title*="重置时间"]').map(el => el.attributes('title'))).toEqual([
       expect.stringContaining(five), expect.stringContaining(seven)
     ])
     await card.get('.quota-remaining').trigger('click')
     expect(card.emitted('details')).toHaveLength(1)
+    await card.setProps({ compact: false })
+    expect(card.findAll('time').map(el => el.text())).toEqual(['2小时0分', '1天17小时'])
   })
 
   it('counts down to zero without changing the last usage reading or inventing a reset time', async () => {
@@ -110,7 +116,7 @@ describe('personal account card', () => {
     } as AccountUsageInfo })
     expect(card.findAll('.quota-fill')).toHaveLength(2)
     expect(card.get('.quota-remaining').attributes('style')).toContain('width: 100%')
-    expect(card.get('.quota-high').attributes('style')).toContain('width: 100%')
+    expect(card.get('.quota-used').attributes('style')).toContain('width: 100%')
     expect(card.get('time').text()).toBe('5小时10分')
     expect(card.text()).toContain('101%')
   })

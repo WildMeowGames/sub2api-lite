@@ -29,22 +29,20 @@
     <button class="flex min-h-9 flex-col justify-center gap-1 rounded text-left text-[11px] leading-4 tabular-nums" @click="emit('details')">
       <span v-for="meter in meters" :key="meter.label" class="flex w-full items-center gap-1.5" :title="meter.hint">
         <span class="w-5 shrink-0 font-medium text-gray-500 dark:text-gray-400">{{ meter.label }}</span>
-        <span class="flex min-w-0 flex-1 flex-col gap-0.5" aria-hidden="true">
-          <span class="quota-track h-1.5">
-            <span v-if="meter.used != null" class="quota-fill"
-              :class="meter.used >= 90 ? 'quota-high' : meter.used >= 75 ? 'quota-warn' : 'quota-normal'"
-              :style="{ width: percentWidth(meter.used) }"></span>
-          </span>
-          <span v-if="meter.reset" class="quota-track h-1">
-            <span class="quota-fill quota-remaining" :class="{ 'min-w-0.5': meter.reset.end > now }"
-              :style="{ width: percentWidth(100 * (meter.reset.end - now) / meter.reset.duration) }"></span>
+        <span class="quota-track relative min-w-0 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-dark-700"
+          :class="meter.reset ? 'h-2.5' : 'h-1.5'" aria-hidden="true">
+          <span v-if="meter.reset" class="quota-fill quota-remaining absolute inset-y-0 left-0"
+            :class="{ 'min-w-0.5': meter.reset.end > now }"
+            :style="{ width: percentWidth(100 * (meter.reset.end - now) / meter.reset.duration) }"></span>
+          <span v-if="meter.used != null" class="absolute" :class="meter.reset ? 'inset-[3px]' : 'inset-0'">
+            <span class="quota-fill quota-used" :style="{ width: percentWidth(meter.used) }"></span>
           </span>
         </span>
-        <span class="w-8 shrink-0 text-right font-medium" :class="{ 'text-gray-400': meter.used == null }">
+        <span class="w-8 shrink-0 text-right font-medium" :class="usageTextColor(meter.used)">
           <span class="sr-only">{{ zh ? '已用' : 'Used ' }}</span>{{ meter.used == null ? '—' : Math.round(meter.used) + '%' }}
         </span>
-        <span v-if="account.type !== 'apikey'" class="flex w-[76px] shrink-0 items-center gap-1 whitespace-nowrap text-slate-600 dark:text-slate-300">
-          <Icon name="clock" size="xs" aria-hidden="true" class="text-[#667d9a] dark:text-[#93aac6]" />
+        <span v-if="!compact && account.type !== 'apikey'" class="flex w-[76px] shrink-0 items-center gap-1 whitespace-nowrap text-slate-600 dark:text-slate-300">
+          <Icon name="clock" size="xs" aria-hidden="true" class="text-slate-500 dark:text-slate-400" />
           <span v-if="meter.reset && meter.reset.end > now" class="sr-only">{{ zh ? '距重置' : 'Resets in ' }}</span>
           <time v-if="meter.reset" :datetime="meter.reset.at">{{ formatTimeLeft(meter.reset.end - now) }}</time>
           <span v-else>—</span>
@@ -144,6 +142,13 @@ const status = computed(() => {
 const hourMs = 60 * 60 * 1000
 const percentWidth = (value: number) => Math.min(100, Math.max(0, value)) + '%'
 
+function usageTextColor(used: number | null) {
+  if (used == null) return 'text-gray-400'
+  if (used >= 90) return 'text-rose-700 dark:text-rose-300'
+  if (used >= 75) return 'text-amber-700 dark:text-amber-300'
+  return 'text-slate-700 dark:text-slate-200'
+}
+
 function formatTimeLeft(ms: number) {
   if (ms <= 0) return zh.value ? '待更新' : 'Due'
   if (ms < 60_000) return zh.value ? '<1分钟' : '<1m'
@@ -167,7 +172,7 @@ const meters = computed(() => {
     const end = at ? Date.parse(at) : NaN
     const reset = at && Number.isFinite(end) ? { at, end, duration } : undefined
     const hint = reset
-      ? (zh.value ? '上层显示已用额度，下层显示剩余时间\n重置时间 ' : 'Upper bar shows quota used, lower bar shows time left.\nResets ') + formatDateTime(reset.at)
+      ? (zh.value ? '细条表示已用额度，底色表示剩余时间\n重置时间 ' : 'The inner bar shows quota used. The background shows time left.\nResets ') + formatDateTime(reset.at)
       : ''
     items.push({ label, used, hint, reset })
   }
@@ -196,23 +201,14 @@ const usageText = computed(() => {
 </script>
 
 <style scoped>
-.quota-track {
-  @apply overflow-hidden rounded-full bg-slate-100 dark:bg-dark-700;
-}
 .quota-fill {
   @apply block h-full rounded-full;
 }
-.quota-normal {
-  @apply bg-[#57877f] dark:bg-[#72a098];
-}
-.quota-warn {
-  @apply bg-[#b38955] dark:bg-[#c1a06c];
-}
-.quota-high {
-  @apply bg-[#b16b6b] dark:bg-[#c68787];
+.quota-used {
+  @apply bg-[#167f7b] dark:bg-[#6ac7b8];
 }
 .quota-remaining {
-  @apply bg-[#798fa9] dark:bg-[#879eb9];
+  @apply bg-[#94d7cd] dark:bg-[#336e6d];
 }
 .card-action {
   @apply inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md px-1 text-xs text-gray-500 hover:bg-gray-100 hover:text-primary-600 dark:text-gray-400 dark:hover:bg-dark-700;

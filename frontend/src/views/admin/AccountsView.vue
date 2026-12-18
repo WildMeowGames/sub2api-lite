@@ -150,7 +150,7 @@
             {{ zh ? '全选本页' : 'Select page' }}
           </label>
           <span>{{ zh ? '共 ' + pagination.total + ' 个账号' : pagination.total + ' accounts' }}</span>
-          <span class="hidden sm:inline">{{ zh ? '上层为已用额度，下层为重置倒计时' : 'Upper bar shows quota used, lower bar shows time until reset' }}</span>
+          <span class="hidden sm:inline">{{ zh ? '细条表示已用额度，底色表示剩余时间' : 'The inner bar shows quota used. The background shows time left.' }}</span>
           <label class="ml-auto flex cursor-pointer items-center gap-1.5">
             <input v-model="compactCards" type="checkbox" class="h-4 w-4 rounded accent-primary-600" data-testid="compact-cards" />
             {{ zh ? '简洁模式' : 'Compact mode' }}
