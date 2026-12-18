@@ -22,8 +22,8 @@
         <option value="account">账号</option>
         <option value="phone">接码权益</option>
       </select>
-      <button v-if="filterOrder || merchant" class="btn btn-secondary" @click="go(section)">
-        清除{{ filterOrder ? '批次 #' + filterOrder : '商家' }}筛选 ×
+      <button v-if="filterOrder || merchant || setId" class="btn btn-secondary" @click="go(section)">
+        清除{{ setId ? '同次采购 #' + setId : filterOrder ? '批次 #' + filterOrder : '商家' }}筛选 ×
       </button>
       <button class="btn btn-secondary ml-auto" :disabled="busy" @click="load()">刷新</button>
       <button v-if="section === 'orders'" class="btn btn-primary" @click="edit = { action: 'order' }">
@@ -33,6 +33,17 @@
     <p v-if="error" role="alert" class="text-rose-600">{{ error }}</p>
     <p v-if="!books && !error">读取中…</p>
     <template v-if="books">
+      <div v-if="setId && setOrders.length" class="card flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-3 text-xs">
+        <b>同次采购 #{{ setId }} · {{ setOrders.length }} 笔</b>
+        <span v-for="row in progress" :key="row.product">
+          {{ names[row.product] }} {{ row.planned }} 份 · 已付 {{ row.paid }} · 已入库 {{ row.delivered }}
+        </span>
+        <nav class="ml-auto flex gap-3">
+          <button v-if="section !== 'orders'" @click="showSet('orders', setId)">看订单</button>
+          <button v-if="section !== 'stock'" @click="showSet('stock', setId)">看库存</button>
+          <button v-if="section !== 'cash'" @click="showSet('cash', setId)">查同次流水</button>
+        </nav>
+      </div>
       <template v-if="section === 'orders'">
         <div class="grid grid-cols-5 gap-3">
           <button
@@ -59,6 +70,11 @@
             ><b>{{ o.shop }}</b
             ><span class="badge">{{ names[o.product] }} × {{ o.quantity }}</span
             ><span>{{ names[o.method] }}</span
+            ><button v-if="!setId && books.purchase_sets?.[o.id]" class="text-xs"
+              @click="showSet('orders', books.purchase_sets[o.id])">同次采购 #{{ books.purchase_sets[o.id] }}</button
+            ><button v-if="o.product !== 'fee' && !['cancelled','refunded'].includes(o.status)" class="text-xs"
+              @click="addOther(o.id, o.product === 'account' ? 'phone' : 'account')">
+              ＋ 同次选{{ o.product === 'account' ? '接码' : '账号' }}</button
             ><span class="ml-auto text-xs text-gray-500">{{ dateTime(o.paid_at || o.created_at) }}</span
             ><b class="text-primary-600">{{ names[phase(o)] }}</b>
           </header>
@@ -517,7 +533,7 @@ import { useAppStore } from '@/stores/app'
 import BookAction from './BookAction.vue'
 import ReceiptForm from './ReceiptForm.vue'
 import { deliveryLabel, orderPhase, paymentLabels } from './receipt'
-import { openCheckout, pendingTotals, shopURL } from './checkout'
+import { openCheckout, pendingTotals, purchaseProgress, purchaseSet, shopURL } from './checkout'
 import MerchantQuality from './MerchantQuality.vue'
 import AccountReview from '@/components/account/AccountReview.vue'
 const CreateAccountModal = defineAsyncComponent(() => import('@/components/account/CreateAccountModal.vue'))
@@ -554,7 +570,10 @@ const filters = computed(
     )[props.section] || []
 )
 const filterOrder = computed(() => Number(route.query.order) || 0),
+  setId = computed(() => Number(route.query.set) || 0),
   merchant = computed(() => Number(route.query.merchant) || 0)
+const setOrders = computed(() => setId.value && books.value ? purchaseSet(books.value, setId.value).orders : [])
+const progress = computed(() => purchaseProgress(setOrders.value))
 const match = computed(() => nameMatcher(search.value))
 const owner = (id: number | null) => books.value?.accounts.find((a) => a.id === id)
 const unit = (id: number) => books.value?.stock.find((s) => s.id === id)
@@ -581,6 +600,7 @@ const unallocated = (o: Order) =>
   (books.value?.allocations.filter((f) => f.payment_id === o.payment_id).reduce((n, f) => n + f.amount, 0) ||
     0)
 const linked = (id: number) =>
+  (!setId.value || (books.value?.purchase_sets?.[id] ?? id) === setId.value) &&
   (!filterOrder.value || filterOrder.value === id) &&
   (!merchant.value || books.value?.orders.some((o) => o.id === id && o.merchant_id === merchant.value))
 const phase = (o: Order) => orderPhase(o, books.value?.checkouts?.[o.id])
@@ -695,6 +715,14 @@ function copyOrder(no: string) {
 function go(view: string, order?: number, merchantId?: number) {
   void router.replace({ query: { view, order, merchant: merchantId } })
 }
+function showSet(view: string, id: number) {
+  status.value = ''
+  search.value = ''
+  void router.replace({ query: { view, set: id } })
+}
+function addOther(id: number, next: 'account' | 'phone') {
+  void router.replace({ query: { with: id, product: next === 'phone' ? 'openai-phone-verification' : 'chatgpt-plus' } })
+}
 async function load() {
   busy.value = true
   error.value = ''
@@ -706,7 +734,7 @@ async function load() {
     busy.value = false
   }
 }
-async function saved(id: number) {
+async function saved(id: number, next?: 'account' | 'phone') {
   const action = edit.value?.action
   edit.value = undefined
   app.showSuccess('已保存')
@@ -716,6 +744,10 @@ async function saved(id: number) {
     return
   }
   if (action === 'order') {
+    if (next) {
+      addOther(id, next)
+      return
+    }
     status.value = ''
     search.value = ''
     go('orders', id)

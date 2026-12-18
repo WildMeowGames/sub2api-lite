@@ -214,6 +214,35 @@ describe('付款后回执', () => {
       expect(w.find('input[type=checkbox]').exists()).toBe(false)
     }
   })
+  it('保存后可继续选另一类，普通保存依然是单笔采购', async () => {
+    const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(22)
+    const w = mount(BookAction, { props: { edit: { action: 'order' } } })
+    const add = w.get('button[value="add"]')
+    expect(add.text()).toBe('保存并选接码')
+    await w.get('form').trigger('submit', { submitter: add.element })
+    await flushPromises()
+    expect(w.emitted('saved')).toEqual([[22, 'phone']])
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(w.emitted('saved')?.[1]).toEqual([22])
+    save.mockRestore()
+  })
+  it('追加商品时携带原单和当前笔数，支付方式与数量仍然独立', async () => {
+    const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(23)
+    const w = mount(BookAction, { props: {
+      edit: { action: 'order', withOrder: order },
+      books: { orders: [order], receipts: [], stock: [] } as any
+    } })
+    await w.findAll('select')[0].setValue('phone')
+    await w.get('input[type="number"]').setValue(6)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(save).toHaveBeenCalledWith('order', expect.objectContaining({
+      product: 'phone', quantity: 6, with_order: order.id, expected_members: 1
+    }), expect.any(String))
+    expect(w.find('button[value="add"]').exists()).toBe(false)
+    save.mockRestore()
+  })
   it('已扣费仍可单独标记未交付，带上前次核对版本和服务流水号', async () => {
     const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(11)
     const w = mount(BookAction, { props: {

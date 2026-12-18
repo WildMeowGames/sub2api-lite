@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bookAPI, type Books, type CheckoutAttempt, type Order } from '@/api/purchaseBook'
-import { openCheckout, pendingTotals, shopURL } from '../checkout'
+import { openCheckout, pendingTotals, purchaseProgress, purchaseSet, shopURL } from '../checkout'
 import { orderPhase } from '../receipt'
 
 vi.mock('@/api/client', () => ({ apiClient: {} }))
@@ -12,6 +12,25 @@ const waiting = { id: 10, state: 'unconfirmed' } as CheckoutAttempt
 afterEach(() => vi.restoreAllMocks())
 
 describe('前往商家结算', () => {
+  it('同次采购独立汇总两类交付，保留取消和退款的单据但不算在待收数量里', () => {
+    const books = {
+      purchase_sets: { 1: 1, 2: 1, 3: 1, 4: 1 },
+      orders: [
+        { ...order, quantity: 10, paid_at: '2026-12-18', status: 'partial', delivered: 4 },
+        { ...order, id: 2, quantity: 6, product: 'phone', method: 'alipay' },
+        { ...order, id: 3, status: 'cancelled' }, { ...order, id: 4, status: 'refunded' },
+        { ...order, id: 5 }
+      ]
+    } as unknown as Books
+    const set = purchaseSet(books, 2)
+    expect(set.first).toBe(1)
+    expect(set.orders).toHaveLength(4)
+    expect(purchaseProgress(set.orders)).toEqual([
+      { product: 'account', planned: 10, paid: 10, delivered: 4 },
+      { product: 'phone', planned: 6, paid: 0, delivered: 0 }
+    ])
+    expect(purchaseSet(books, 5).orders.map(o => o.id)).toEqual([5])
+  })
   it('只合计本次商家整单报价，剔除未知结果、已付和待核对记录', () => {
     const orders = [order, { ...order, id: 2 }, { ...order, id: 3, method: 'alipay' },
       { ...order, id: 4, currency: 'USD' }, { ...order, id: 5, status: 'paid' },

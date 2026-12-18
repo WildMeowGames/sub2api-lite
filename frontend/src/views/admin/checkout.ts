@@ -1,6 +1,27 @@
 import { bookAPI, type Books, type CheckoutAttempt, type Order } from '@/api/purchaseBook'
 import { orderPhase } from './receipt'
 
+export function purchaseSet(books: Books, order: number) {
+  const first = books.purchase_sets?.[order] ?? order
+  return {
+    first,
+    orders: books.orders.filter(o => (books.purchase_sets?.[o.id] ?? o.id) === first)
+  }
+}
+
+export function purchaseProgress(orders: Order[]) {
+  return (['account', 'phone'] as const).map(product => {
+    const active = orders.filter(o => o.product === product && !['refunded', 'cancelled'].includes(o.status))
+    const paid = active.filter(o => o.paid_at)
+    return {
+      product,
+      planned: active.reduce((n, o) => n + o.quantity, 0),
+      paid: paid.reduce((n, o) => n + o.quantity, 0),
+      delivered: paid.reduce((n, o) => n + o.delivered, 0)
+    }
+  }).filter(row => row.planned > 0)
+}
+
 export const shopURL = (url: string) =>
   /^https:\/\/(?:www\.16688\.(?:com\.cn|store)\/goods\/G\d{1,24}|wzyp\.cn\/item\/[a-zA-Z0-9]{1,32})$/.test(url)
 

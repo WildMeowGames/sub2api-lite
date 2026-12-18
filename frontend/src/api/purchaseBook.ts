@@ -156,6 +156,7 @@ export interface CheckoutAttempt {
   resolved_at: string | null
 }
 export interface Books {
+  purchase_sets?: Record<number, number>
   checkouts?: Record<number, CheckoutAttempt>
   quotes?: Record<number, StoredQuote>
   receipts: Receipt[]
@@ -180,6 +181,7 @@ export interface Quote {
 }
 export interface Edit {
   action: string
+  withOrder?: Order
   order?: Order
   stock?: Stock
   cash?: Cash

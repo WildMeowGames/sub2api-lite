@@ -13,6 +13,10 @@
         </p>
       </div>
       <template v-if="action === 'order'">
+        <p v-if="edit.withOrder" class="col-span-2 rounded-lg bg-primary-50 px-3 py-2 text-xs dark:bg-primary-950/30">
+          与 #{{ edit.withOrder.id }} {{ edit.withOrder.shop }} · {{ names[edit.withOrder.product] }} × {{ edit.withOrder.quantity }}
+          一起查看。各笔独立付款和入库。
+        </p>
         <template v-if="!quote">
           <label>商家名称<input v-model.trim="shop" required class="input" /></label>
           <label
@@ -293,8 +297,12 @@
       </p>
       <div class="col-span-2 mt-2 flex justify-end gap-2">
         <button type="button" :disabled="saving" class="btn btn-secondary" @click="close">返回</button>
-        <button class="btn btn-primary" :disabled="saving || draftBlocked || !!quoteIssue || unchangedReview">
+        <button class="btn btn-primary order-last" :disabled="saving || draftBlocked || !!quoteIssue || unchangedReview">
           {{ saving ? '保存中…' : action === 'order' ? '保存采购单' : names[action] }}
+        </button>
+        <button v-if="action === 'order' && product !== 'fee' && !edit.withOrder" type="submit" value="add"
+          class="btn btn-secondary" :disabled="saving || draftBlocked || !!quoteIssue">
+          保存并选{{ product === 'account' ? '接码' : '账号' }}
         </button>
       </div>
     </form>
@@ -307,10 +315,12 @@ import { useMerchantLookup, lookupLabel } from './useMerchantLookup'
 import { useStorage } from '@vueuse/core'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { localTime } from './receipt'
+import { purchaseSet } from './checkout'
 import { bookAPI, minor, money, names, paymentFee, phoneDelivery, phoneReason, type Books, type Edit, type Product } from '@/api/purchaseBook'
 const props = defineProps<{ edit: Edit; books?: Books }>()
-const emit = defineEmits<{ close: []; saved: [id: number] }>()
+const emit = defineEmits<{ close: []; saved: [id: number, next?: 'account' | 'phone'] }>()
 const { action, quote, stock, job, cash, owner, ids } = props.edit
+const memberCount = props.edit.withOrder && props.books ? purchaseSet(props.books, props.edit.withOrder.id).orders.length : undefined
 const order = props.edit.order ?? props.books?.orders.find((o) => o.id === stock?.order_id)
 const receipt = props.books?.receipts?.find((r) => r.order_id === order?.id)
 const phone = ref<number | ''>('')
@@ -429,8 +439,9 @@ const request = crypto.randomUUID()
 function close() {
   if (!saving.value) emit('close')
 }
-async function submit() {
+async function submit(event: SubmitEvent) {
   if (saving.value || draftBlocked.value || quoteIssue.value || unchangedReview.value) return
+  const add = (event.submitter as HTMLButtonElement | null)?.value === 'add'
   problem.value = ''
   saving.value = true
   try {
@@ -446,6 +457,8 @@ async function submit() {
     if (action === 'order')
       Object.assign(data, {
         source_id: source.value,
+        with_order: props.edit.withOrder?.id,
+        expected_members: memberCount,
         offer_id: offer?.id,
         lookup_trace: limits.value?.trace_id,
         expected_total: wholePrice.value,
@@ -510,7 +523,8 @@ async function submit() {
       })
     const id = await bookAPI.save(action, data, request)
     if (action === 'order') preferredMethod.value = method.value
-    emit('saved', id)
+    if (add && action === 'order') emit('saved', id, product.value === 'account' ? 'phone' : 'account')
+    else emit('saved', id)
   } catch (e) {
     problem.value = (e as Error).message || '请刷新后核对记录'
   } finally {
