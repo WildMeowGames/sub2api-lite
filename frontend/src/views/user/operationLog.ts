@@ -38,6 +38,8 @@ export const labels: Record<string, string> = {
   parsed: '已识别，待本人核对', ambiguous_receipt: '同一摘要包含不同订单信息', receipt_no_reference: '未识别到订单号或交易号',
   receipt_too_long: '摘要过长', receipt_delivery_overflow: '交付超过成交数量', receipt_invalid: '回执识别异常',
   receipt_wrong_order: '商家单号不匹配', receipt_wrong_transaction: '付款交易号不匹配',
+  bill_parse: '识别单笔付款账单', bill_unpaid: '账单未确认支付成功', bill_conflict: '账单与商家回执不符',
+  bill_incomplete: '缺少交易号或实付金额',
   browser_timeout: '浏览器等待超时', browser_offline: '浏览器离线', browser_network: '未收到响应，需核对服务端结果',
   invalid_fields: '表单校验失败',
   authorization_url: '生成授权链接', exchange_identity: '核对授权回调', apply_identity: '更新账号身份',

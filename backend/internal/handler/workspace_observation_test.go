@@ -31,3 +31,20 @@ func TestLiteClientObservation(t *testing.T) {
 		t.Fatal("arbitrary action")
 	}
 }
+
+func TestLiteBillObservationIsDiagnosticOnly(t *testing.T) {
+	o := clientObservation{Event: uuid.New(), Trace: uuid.New(), Order: 3, At: time.Now(), Action: "bill_parse",
+		Version: 1, Reason: "bill_conflict", Fields: []string{"amount", "transaction_no"}}
+	a, ok := o.activity()
+	if !ok || a.Step != "bill_parse" || a.Scope != "finance" || a.Outcome != "failed" {
+		t.Fatal(a)
+	}
+	o.Reason = "payment_posted"
+	if _, ok = o.activity(); ok {
+		t.Fatal("browser cannot confirm funds")
+	}
+	o.Reason, o.Fields = "parsed", []string{"private detail"}
+	if _, ok = o.activity(); ok {
+		t.Fatal("raw statement in diagnostics")
+	}
+}

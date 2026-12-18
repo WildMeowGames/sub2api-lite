@@ -86,7 +86,11 @@ export function readReceipt(text: string, recognized?: Set<string>): Partial<Rec
       if (id) add('merchant_order', id[1])
     } else if (/(?:交易号|交易单号|流水号|微信支付订单号)$/.test(key)) {
       const id = /^([A-Za-z0-9_-]{3,128})(?:\s+复制)?$/.exec(value)
-      if (id) add('transaction_no', id[1])
+      if (id) {
+        add('transaction_no', id[1])
+        if (key.startsWith('微信支付')) add('method', 'wechat')
+        if (key.startsWith('支付宝')) add('method', 'alipay')
+      }
     } else if (key.endsWith('手续费')) {
       const charge = /^(?:¥|￥|CNY)?\s*(\d{1,10}(?:\.\d{1,6})?)\s*元?$/i.exec(value)
       if (charge) add('payment_fee', charge[1])

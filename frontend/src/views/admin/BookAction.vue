@@ -98,6 +98,9 @@
         </div>
       </template>
       <template v-if="action === 'pay'">
+        <input v-if="currency === 'CNY'" aria-label="粘贴付款账单" readonly class="input col-span-2"
+          placeholder="粘贴微信或支付宝单笔账单，核对交易号、实付和付款时间" @paste.prevent="pasteBill" />
+        <p v-if="billHint" class="col-span-2 text-xs text-primary-600" role="status">{{ billHint }}</p>
         <label
           >商家订单号<input
             v-model.trim="merchantOrder"
@@ -293,7 +296,7 @@
         {{ receipt.delivered }} 份，同时入库。需逐份标注或设置有效期时，稍后单独确认交付。
       </label>
       <label v-if="action === 'pay' || action === 'refund'" class="col-span-2 flex items-center gap-2"
-        ><input required type="checkbox" />已核对{{ names[actualMethod] }}账单、交易号和实际金额</label
+        ><input v-model="checkedBill" required type="checkbox" />已核对{{ names[actualMethod] }}账单、交易号和实际金额</label
       >
       <p v-if="problem" role="alert" class="col-span-2 text-rose-600">{{ problem }}
         <a :href="'/usage?view=activity&trace=' + request" class="ml-2 underline" target="_blank" rel="noopener">查看操作日志</a>
@@ -317,7 +320,8 @@ import { computed, ref, watch } from 'vue'
 import { useMerchantLookup, lookupLabel } from './useMerchantLookup'
 import { useStorage } from '@vueuse/core'
 import BaseDialog from '@/components/common/BaseDialog.vue'
-import { localTime } from './receipt'
+import { localTime, readReceipt, ReceiptError } from './receipt'
+import { observeClient } from '@/api/clientObservations'
 import { purchaseSet } from './checkout'
 import { bookAPI, cashNet, claimAction, minor, money, names, paymentFee, phoneDelivery, phoneReason, type Books, type Edit, type Product } from '@/api/purchaseBook'
 const props = defineProps<{ edit: Edit; books?: Books }>()
@@ -444,6 +448,54 @@ const changed = computed(
 const problem = ref(''),
   saving = ref(false)
 const request = crypto.randomUUID()
+const billHint = ref('')
+const checkedBill = ref(false)
+watch([amount, merchantOrder, payee, transaction, at, actualMethod, quantity, paidFee, payer], () => {
+  checkedBill.value = false
+  acceptChanges.value = false
+  billHint.value = ''
+}, { flush: 'sync' })
+function pasteBill(event: ClipboardEvent) {
+  if (!order || saving.value) return
+  checkedBill.value = acceptChanges.value = false
+  billHint.value = problem.value = ''
+  const text = event.clipboardData?.getData('text/plain') || ''
+  const recognized = new Set<string>()
+  let reason = 'parsed'
+  try {
+    const fields = readReceipt(text, recognized)
+    if (fields.payment_state && fields.payment_state !== 'paid') {
+      throw new ReceiptError('bill_unpaid', '账单没有显示付款成功，请先查原单。')
+    }
+    if (!fields.transaction_no || !fields.amount) {
+      throw new ReceiptError('bill_incomplete', '未同时识别到交易号和实付金额，请核对后手动填写。')
+    }
+    if (fields.merchant_order && merchantOrder.value && fields.merchant_order !== merchantOrder.value) {
+      throw new ReceiptError('receipt_wrong_order', '商家订单号与原单不符，未填入。')
+    }
+    if ((receipt?.transaction_no && fields.transaction_no !== receipt.transaction_no) ||
+        (transaction.value && fields.transaction_no !== transaction.value)) {
+      throw new ReceiptError('receipt_wrong_transaction', '付款交易号不一致，未填入。')
+    }
+    if ((receipt?.amount != null && minor(fields.amount) !== receipt.amount) ||
+        (fields.method && receipt?.method && fields.method !== receipt.method)) {
+      throw new ReceiptError('bill_conflict', '实付或支付方式与回执不符，请先核对原单。')
+    }
+    // A wallet record never supplies the store's order ID or delivered count.
+    transaction.value = fields.transaction_no
+    amount.value = fields.amount
+    if (fields.method) actualMethod.value = fields.method
+    if (fields.paid_at) at.value = fields.paid_at
+    billHint.value = '已填入交易号和实付。' + (fields.paid_at ? '已识别付款时间。' : '请手动核对付款时间。') +
+      (receipt?.transaction_no ? '交易号与回执一致。' : '请确认账单属于当前采购单。')
+  } catch (e) {
+    reason = e instanceof ReceiptError ? e.reason : 'receipt_invalid'
+    problem.value = (e as Error).message
+  } finally {
+    observeClient({ trace: request, action: 'bill_parse', order: order.id, reason, version: 1,
+      lines: text.slice(0, 32000).split(/\r\n?|\n/).length, fields: [...recognized] })
+  }
+}
 function close() {
   if (!saving.value) emit('close')
 }

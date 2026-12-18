@@ -37,6 +37,54 @@ const text = [
   '卡密：secret-content'
 ].join('\n')
 describe('付款后回执', () => {
+  it('保存后继续核对付款只写回执，未付款订单不显示该操作', async () => {
+    const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(3)
+    const w = mount(ReceiptForm, { props: { order, history: [] } })
+    expect(w.find('button[value="review"]').exists()).toBe(false)
+    await w.get('[aria-label="粘贴订单摘要"]').trigger('paste', { clipboardData: { getData: () => text } })
+    await w.get('form').trigger('submit', { submitter: w.get('button[value="review"]').element })
+    await flushPromises()
+    expect(w.emitted('review')).toEqual([[3]])
+    expect(save).toHaveBeenCalledOnce()
+    expect(save.mock.calls[0][0]).toBe('receipt')
+    save.mockRestore()
+  })
+  it('付款账单只预填明示的交易资料，变更实付后清除原确认', async () => {
+    vi.mocked(observeClient).mockClear()
+    const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(3)
+    const w = mount(BookAction, { props: { edit: { action: 'pay', order } } })
+    const bill = '微信支付交易号 WX-001\n实付金额 25.00\n付款时间 2026-12-17 18:12:22\n已发货 5 份\n姓名 private'
+    await w.get('[aria-label="粘贴付款账单"]').trigger('paste', { clipboardData: { getData: () => bill } })
+    expect(w.text()).toContain('已填入交易号和实付')
+    expect(save).not.toHaveBeenCalled()
+    const check = w.get('input[type=checkbox]')
+    await check.setValue(true)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(save).toHaveBeenCalledWith('pay', expect.objectContaining({
+      transaction_no: 'WX-001', amount: 2500, method: 'wechat', confirm_delivery: false, merchant_order: ''
+    }), expect.any(String))
+    expect(JSON.stringify(vi.mocked(observeClient).mock.calls)).not.toMatch(/private|WX-001|25.00/)
+    await w.findAll('input[inputmode=decimal]').at(-1)!.setValue('24.10')
+    expect((check.element as HTMLInputElement).checked).toBe(false)
+    save.mockRestore()
+  })
+  it('账单缺字段、未支付、已退或与回执冲突时保持原字段', async () => {
+    const w = mount(BookAction, { props: { edit: { action: 'pay', order },
+      books: { orders: [order], receipts: [{ order_id: 3, amount: 2500, method: 'wechat', transaction_no: 'WX-001' }] } as any } })
+    for (const value of [
+      '交易号 WX-001\n合计应付 25.00', '交易号 WX-001\n实付 25.00\n订单状态 待支付',
+      '交易号 WX-001\n实付 25.00\n订单状态 已退款', '支付宝交易号 WX-001\n实付 25.00',
+      '交易号 WX-001\n实付 22.00', '交易号 WX-002\n实付 25.00'
+    ]) {
+      await w.get('[aria-label="粘贴付款账单"]').trigger('paste', { clipboardData: { getData: () => value } })
+      expect(w.find('[role=alert]').exists()).toBe(true)
+      expect(w.text()).not.toContain('已填入交易号')
+      const inputs = w.findAll('input').map(i => (i.element as HTMLInputElement).value)
+      expect(inputs).toContain('WX-001')
+      expect(inputs).toContain('25.00')
+    }
+  })
   it('只接受标有明确含义的单笔订单字段', () => {
     expect(readReceipt(text)).toEqual({
       merchant_order: 'test_0001',

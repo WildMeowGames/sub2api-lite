@@ -41,11 +41,14 @@ func (o clientObservation) activity() (a service.LiteActivity, ok bool) {
 		Info: service.LiteActivityInfo{Source: "browser", Action: o.Action, ObservedAt: o.At.UTC().Format(time.RFC3339Nano),
 			HoldID: o.Hold, DurationMS: o.Duration},
 	}
-	if o.Action == "receipt_parse" {
+	if o.Action == "receipt_parse" || o.Action == "bill_parse" {
 		if o.Order < 1 || o.Version != 1 || o.Lines < 0 || o.Lines > 32001 || len(o.Fields) > 10 {
 			return a, false
 		}
 		a.Scope, a.Step = "purchase", "receipt_parse"
+		if o.Action == "bill_parse" {
+			a.Scope, a.Step = "finance", "bill_parse"
+		}
 		a.Info.ParserVersion, a.Info.Lines = o.Version, o.Lines
 		for _, key := range o.Fields {
 			switch key {
@@ -58,6 +61,11 @@ func (o clientObservation) activity() (a service.LiteActivity, ok bool) {
 		switch o.Reason {
 		case "parsed":
 			a.Outcome = "ok"
+		case "bill_unpaid", "bill_conflict", "bill_incomplete":
+			if o.Action != "bill_parse" {
+				return a, false
+			}
+			a.Outcome = "failed"
 		case "ambiguous_receipt", "receipt_too_long", "receipt_no_reference", "receipt_delivery_overflow", "receipt_wrong_order", "receipt_wrong_transaction", "receipt_invalid":
 			a.Outcome = "failed"
 		default:

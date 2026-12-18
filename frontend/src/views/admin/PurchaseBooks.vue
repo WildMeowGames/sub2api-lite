@@ -502,6 +502,7 @@
       :checks="books?.delivery_checks"
       @close="edit = undefined"
       @saved="saved"
+      @review="reviewPayment"
     />
     <BookAction v-else-if="edit" :edit="edit" :books="books" @close="edit = undefined" @saved="saved" />
     <AccountReview v-if="review" :account="review" @close="review = undefined" />
@@ -763,6 +764,16 @@ async function load() {
     error.value = (e as Error).message || '读取失败，请重试'
   } finally {
     busy.value = false
+  }
+}
+async function reviewPayment(id: number) {
+  await saved(id)
+  if (error.value || edit.value) return
+  const order = books.value?.orders.find(o => o.id === id)
+  if (order?.status === 'pending' && receipts(id)[0]?.payment_state === 'paid') {
+    edit.value = { action: 'pay', order }
+  } else {
+    app.showInfo('订单状态已有变化，请核对原单。')
   }
 }
 async function saved(id: number, next?: 'account' | 'phone') {

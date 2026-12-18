@@ -84,7 +84,10 @@
       </details>
       <div class="col-span-2 mt-2 flex justify-end gap-2">
         <button type="button" class="btn btn-secondary" :disabled="saving" @click="close">返回</button>
-        <button class="btn btn-primary" :disabled="saving">保存回执</button>
+        <button type="submit" :class="canReview ? 'btn btn-secondary' : 'btn btn-primary'" :disabled="saving">保存回执</button>
+        <button v-if="canReview" type="submit" value="review" class="btn btn-primary" :disabled="saving">
+          保存并核对付款
+        </button>
       </div>
     </form>
   </BaseDialog>
@@ -97,7 +100,7 @@ import { bookAPI, dateTime, minor, money, names, paymentFee, type DeliveryCheck,
 import { observeClient } from '@/api/clientObservations'
 import { ReceiptError, deliveryLabel, localTime, paymentLabels, readReceipt, type ReceiptFields } from './receipt'
 const props = defineProps<{ order: Order; history: Receipt[]; checks?: Record<number, DeliveryCheck> }>()
-const emit = defineEmits<{ close: []; saved: [id: number] }>()
+const emit = defineEmits<{ close: []; saved: [id: number]; review: [id: number] }>()
 const latest = props.history[0]
 const order = props.order
 const form = reactive<ReceiptFields>({
@@ -118,6 +121,7 @@ const form = reactive<ReceiptFields>({
   paid_at: latest?.paid_at || order.paid_at ? localTime(latest?.paid_at || order.paid_at) : ''
 })
 const check = latest ? props.checks?.[latest.id] : undefined
+const canReview = computed(() => !order.paid_at && order.status === 'pending' && form.payment_state === 'paid')
 const confirmed = ref(check?.state === 'waiting')
 const submitted = ref(false)
 const delta = computed(() => Math.max(0, Number(form.delivered) - order.delivered))
@@ -157,8 +161,9 @@ function paste(event: ClipboardEvent) {
     })
   }
 }
-async function save() {
+async function save(event: SubmitEvent) {
   if (saving.value) return
+  const next = canReview.value && (event.submitter as HTMLButtonElement | null)?.value === 'review'
   saving.value = true
   error.value = ''
   try {
@@ -185,7 +190,8 @@ async function save() {
       },
       request
     )
-    emit('saved', id)
+    if (next) emit('review', id)
+    else emit('saved', id)
   } catch (e) {
     error.value = (e as Error).message
   } finally {
