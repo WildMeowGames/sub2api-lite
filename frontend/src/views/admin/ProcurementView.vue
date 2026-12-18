@@ -10,7 +10,7 @@
       <template v-if="withOrder">
         <b>同次采购 · #{{ withOrder.id }}</b>
         <span>{{ withOrder.shop }} · {{ names[withOrder.product] }} × {{ withOrder.quantity }}</span>
-        <span class="text-xs text-gray-500">继续选择商品。各笔款项、交付和库存分别登记。</span>
+        <span class="text-xs text-gray-500">选择同次购买的商品，分别登记实付和库存。</span>
       </template>
       <span v-else-if="linkError" role="alert" class="text-rose-600">{{ linkError }}</span>
       <span v-else>读取采购单…</span>
@@ -19,8 +19,7 @@
     </div>
     <PurchaseBooks v-if="section!=='market'" :key="section" :section="section" />
     <KeepAlive v-else>
-      <ProcurementOffers :key="active.id" :product="active.id" :source-url="active.url" :linked="linked" :waiting="!!withId && !linked" @open-profile="profileOpen = true"
-        @created="showOrder" @lost="router.replace({query:{view:'orders'}})">
+      <ProcurementOffers :key="active.id" :product="active.id" :source-url="active.url" :waiting="!!withId && !linked" @register="selected = $event">
         <div role="group" :aria-label="t('nav.procurement')" class="inline-flex rounded-xl border border-gray-200 bg-white p-1 dark:border-dark-700 dark:bg-dark-800">
           <button v-for="item in products" :key="item.id" type="button" :aria-pressed="active.id === item.id"
             class="flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors"
@@ -34,7 +33,8 @@
         </div>
       </ProcurementOffers>
     </KeepAlive>
-    <PurchaseProfileDialog v-if="profileOpen" @close="profileOpen = false" />
+    <PurchaseRecord v-if="selected" :offer="selected" :product="active.id" :linked="linked"
+      @close="selected = undefined" @saved="showOrder" />
   </AppLayout>
 </template>
 
@@ -42,7 +42,7 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import type { ProcurementProduct } from '@/api/workspace'
+import type { ProcurementProduct, ProcurementOffer } from '@/api/workspace'
 import { bookAPI, names, type Books } from '@/api/purchaseBook'
 import { purchaseSet } from './checkout'
 import PurchaseBooks from './PurchaseBooks.vue'
@@ -50,9 +50,9 @@ import WriteRecovery from './WriteRecovery.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ProcurementOffers from './ProcurementOffers.vue'
-import PurchaseProfileDialog from './PurchaseProfileDialog.vue'
+import PurchaseRecord from './PurchaseRecord.vue'
 
-const profileOpen = ref(false)
+const selected = shallowRef<ProcurementOffer>()
 
 const { t } = useI18n()
 const route = useRoute()
@@ -66,6 +66,7 @@ const withOrder = computed(() => linkedBooks.value?.orders.find(o => o.id === wi
 watch(withId, async (id, _, onCleanup) => {
   let current = true
   onCleanup(() => { current = false })
+  selected.value = undefined
   linkedBooks.value = undefined
   linkError.value = ''
   if (!id) return
@@ -83,8 +84,14 @@ const linked = computed(() => withOrder.value && linkedBooks.value ? {
   expected_members: purchaseSet(linkedBooks.value, withOrder.value.id).orders.length
 } : undefined)
 function showOrder(id: number) {
-  void router.replace({ query: { view: 'orders', order: id } })
+  selected.value = undefined
+  if (withOrder.value && linkedBooks.value) {
+    void router.replace({ query: { view: 'orders', set: purchaseSet(linkedBooks.value, withOrder.value.id).first } })
+  } else {
+    void router.replace({ query: { view: 'orders', order: id } })
+  }
 }
+watch(() => route.fullPath, () => { selected.value = undefined })
 const products = [
   {
     id: 'chatgpt-plus',

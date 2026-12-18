@@ -18,23 +18,23 @@ describe('关页与丢失响应后的本地结果核对', () => {
     for (const item of pendingWrites()) dismissWrite(item.trace)
     vi.useRealTimers()
   })
-  it('发送前只保存定位信息，响应丢失后查询已提交的原记录，不重发付款', async () => {
+  it('发送前只保存定位信息，响应丢失后查询已提交的原记录，不重复登记', async () => {
     const trace = crypto.randomUUID()
     apiClient.post.mockImplementation(async () => {
       const raw = localStorage.getItem(writePrefix + trace)!
-      expect(JSON.parse(raw)).toMatchObject({ action: 'pay', order: 5, trace })
+      expect(JSON.parse(raw)).toMatchObject({ action: 'record_purchase', order: 5, trace })
       expect(raw).not.toMatch(/secret|transaction_no|amount/)
       expect(pendingWrites()).toHaveLength(0)
       throw { status: 0 }
     })
     apiClient.get.mockResolvedValue({ data: { committed: true, id: 5, order_id: 5 } })
     const wrapper = mount(WriteRecovery)
-    await expect(bookAPI.save('pay', { transaction_no: 'secret', order_id: 5, amount: 1890 }, trace))
+    await expect(bookAPI.save('record_purchase', { transaction_no: 'secret', order_id: 5, amount: 1890 }, trace))
       .rejects.toMatchObject({ status: 0 })
     await flushPromises()
     expect(wrapper.text()).toContain('本地已保存')
     expect(wrapper.text()).toContain('采购单 #5')
-    expect(apiClient.get).toHaveBeenCalledWith('/procurement/results/' + trace, { params: { action: 'pay', job: undefined } })
+    expect(apiClient.get).toHaveBeenCalledWith('/procurement/results/' + trace, { params: { action: 'record_purchase', job: undefined } })
     await vi.advanceTimersByTimeAsync(60000)
     expect(apiClient.post).toHaveBeenCalledOnce()
     expect(apiClient.get).toHaveBeenCalledOnce()
@@ -61,7 +61,7 @@ describe('关页与丢失响应后的本地结果核对', () => {
     wrapper.unmount()
   })
   it('成功及明确的校验错误不留待查记录，服务异常保留原编号', async () => {
-    const run = (status: number) => trackWrite(crypto.randomUUID(), 'receipt', 1, undefined, async () => {
+    const run = (status: number) => trackWrite(crypto.randomUUID(), 'deliver', 1, undefined, async () => {
       if (status !== 200) throw { status }
       return 4
     })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ProcurementOffer } from '@/api/workspace'
-import { clampQuantity, groupMerchants, quantityRange } from '../procurement'
+import { groupMerchants } from '../procurement'
 
 function offer(id: string, sourceId: string, changes: Partial<ProcurementOffer> = {}): ProcurementOffer {
   return {
@@ -34,17 +34,5 @@ describe('procurement merchant cards', () => {
     const [shop] = groupMerchants(offers, ' ctai ')
     expect(shop.url).toBe('')
     expect(shop.offers[0].url).toBe('')
-  })
-})
-
-describe('Plus purchase quantities', () => {
-  it('uses store limits and clamps invalid or out-of-range quantities', () => {
-    const row = offer('a', 'a', { minOrderQuantity: 2, stockCount: 15 })
-    const range = quantityRange(row, { minimum: 3, maximum: 5 })
-    expect([1, 3.5, 4, 99].map(q => clampQuantity(q, range))).toEqual([3, 3, 4, 5])
-    expect(quantityRange(row, { minimum: 3 }).maximum).toBe(15)
-    expect(quantityRange(row, { minimum: 16 }).disabled).toBe(true)
-    expect(quantityRange(row, { maximum: 0 }).disabled).toBe(true)
-    expect(quantityRange({ ...row, status: 'out_of_stock' }).disabled).toBe(true)
   })
 })

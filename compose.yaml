@@ -27,7 +27,6 @@ services:
       SERVER_MODE: release
       RUN_MODE: simple
       LITE_PRICEAI_PROXY: "${LITE_PRICEAI_PROXY:-}"
-      LITE_MERCHANT_PROXY: "${LITE_MERCHANT_PROXY:-}"
       DATABASE_HOST: postgres
       DATABASE_PORT: "5432"
       DATABASE_USER: lite

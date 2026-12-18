@@ -21,7 +21,7 @@ func (r liteResultReader) LookupLiteWrite(_ context.Context, id, action string, 
 	if action == "refund" {
 		return service.LiteWriteResult{}, errors.New("read error")
 	}
-	if id == r.request && action == "pay" {
+	if id == r.request && action == "record_purchase" {
 		return service.LiteWriteResult{Committed: true, OrderID: 18, ID: 18}, nil
 	}
 	return service.LiteWriteResult{}, nil
@@ -36,13 +36,13 @@ func TestLiteBookResult(t *testing.T) {
 		code  int
 		want  string
 	}{
-		{id + "?action=pay", 200, `"committed":true`},
-		{id + "?action=receipt", 200, `"committed":false`},
-		{uuid.NewString() + "?action=pay", 200, `"committed":false`},
+		{id + "?action=record_purchase", 200, `"committed":true`},
+		{id + "?action=deliver", 200, `"committed":false`},
+		{uuid.NewString() + "?action=record_purchase", 200, `"committed":false`},
 		{id + "?action=create_account", 400, "请核对"},
 		{id + "?action=create_account&job=8", 200, `"committed":false`},
 		{id + "?action=refund", 500, "暂时无法"},
-		{"invalid?action=pay", 400, "请核对"},
+		{"invalid?action=record_purchase", 400, "请核对"},
 		{id + "?action=unknown", 400, "请核对"},
 	} {
 		w := httptest.NewRecorder()

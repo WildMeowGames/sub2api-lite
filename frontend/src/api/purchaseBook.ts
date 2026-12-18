@@ -1,7 +1,6 @@
 import { apiClient } from './client'
 import { observeRequestFailure } from './clientObservations'
 import { trackWrite } from './writeRecovery'
-import type { ProcurementOffer, ProcurementProduct } from './workspace'
 
 export type Product = 'account' | 'phone' | 'fee'
 export interface Order {
@@ -22,7 +21,7 @@ export interface Order {
   unit_price: number | null
   method: string
   status: string
-  merchant_order: string
+  merchant_order: string | null
   paid_at: string
   created_at: string
   payment_id: number
@@ -55,8 +54,8 @@ export interface Cash {
   payment_fee?: number | null
   id: number
   order_id: number
-  merchant_order: string
-  transaction_no: string
+  merchant_order: string | null
+  transaction_no: string | null
   method: string
   currency: string
   amount: number
@@ -82,32 +81,6 @@ export interface Job {
   status: string
   reason: string
   updated_at: string
-}
-export interface Receipt {
-  page_amount?: number | null
-  payment_fee?: number | null
-  id: number
-  order_id: number
-  merchant_order: string
-  transaction_no: string | null
-  payment_state: 'unknown' | 'pending' | 'paid' | 'closed' | 'refunded'
-  method: string | null
-  amount: number | null
-  currency: string
-  quantity: number | null
-  delivered: number | null
-  paid_at: string | null
-  recorded_at: string
-}
-export interface DeliveryCheck {
-  receipt_id: number
-  order_id: number
-  target: number
-  state: 'waiting' | 'applied' | 'superseded' | 'withdrawn'
-  revision: number
-  added: number
-  confirmed_at: string
-  resolved_at: string | null
 }
 export const phoneDelivery = {
   unknown: '尚未确认', received: '已收到', missing: '未收到', expired: '已失效'
@@ -144,51 +117,8 @@ export interface Owner {
   ever_degraded: boolean
   created_at: string
 }
-export interface StoredQuote {
-  trace_id: string
-  recorded_at?: string
-  store_price?: number | null
-  quantity: number
-  method: string
-  total?: number | null
-  fee?: number | null
-  buyer_fee?: boolean | null
-  subtotal?: number | null
-}
-export interface CheckoutReview {
-  checkout_id: number
-  method: string
-  quantity: number
-  lookup_trace: string | null
-  checked_at: string | null
-  total: number | null
-  minimum: number | null
-  maximum: number | null
-  fee: number | null
-  buyer_fee: boolean | null
-  changed: boolean
-}
-export interface CheckoutAttempt {
-  id: number
-  order_id: number
-  state: 'unconfirmed' | 'not_ordered' | 'identified' | 'paid'
-  started_at: string
-  resolved_at: string | null
-}
-export type CashierState = 'browser' | 'submitting' | 'unknown' | 'pending' | 'syncing' | 'manual' | 'received' | 'paid' | 'closed' | 'refunded'
-export type PaymentMethod = 'wechat' | 'alipay'
-export type CashierResult =
-  | { state: 'ready'; id: number; url: string; total: number }
-  | { state: 'existing' | 'unknown' | 'rejected'; id: number }
-  | { state: 'price'; total: number }
-  | { state: 'quantity'; minimum: number; maximum: number | null }
-  | { state: 'method'; methods?: PaymentMethod[] }
-  | { state: 'input'; message: string; profile: boolean }
-  | { state: 'browser'; id: number }
-
 export interface Books {
-  cashiers?: Record<number, boolean>
-  cashier_states?: Record<number, CashierState>
+  delivery_units?: Record<number, boolean>
   source_history?: Record<number, { degraded_at?: string; removed_at?: string; upstream_at?: string }>
   phone_attribution?: Record<number, {
     target_unit: number | null
@@ -196,12 +126,7 @@ export interface Books {
     reason: 'task' | 'time' | 'no_owner' | 'no_source' | 'currency'
   }>
   purchase_sets?: Record<number, number>
-  checkouts?: Record<number, CheckoutAttempt>
-  checkout_reviews?: Record<number, CheckoutReview>
-  quotes?: Record<number, StoredQuote>
-  receipts: Receipt[]
-  delivery_checks?: Record<number, DeliveryCheck>
-  checkout_changes: Record<number, { quoted_quantity: number; preferred_method: string }>
+  receipts: { id: number; order_id: number; delivered: number | null }[]
   holds: Hold[]
   phone_reviews?: PhoneReview[]
   week: Record<number, string>
@@ -213,22 +138,14 @@ export interface Books {
   accounts: Owner[]
   allocations: { payment_id: number; target_order: number; amount: number }[]
 }
-export interface Quote {
-  offer: ProcurementOffer
-  product: ProcurementProduct
-  offset: number
-  quantity: number
-}
 export interface Edit {
   action: string
-  withOrder?: Order
   order?: Order
   stock?: Stock
   cash?: Cash
   job?: Job
   hold?: Hold
   owner?: Owner
-  quote?: Quote
   ids?: number[]
 }
 export const names: Record<string, string> = {
@@ -242,7 +159,6 @@ export const names: Record<string, string> = {
   company: '公司支付',
   pending: '待付款',
   review: '待核对',
-  receipt: '保存回执',
   hold_phone: '预留接码权益',
   release_phone: '确认未扣费并释放',
   uncertain_phone: '标记扣费待核对',
@@ -274,10 +190,7 @@ export const names: Record<string, string> = {
   verify: '待复查',
   verified: '已核实',
   removed: '本地移除',
-  order: '登记采购',
-  checkout: '前往商家结算',
-  reset_checkout: '确认未下单',
-  pay: '核对付款',
+  record_purchase: '登记采购',
   refund: '登记退款',
   deliver: '确认交付',
   reserve: '发起授权',
@@ -308,23 +221,14 @@ export const names: Record<string, string> = {
 }
 export const money = (v: number | null | undefined, currency: string) =>
   v == null ? '未记录' : (currency === 'CNY' ? '¥' : currency + ' ') + (v / 100).toFixed(2)
+export const localTime = (s?: string | null) => {
+  const d = s ? new Date(s) : new Date()
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19)
+}
 export const dateTime = (s?: string | null) => (s ? new Date(s).toLocaleString('sv-SE').slice(0, 16) : '—')
 export const bookAPI = {
-  async purchase(quote: Quote, method: PaymentMethod, request: string, limit: number, linked?: { with_order: number; expected_members: number }) {
-    const { offer, quantity, product, offset } = quote
-    const data = {
-      request, method, quantity, offset, ...linked, url: offer.url,
-      product: product === 'chatgpt-plus' ? 'account' : 'phone',
-      offer_id: offer.id, source_id: offer.sourceId, unit_price: Math.round((offer.price ?? 0) * 100),
-      max_total: limit, visitor: offer.url.startsWith('https://www.16688.') ? crypto.randomUUID() : undefined
-    }
-    return (await apiClient.post<CashierResult>('/procurement/cashier', data, { timeout: 150000 })).data
-  },
-  async resumePayment(id: number) {
-    return (await apiClient.post<{ id: number; url: string }>('/procurement/cashier/' + id, {})).data
-  },
-  async paymentResult(id: number) {
-    return (await apiClient.post<{ state: CashierState }>('/procurement/cashier/' + id + '/result', {}, { timeout: 75000 })).data.state
+  async delivery(unit: number) {
+    return (await apiClient.post<{ content: string }>('/procurement/delivery/' + unit, {})).data.content
   },
   async read() {
     return (await apiClient.get<Books>('/procurement/books')).data

@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/httpclient"
@@ -59,17 +58,10 @@ type procurementPage struct {
 }
 
 type procurementFeed struct {
-	client      *http.Client
-	pages       *cache.Cache
-	requests    singleflight.Group
-	merchant    *http.Client
-	lookupMu    sync.Mutex
-	lookups     int
-	slots       chan struct{}
-	retryDelay  [2]time.Duration
-	journal     service.LiteActivityWriter
-	checkpoints service.LiteMarketStore
-	revision    int64
+	client   *http.Client
+	pages    *cache.Cache
+	requests singleflight.Group
+	journal  service.LiteActivityWriter
 }
 
 func newProcurementFeed() *procurementFeed {
@@ -81,16 +73,7 @@ func newProcurementFeed() *procurementFeed {
 		// A bad optional proxy should only affect the procurement page.
 		return nil
 	}
-	goods, err := httpclient.GetClient(httpclient.Options{
-		// Buyer information and checkout traffic are independent of the quote feed.
-		ProxyURL: os.Getenv("LITE_MERCHANT_PROXY"), HandshakeTimeout: 20 * time.Second, Timeout: 45 * time.Second,
-	})
-	if err != nil {
-		return nil
-	}
 	return &procurementFeed{
-		merchant: &http.Client{Transport: goods.Transport, Timeout: goods.Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		slots:    make(chan struct{}, 6), retryDelay: [2]time.Duration{2 * time.Second, 8 * time.Second},
 		client: &http.Client{
 			Transport: client.Transport, Timeout: client.Timeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

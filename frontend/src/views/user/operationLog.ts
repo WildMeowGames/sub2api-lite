@@ -25,13 +25,7 @@ export const outcomes: Record<string, string> = {
 }
 export const labels: Record<string, string> = {
   ...names,
-  cashier_check: '核对购买信息', cashier_order: '创建商家订单', cashier_status: '同步支付状态',
-  cashier_result: '读取本次付款结果', cashier_unknown: '下单结果未确认，已停止重复提交',
-  cashier_link: '付款链接缺失或无效', cashier_open: '已有同商品订单', cashier_manual: '请核对原单',
-  cashier_pending: '等待扫码付款', cashier_paid: '商家确认付款', cashier_refunded: '商家已退款',
-  cashier_syncing: '商家正在更新结果', cashier_closed: '商家已关单', cashier_received: '商家返回待核对',
-  profile_unavailable: '无法读取购买资料', checkout_input: '购买资料或选项待补充',
-  quantity_changed: '库存或限购有变化', payment_unavailable: '支付方式不可用', price_changed: '整单金额有变化',
+  record_purchase: '登记采购',
   partial_feed: '部分报价需要更新', quote_total: '查询整单应付', quote_unconfirmed: '暂未确认整单金额', product_detail: '查询商品', payment_methods: '查询支付方式', market_offers: '刷新报价',
   market_trend: '刷新行情', review: '账号回看', compare: '降智分析', load_gap: '并发采集缺口',
   save_lookup: '保存商家询价进度', restore_lookup: '重启后恢复商家询价',

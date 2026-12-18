@@ -14,7 +14,6 @@ import (
 	"math"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -38,71 +37,6 @@ func (h *WorkspaceHandler) Books(c *gin.Context) {
 		return
 	}
 	response.Success(c, data)
-}
-
-// The UI can create a local draft and hand off to the shop. Only a separate
-// reconciliation with an order and transaction number creates a payment.
-func (h *WorkspaceHandler) OrderQuote(c *gin.Context, p map[string]any) error {
-	delete(p, "store_price")
-	delete(p, "store_estimate")
-	link, _ := p["url"].(string)
-	if link == "" {
-		delete(p, "lookup_trace")
-		p["platform"] = "manual"
-		return nil
-	}
-	if !goods16688.MatchString(link) && !goodsWZYP.MatchString(link) {
-		return errors.New("不支持的商品链接，可无链接手动记账")
-	}
-	product := "chatgpt-plus"
-	if p["product"] == "phone" {
-		product = "openai-phone-verification"
-	} else if p["product"] != "account" {
-		return errors.New("商品类型有误")
-	}
-	if h.offers == nil {
-		return errors.New("报价服务不可用")
-	}
-	offset, _ := p["offset"].(float64)
-	if offset < 0 || offset > procurementMaxOffset || int(offset)%procurementPageSize != 0 {
-		return errors.New("无效的报价页面")
-	}
-	page, err := h.offers.load(c.Request.Context(), product, int(offset), false)
-	if err != nil || page.Degraded {
-		return errors.New("暂时无法核对报价，请刷新后重试")
-	}
-	for _, v := range page.Offers {
-		if v.URL != link || v.SourceID != p["source_id"] || v.ID != p["offer_id"] {
-			continue
-		}
-		qty, _ := p["quantity"].(float64)
-		if v.Price == nil || math.Round(*v.Price*100) != p["unit_price"] || v.Currency != p["currency"] || v.Status == "out_of_stock" || v.EffectiveStatus == "sold_out" ||
-			(v.StockCount != nil && qty > float64(*v.StockCount)) || (v.MinOrderQuantity != nil && qty < float64(*v.MinOrderQuantity)) {
-			return errors.New("报价或可购数量有变化，请刷新后重新确认")
-		}
-		p["shop"] = strings.TrimSpace(v.SourceStoreName)
-		if p["shop"] == "" {
-			p["shop"] = v.SourceName
-		}
-		p["title"] = v.SourceTitle
-		h.offers.attachStoreQuote(p, link, int(qty))
-		if expected, requested := p["expected_total"]; requested {
-			q, ok := p["store_estimate"].(*merchantTotal)
-			if !ok || expected != float64(q.Total) {
-				return errors.New("商家整单询价已过期或变化，请刷新后重新核对")
-			}
-		} else {
-			// An explicit market-only draft must not silently acquire a late estimate.
-			delete(p, "store_estimate")
-		}
-		delete(p, "expected_total")
-		p["platform"] = "wzyp"
-		if goods16688.MatchString(link) {
-			p["platform"] = "16688"
-		}
-		return nil
-	}
-	return errors.New("原报价已更新，请刷新后重新确认")
 }
 
 func (h *WorkspaceHandler) BookResult(c *gin.Context) {
@@ -170,10 +104,6 @@ func (h *WorkspaceHandler) BookCommand(c *gin.Context) {
 	}
 	event.OrderID, event.AccountID, event.JobID = number("order_id"), number("account_id"), number("job_id")
 	event.Info = service.LiteActivityInfo{Quantity: number("quantity"), UnitID: number("unit_id"), CashID: number("cash_id"), ClaimID: number("claim_id"), HoldID: number("hold_id")}
-	event.Info.ReceiptID = number("receipt_id")
-	if event.Info.ReceiptID == 0 && op == "receipt" {
-		event.Info.ReceiptID = number("previous")
-	}
 	for key, target := range map[string]**int64{"expected_delivered": &event.Info.Expected, "delivered": &event.Info.Delivered} {
 		if value, ok := input.Data[key].(float64); ok && value >= 0 && value <= 10000 && value == math.Trunc(value) {
 			n := int64(value)
@@ -184,12 +114,14 @@ func (h *WorkspaceHandler) BookCommand(c *gin.Context) {
 		response.BadRequest(c, "未知操作")
 		return
 	}
-	if op == "order" {
-		if err := h.OrderQuote(c, input.Data); err != nil {
-			event.Reason = err.Error() // Local fixed messages only.
+	if op == "record_purchase" {
+		data, err := h.preparePurchase(input.Data)
+		if err != nil {
+			event.Reason = err.Error()
 			response.BadRequest(c, err.Error())
 			return
 		}
+		input.Data = data
 	}
 	raw, err := json.Marshal(input.Data)
 	if err != nil {

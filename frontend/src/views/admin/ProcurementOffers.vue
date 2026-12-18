@@ -16,9 +16,6 @@
           <Icon name="refresh" size="sm" :class="{ 'animate-spin': loading && !requestedOffset }" />
           {{ t('procurement.refresh') }}
         </button>
-        <button type="button" class="btn btn-secondary" @click="$emit('openProfile')">
-          <Icon name="user" size="sm" /> {{ t('procurement.profile') }}
-        </button>
       </div>
     </div>
 
@@ -104,17 +101,19 @@
           <p class="mt-2 line-clamp-2 h-10 break-words text-[13px] leading-5 text-gray-600 dark:text-gray-300" :title="offer.sourceTitle">
             {{ offer.sourceTitle }}
           </p>
-          <PurchaseRow :key="offer.url" v-model:method="method" :offer="offer" :product="product"
-            :offset="offsets.get(offer.id) ?? 0" :linked="linked" :waiting="waiting"
-            @created="emit('created', $event)" @lost="emit('lost')" @open-profile="emit('openProfile')" />
-          <footer class="mt-2.5 flex h-5 items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
+          <div class="mt-3 flex items-center gap-2">
+            <a v-if="offer.url" :href="offer.url" target="_blank" rel="noopener noreferrer"
+              class="btn btn-secondary btn-sm flex-1 justify-center">
+              前往商品页 <Icon name="externalLink" size="xs" />
+            </a>
+            <button type="button" class="btn btn-primary btn-sm flex-1" :disabled="waiting"
+              @click="emit('register', offer)">登记采购</button>
+          </div>
+          <footer class="mt-2.5 flex items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
             <time :datetime="offer.sourceUpdatedAt || offer.capturedAt">
               {{ t('procurement.updated', { time: formatTime(offer.sourceUpdatedAt || offer.capturedAt) }) }}
             </time>
-            <a v-if="offer.url" class="external" :href="offer.url" target="_blank" rel="noopener noreferrer">
-              {{ offer.url.startsWith('https://wzyp.cn/') ? 'wzyp' : offer.url.startsWith('https://www.16688.') ? '16688' : '' }}
-              {{ t('procurement.view') }} <Icon name="externalLink" size="xs" />
-            </a>
+            <span>{{ offer.url.startsWith('https://wzyp.cn/') ? 'wzyp' : offer.url.startsWith('https://www.16688.') ? '16688' : '' }}</span>
           </footer>
         </div>
       </article>
@@ -143,20 +142,15 @@ import { workspaceAPI, type ProcurementOffer, type ProcurementProduct } from '@/
 import Icon from '@/components/icons/Icon.vue'
 import { availability, formatQuote, groupMerchants } from './procurement'
 import { sourceCounts } from './merchantQuality'
-import { bookAPI, type PaymentMethod } from '@/api/purchaseBook'
-import PurchaseRow from './PurchaseRow.vue'
+import { bookAPI } from '@/api/purchaseBook'
 import ProcurementTrend from './ProcurementTrend.vue'
 
-const emit = defineEmits<{ openProfile: []; created: [id: number]; lost: [] }>()
-const offsets = new Map<string, number>()
+const emit = defineEmits<{ register: [offer: ProcurementOffer] }>()
 const props = defineProps<{
   product: ProcurementProduct
   sourceUrl: string
-  linked?: { with_order: number; expected_members: number }
   waiting?: boolean
 }>()
-const method = useStorage<PaymentMethod>('procurement.paymentMethod', 'alipay')
-if (!['wechat', 'alipay'].includes(method.value)) method.value = 'alipay'
 const { t } = useI18n()
 const search = ref('')
 const favoritesKey = 'procurement.' + props.product + '.favorites'
@@ -243,7 +237,7 @@ async function load(offset: number, manual = false) {
     let next = 0
     do {
       const page = await workspaceAPI.offers(props.product, current, manual)
-      for (const offer of page.offers) { byId.set(offer.id, offer);offsets.set(offer.id,current) }
+      for (const offer of page.offers) byId.set(offer.id, offer)
       count = page.total
       if (!current) {
         latest = page.generatedAt

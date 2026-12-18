@@ -14,25 +14,18 @@ import (
 )
 
 type WorkspaceHandler struct {
-	keys     *service.APIKeyService
-	repo     service.PersonalRepository
-	offers   *procurementFeed
-	settings service.SettingRepository
-	cipher   service.SecretEncryptor
+	keys   *service.APIKeyService
+	repo   service.PersonalRepository
+	offers *procurementFeed
+	cipher service.SecretEncryptor
 }
 
-func NewWorkspaceHandler(keys *service.APIKeyService, repo service.PersonalRepository, settings service.SettingRepository, cipher service.SecretEncryptor) *WorkspaceHandler {
+func NewWorkspaceHandler(keys *service.APIKeyService, repo service.PersonalRepository, cipher service.SecretEncryptor) *WorkspaceHandler {
 	offers := newProcurementFeed()
 	if offers != nil {
 		offers.journal, _ = repo.(service.LiteActivityWriter)
-		offers.checkpoints, _ = repo.(service.LiteMarketStore)
-		offers.restoreLookups()
 	}
-	h := &WorkspaceHandler{keys: keys, repo: repo, offers: offers, settings: settings, cipher: cipher}
-	if offers != nil && cipher != nil {
-		go h.watchCashiers(0)
-	}
-	return h
+	return &WorkspaceHandler{keys: keys, repo: repo, offers: offers, cipher: cipher}
 }
 
 func (h *WorkspaceHandler) key(c *gin.Context) (int64, string, bool) {

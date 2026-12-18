@@ -1,4 +1,4 @@
-import type { ProcurementOffer, PurchaseLimits } from '@/api/workspace'
+import type { ProcurementOffer } from '@/api/workspace'
 import { nameMatcher } from '@/utils/nameSearch'
 import { sanitizeUrl } from '@/utils/url'
 
@@ -43,19 +43,6 @@ export function groupMerchants(offers: ProcurementOffer[], search = '') {
   }
   for (const merchant of groups.values()) merchant.offers.sort(compareOffers)
   return [...groups.values()].sort((a, b) => compareOffers(a.offers[0], b.offers[0]))
-}
-
-export function quantityRange(offer: ProcurementOffer, limits?: PurchaseLimits) {
-  const minimum = Math.max(1, limits?.minimum ?? offer.minOrderQuantity ?? 1)
-  const maximum = limits?.maximum ?? offer.stockCount ?? undefined
-  const disabled = !offer.url || availability(offer) === 'outOfStock' || (maximum != null && maximum < minimum)
-  return { minimum, maximum, disabled }
-}
-
-export function clampQuantity(value: number, range: ReturnType<typeof quantityRange>) {
-  if (range.disabled) return 0
-  const amount = Number.isSafeInteger(value) ? value : range.minimum
-  return Math.max(range.minimum, Math.min(range.maximum ?? Number.MAX_SAFE_INTEGER, amount))
 }
 
 export function formatQuote(price: number | null | undefined, currency = 'CNY') {
