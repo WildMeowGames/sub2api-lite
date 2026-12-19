@@ -181,7 +181,7 @@
                       <span v-if="j.status !== 'done' && j.reason && j.reason !== 'verified'">{{ names[j.reason] || j.reason }}</span>
                       <div v-for="h in holds(j.id)" :key="h.id" class="space-x-2">
                         <span>#{{ h.unit_id }} · {{ names[h.state] }}</span>
-                        <span v-if="h.state === 'uncertain' && unit(h.unit_id)?.state === 'expired'">权益已过期</span>
+                        <span v-if="h.state === 'uncertain' && unit(h.unit_id)?.state === 'expired'">接码已过期</span>
                         <template v-if="h.state === 'reserved' || h.state === 'uncertain'">
                           <button @click="edit = { action: 'spent_phone', job: j, hold: h }">已消耗</button>
                           <button @click="edit = { action: 'release_phone', job: j, hold: h }">未扣费</button>

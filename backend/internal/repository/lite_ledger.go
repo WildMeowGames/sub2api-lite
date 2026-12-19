@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
+
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/lib/pq"
 )
@@ -65,7 +67,7 @@ func (r *personalRepository) BookCommand(ctx context.Context, request, op string
 	if errors.As(err, &pg) {
 		switch pg.Code {
 		case "P0001":
-			return 0, service.BookError(pg.Message)
+			return 0, service.BookError(strings.ReplaceAll(pg.Message, "接码权益", "接码"))
 		case "23505":
 			if pg.Constraint == "lite_delivery_items_fingerprint_key" {
 				return 0, service.BookError("交付内容已登记，请检查库存和「已删除」。已删除的采购可恢复，也可彻底删除后重新登记")

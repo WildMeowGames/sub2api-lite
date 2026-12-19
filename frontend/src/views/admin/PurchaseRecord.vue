@@ -11,7 +11,7 @@
       <div v-else class="grid grid-cols-2 gap-3">
         <label>商家名称<input v-model.trim="shop" class="input" required placeholder="输入店主或商家名" /></label>
         <label>类别<select v-model="kind" class="input">
-          <option value="account">账号</option><option value="phone">接码权益</option>
+          <option value="account">{{ names.account }}</option><option value="phone">{{ names.phone }}</option>
         </select></label>
       </div>
       <div class="space-y-2">

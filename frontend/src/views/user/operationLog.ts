@@ -31,7 +31,7 @@ export const labels: Record<string, string> = {
   save_lookup: '保存商家询价进度', restore_lookup: '重启后恢复商家询价',
   load_write: '保存并发采样', week_capture: '七日质量采样',
   save_profile: '保存采购资料', quota_write: '保存额度记录',
-  job_state: '授权状态', claim_job: '领取授权任务', save_job: '保存授权结果', hold_state: '权益占用',
+  job_state: '授权状态', claim_job: '领取授权任务', save_job: '保存授权结果', hold_state: '接码占用',
   phone_review: '接码扣费与交付核对', owner: '本人核对', manual_review: '人工核对', no_delivery: '未收到交付', rejected: '服务方拒绝', unexpected: '其他异常',
   delivery_check: '核对收货', applied: '已核对入库', superseded: '已被新回执替代', withdrawn: '已撤回确认',
   checkout_state: '商家结算进度', identified: '已记录原单', not_ordered: '已核实未下单',

@@ -70,7 +70,7 @@ func (h *WorkspaceHandler) preparePurchase(data map[string]any) (map[string]any,
 		return nil, errors.New("请填写商家名称并选择类别")
 	}
 	if p.Title == "" {
-		p.Title = map[string]string{"phone": "接码权益", "account": "账号"}[p.Product]
+		p.Title = map[string]string{"phone": "接码", "account": "账号"}[p.Product]
 	}
 	platform := "manual"
 	switch {

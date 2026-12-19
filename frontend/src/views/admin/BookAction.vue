@@ -24,16 +24,16 @@
             class="input"
             :placeholder="
               product === 'phone'
-                ? '每行一份权益编号。仅限可保留的权益，请勿输入短信验证码。'
+                ? '每行一个接码编号，请勿输入短信验证码。'
                 : '每行一个邮箱或内部编号，请勿输入密码或令牌。'
             "
           ></textarea>
         </label>
       </template>
       <label v-if="action === 'hold_phone'" class="col-span-2"
-        >任务 #{{ job?.id }} · 接码权益
+        >任务 #{{ job?.id }} · {{ names.phone }}
         <select v-model="phone" class="input">
-          <option value="">优先预留最早到期的可用权益</option>
+          <option value="">优先预留最早到期的可用接码</option>
           <option
             v-for="s in books?.stock.filter((s) => s.product === 'phone' && s.state === 'ready')"
             :key="s.id"
@@ -48,12 +48,12 @@
         只占用已有库存。确认实际扣费后再登记消耗，库存不足不会自动购买。
       </p>
       <p v-if="edit.hold" class="col-span-2">
-        任务 #{{ job?.id }} · 权益 #{{ edit.hold.unit_id }}。
+        任务 #{{ job?.id }} · {{ names.phone }} #{{ edit.hold.unit_id }}。
         {{
           action === 'spent_phone'
             ? job?.status === 'skipped' ? '原任务已跳过。扣费保留在原任务下，可以稍后从库存补记归属。' : '确认已扣费后，消耗只计入本次任务。'
             : action === 'release_phone'
-              ? '确认未扣费后释放预留。已过期或作废的权益不会重新入库。'
+              ? '确认未扣费后释放预留。已过期或作废的接码不会重新入库。'
               : action === 'review_phone'
                 ? '已扣费。本次只补记交付情况，保留原记录，库存和费用不变。'
                 : '结果未知期间保留占用，跳过或完成任务后仍需核对。'
@@ -85,7 +85,7 @@
         </select></label
       >
       <p v-if="action === 'consume'" class="col-span-2">
-        仅登记已实际使用的 1 份接码权益，成本会计入所选账号。
+        仅登记实际使用的 1 次接码，成本会计入所选账号。
       </p>
       <p v-if="problem" role="alert" class="col-span-2 text-rose-600">{{ problem }}
         <a :href="'/usage?view=activity&trace=' + request" class="ml-2 underline" target="_blank" rel="noopener">查看操作日志</a>

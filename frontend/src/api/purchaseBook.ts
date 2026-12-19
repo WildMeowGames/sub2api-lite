@@ -145,13 +145,13 @@ export interface Edit {
 }
 export const names: Record<string, string> = {
   account: '账号',
-  phone: '接码权益',
+  phone: '接码',
   wechat: '微信',
   alipay: '支付宝',
   other: '其他',
   pending: '待付款',
   review: '待核对',
-  hold_phone: '预留接码权益',
+  hold_phone: '预留接码',
   release_phone: '确认未扣费并释放',
   uncertain_phone: '标记扣费待核对',
   spent_phone: '确认已消耗',
