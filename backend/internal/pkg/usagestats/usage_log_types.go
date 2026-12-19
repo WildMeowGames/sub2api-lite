@@ -292,6 +292,8 @@ type UsageLogFilters struct {
 	ExactTotal bool
 	// TrendByModel splits each time bucket by requested model on the dashboard.
 	TrendByModel bool
+	// SummaryOnly omits endpoint groupings on the personal usage page.
+	SummaryOnly bool
 }
 
 // UsageStats represents usage statistics

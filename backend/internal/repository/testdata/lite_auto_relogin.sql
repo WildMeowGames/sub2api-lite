@@ -112,11 +112,17 @@ BEGIN
  ASSERT snap->>'reason'='account_deactivated' AND snap->>'five_used'='53' AND snap->>'seven_used'='67';
  ASSERT (SELECT NOT schedulable AND status='error' FROM accounts WHERE id=ids[2]);
  ASSERT lite_queue_inventory_login(gen_random_uuid(),jsonb_build_object('unit_ids',to_jsonb(u)))=0;
+ -- This fixture was held for phone verification. A subsequent 401 may only
+ -- create a new renewal after its successful manual sign-in.
+ UPDATE lite_authorizations SET status='done',reason='verified',phase='login_complete'
+   WHERE account_id=ids[4] AND status='failed' AND reason='phone_verification_required';
+ UPDATE accounts SET status='active',error_message='',credentials=credentials||'{"access_token":"verified-4"}' WHERE id=ids[4];
+ ASSERT NOT EXISTS(SELECT FROM lite_current_access WHERE account_id=ids[4]);
  -- A structured deactivation from token renewal carries the same classification.
  UPDATE accounts SET status='error',error_message='HTTP 401 · 上游认证失败，请重新查询额度或重新授权' WHERE id=ids[4];
- SELECT id INTO STRICT jid FROM lite_authorizations WHERE account_id=ids[4] AND unit_id IS NULL AND status='failed';
+ SELECT id INTO STRICT jid FROM lite_authorizations WHERE account_id=ids[4] AND unit_id IS NULL AND status='renew';
  UPDATE lite_authorizations SET status='checking',attempts=1,phase='renew_start' WHERE id=jid;
- ver:=encode(sha256(convert_to('rejected-4','UTF8')),'hex');
+ ver:=encode(sha256(convert_to('verified-4','UTF8')),'hex');
  ASSERT NOT lite_confirm_upstream_deletion(jid,1,'stale',gen_random_uuid()::text,'account_deactivated');
  ASSERT NOT EXISTS(SELECT FROM lite_upstream_deletions WHERE account_id=ids[4]);
  UPDATE lite_authorizations SET status='checking',attempts=2,phase='renew_start' WHERE id=jid;

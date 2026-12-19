@@ -639,6 +639,16 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if account.Platform == PlatformOllamaCloud && input.Type != "" && input.Type != AccountTypeAPIKey {
 		return nil, errors.New("ollama_cloud accounts only support apikey credentials")
 	}
+	var verifiedJobID int64
+	if account.IsOpenAIOAuth() {
+		verifiedJobID, err = s.verifyManualAccess(ctx, account, input)
+		if err != nil {
+			return nil, err
+		}
+		if verifiedJobID != 0 {
+			account.Status, account.ErrorMessage = StatusActive, ""
+		}
+	}
 	// B2-③ 保存期无价门禁的触发判定快照：必须在应用本次请求的变更之前采集。
 	prevPlatform := account.Platform
 	prevOutboundSet := append([]string(nil), ollamaCloudOutboundModelNames(account)...)
@@ -910,7 +920,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if updater != nil {
 		if err := updater.UpdateSelectedFields(
 			ctx, account, AccountEditFields{
-				SetName: input.Name != "", SetNotes: input.Notes != nil,
+				SetName: input.Name != "", SetNotes: input.Notes != nil, VerifiedAccessJobID: verifiedJobID,
 			},
 		); err != nil {
 			return nil, err
@@ -1048,6 +1058,23 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 		Results:    make([]BulkUpdateAccountResult, 0, len(input.AccountIDs)),
 	}
 
+	issues, err := accountAccessIssues(ctx, s.accountRepo, input.AccountIDs)
+	if err != nil {
+		return nil, err
+	}
+	if len(issues) > 0 {
+		allowed := make([]int64, 0, len(input.AccountIDs))
+		for _, id := range input.AccountIDs {
+			if denied := issues[id].Err(); denied != nil {
+				result.Failed++
+				result.FailedIDs = append(result.FailedIDs, id)
+				result.Results = append(result.Results, BulkUpdateAccountResult{AccountID: id, Error: denied.Error()})
+			} else {
+				allowed = append(allowed, id)
+			}
+		}
+		input.AccountIDs = allowed
+	}
 	if len(input.AccountIDs) == 0 {
 		return result, nil
 	}
@@ -1365,6 +1392,9 @@ func (s *adminServiceImpl) RefreshAccountCredentials(ctx context.Context, id int
 }
 
 func (s *adminServiceImpl) ClearAccountError(ctx context.Context, id int64) (*Account, error) {
+	if err := checkAccountAccess(ctx, s.accountRepo, id); err != nil {
+		return nil, err
+	}
 	current, err := s.accountRepo.GetByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -1413,6 +1443,9 @@ func (s *adminServiceImpl) SetAccountError(ctx context.Context, id int64, errorM
 }
 
 func (s *adminServiceImpl) SetAccountSchedulable(ctx context.Context, id int64, schedulable bool) (*Account, error) {
+	if err := checkAccountAccess(ctx, s.accountRepo, id); err != nil {
+		return nil, err
+	}
 	// B2-③ 保存期无价门禁：手动启用调度（false→true）与保存路径的「启用」是同一
 	// 调度准入开关，ollama_cloud 账号必须先过门禁，否则存量不合规账号可被一键放量
 	// （评审收口）。判定复用 ollamaCloudSchedulableBySave（active + Schedulable），
@@ -1456,6 +1489,9 @@ func (s *adminServiceImpl) RevertAccountProxyFallback(ctx context.Context, id in
 // CreateShadow 为指定 OpenAI OAuth 母账号创建 spark 维度影子账号（一母一影）。
 // 安全不变量：Credentials 恒不含 auth token（仅 model_mapping，守卫 isAllowedSparkShadowCredentialsUpdate 放行）。
 func (s *adminServiceImpl) CreateShadow(ctx context.Context, parentID int64, opts ShadowOptions) (*Account, error) {
+	if err := checkAccountAccess(ctx, s.accountRepo, parentID); err != nil {
+		return nil, err
+	}
 	// 1. 加载母账号并校验平台/类型
 	parent, err := s.accountRepo.GetByID(ctx, parentID)
 	if err != nil {

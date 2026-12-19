@@ -418,6 +418,7 @@ func (h *UsageHandler) Stats(c *gin.Context) {
 		return
 	}
 
+	parsed.Filters.SummaryOnly = c.Query("summary_only") == "true"
 	stats, err := h.usageService.GetStatsWithFilters(c.Request.Context(), parsed.Filters)
 	if err != nil {
 		response.ErrorFrom(c, err)

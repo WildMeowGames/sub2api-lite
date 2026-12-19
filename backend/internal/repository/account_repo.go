@@ -523,6 +523,23 @@ func (r *accountRepository) updateLockedAccount(
 		return nil, err
 	}
 	account.Extra = extra
+	// The account row is locked. Complete exactly the challenge verified by
+	// the manual login, atomically with the new credentials and status.
+	if settings.VerifiedAccessJobID != 0 {
+		result, err := client.ExecContext(ctx, `UPDATE lite_authorizations j
+ SET status='done', reason='verified', phase='login_complete', updated_at=now(),
+     lease_until=NULL, retry_at=NULL, retry_count=0
+ WHERE j.id=$1 AND j.account_id=$2 AND j.status NOT IN ('done','skipped')
+   AND EXISTS (SELECT FROM lite_current_access c WHERE c.job_id=j.id AND c.category='verification')`,
+			settings.VerifiedAccessJobID, account.ID)
+		if err != nil {
+			return nil, err
+		}
+		n, err := result.RowsAffected()
+		if err != nil || n != 1 {
+			return nil, errors.New("账号验证状态已变化，请刷新后重试")
+		}
+	}
 
 	schedulable := account.Schedulable
 	if account.Status == service.StatusError {
@@ -1168,6 +1185,9 @@ func accountListOrder(params pagination.PaginationParams) []func(*entsql.Selecto
 	case "expires_at":
 		field = dbaccount.FieldExpiresAt
 		defaultOrder = false
+	case "updated_at":
+		field = dbaccount.FieldUpdatedAt
+		defaultOrder = false
 	case "created_at":
 		field = dbaccount.FieldCreatedAt
 		defaultOrder = false
@@ -1233,7 +1253,8 @@ func (r *accountRepository) ListOAuthRefreshCandidatePage(ctx context.Context, o
 		FROM accounts
 		WHERE deleted_at IS NULL
 			AND platform = ANY($1)
-			AND id > $2`
+			AND id > $2
+			AND NOT EXISTS (SELECT FROM lite_current_access c WHERE c.account_id=accounts.id)`
 	if options.ActiveOnly {
 		query += `
 			AND status = 'active'`

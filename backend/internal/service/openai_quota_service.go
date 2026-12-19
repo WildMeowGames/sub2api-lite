@@ -543,6 +543,9 @@ func (s *OpenAIQuotaService) prepareUpstreamCall(ctx context.Context, accountID 
 		}
 	}
 
+	if err := checkAccountAccess(ctx, s.accountRepo, account.ID); err != nil {
+		return "", "", "", false, err
+	}
 	chatGPTAccountID = strings.TrimSpace(account.GetCredential("chatgpt_account_id"))
 	if chatGPTAccountID == "" {
 		// Fall back to organization_id — some legacy accounts only persisted poid.

@@ -19,6 +19,15 @@ function mountCard() {
 }
 
 describe('personal account card', () => {
+  it('holds account actions until the first access check completes', async () => {
+    const card = mountCard()
+    await card.setProps({ accessPending: true })
+    expect(card.find('[role=switch], [data-testid=query-usage], [title="common.edit"]').exists()).toBe(false)
+    expect(card.get('[data-testid="card-actions"]').text()).not.toMatch(/恢复|测试|重授权|刷新/)
+    await card.setProps({ accessPending: false })
+    expect(card.find('[data-testid=query-usage]').exists()).toBe(true)
+  })
+
   it('保留封禁时最后读数，过了重置时间也不清零，不显示操作开关', async () => {
     const card = mountCard()
     const confirmed = '2026-01-10T01:02:03Z'
@@ -52,7 +61,12 @@ describe('personal account card', () => {
       expect(card.text()).toContain('5h 已用11%')
       expect(card.text()).toContain('7d 已用暂无数据')
       expect(card.find('[data-testid=query-usage]').exists()).toBe(false)
-      expect(card.get('[role=switch]').attributes('aria-checked')).toBe('false')
+      expect(card.find('[role=switch]').exists()).toBe(false)
+      expect(card.text()).not.toContain('admin.accounts.training')
+      const actions = card.get('[data-testid="card-actions"]')
+      expect(actions.text()).not.toMatch(/恢复|测试|刷新/)
+      await actions.get('[data-testid="manual-reauth"]').trigger('click')
+      expect(card.emitted('reauth')).toBeTruthy()
     }
   })
 

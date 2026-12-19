@@ -26,7 +26,7 @@ func (r *accountRepository) accountOverviewQuery(ctx context.Context, platform, 
 	}
 	var sortOverview bool
 	switch params.SortBy {
-	case "remaining_5h", "remaining_7d", "reset_5h", "reset_7d", "quota_updated", "audio_checked_at", "disabled_at":
+	case "remaining_5h", "remaining_7d", "reset_5h", "reset_7d", "quota_updated", "audio_checked_at", "disabled_at", "access_confirmed_at", "restriction_reset":
 		sortOverview = true
 	}
 	if category == "" && !sortOverview {

@@ -327,6 +327,9 @@ export async function applyOAuthCredentials(
     type: 'oauth' | 'setup-token'
     credentials: Record<string, unknown>
     extra?: Record<string, unknown>
+  } | {
+    type: 'oauth'
+    authorization: { session_id: string; code: string; state: string }
   },
   trace?: AuthorizationTrace
 ): Promise<Account> {

@@ -608,3 +608,41 @@ func TestReasoningEffortMappingDeniedError(t *testing.T) {
 	require.False(t, IsReasoningEffortPolicyDenied(nil))
 	require.False(t, IsReasoningEffortPolicyDenied(context.Canceled))
 }
+
+func TestLitePersistentRequestedEffort(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	for _, tc := range []struct{ name, body, want string }{
+		{"codex", `{"model":"gpt-6.3-astra","reasoning":{"effort":"disabled"}}`, "persistent"},
+		{"public", `{"model":"gpt-6.3-astra","reasoning":{"experimental":{"persistent":{"deadline":"24h"}}}}`, "persistent"},
+		{"flat", `{"model":"gpt-6.3-astra","reasoning_effort":"disabled"}`, "persistent"},
+		{"pinned", `{"model":"gpt-6.3-astra","reasoning":{"effort":"low"},"input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}}]}`, "persistent"},
+		{"superseded", `{"model":"gpt-6.3-astra","input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}},{"type":"configuration_update","reasoning":{"effort":"high"}}]}`, "high"},
+		{"current overrides public", `{"model":"gpt-6.3-astra","reasoning":{"experimental":{"persistent":{}}},"input":[{"type":"configuration_update","reasoning":{"effort":"max"}}]}`, "max"},
+		{"other model", `{"model":"gpt-6.2-astra","reasoning":{"effort":"disabled","experimental":{"persistent":{}}}}`, ""},
+		{"invalid alias", `{"model":"gpt-6.3-astra","reasoning":{"effort":"persistent"}}`, ""},
+		{"invalid config", `{"model":"gpt-6.3-astra","reasoning":{"experimental":{"persistent":true}}}`, ""},
+		{"unset", `{"model":"gpt-6.3-astra"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(tc.body)
+			var parsed map[string]any
+			require.NoError(t, json.Unmarshal(body, &parsed))
+			view := newOpenAIRequestView(body)
+			for _, value := range []*string{
+				CanonicalRequestedReasoningEffort(body),
+				CanonicalRequestedReasoningEffortWithFields(body, view.ReasoningEffort, view.ReasoningEffortTop, "", view.Model),
+				CanonicalRequestedReasoningEffortFromReqBody(parsed),
+			} {
+				require.Equal(t, tc.want, optionalStringValue(value))
+			}
+		})
+	}
+	frame := []byte(`{"type":"response.create","reasoning":{"effort":"disabled"}}`)
+	meta := newOpenAIWSPassthroughUsageMeta(model, nil)
+	meta.captureRequestedReasoningEffort(frame)
+	require.Equal(t, "persistent", optionalStringValue(meta.requestedReasoningEffort.Load()))
+	meta.captureRequestedReasoningEffort([]byte(`{"type":"response.create","model":"gpt-6.2-astra","reasoning":{"effort":"disabled"}}`))
+	require.Nil(t, meta.requestedReasoningEffort.Load())
+	require.Nil(t, extractOpenAIReasoningEffortFromBody(frame, model))
+	require.Empty(t, normalizeOpenAIReasoningEffortForModel("persistent", model))
+}

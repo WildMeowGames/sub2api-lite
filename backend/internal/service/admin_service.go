@@ -407,6 +407,7 @@ type ShadowOptions struct {
 }
 
 type UpdateAccountInput struct {
+	ManualReauthorization bool   `json:"-"` // Only the explicit apply-oauth-credentials handler sets this.
 	ProxyMode             string // 受限写入在验权后选择代理。
 	Name                  string
 	Notes                 *string

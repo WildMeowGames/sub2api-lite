@@ -130,7 +130,7 @@
         :show-help="isAnthropic"
         :show-proxy-warning="isAnthropic"
         :show-cookie-option="isAnthropic"
-        :show-refresh-token-option="isOpenAI || isAntigravity || isGrok"
+        :show-refresh-token-option="!verificationRequired && (isOpenAI || isAntigravity || isGrok)"
         :show-sso-option="isGrok"
         :show-email-password-option="false"
         :allow-multiple="false"
@@ -221,6 +221,7 @@ interface OAuthFlowExposed {
 
 interface Props {
   jobId?: number
+  verificationRequired?: boolean
   show: boolean
   account: Account | null
 }
@@ -404,31 +405,33 @@ const handleExchangeCode = async () => {
       return
     }
 
-    const tokenInfo = await oauthClient.exchangeAuthCode(
-      authCode.trim(),
-      sessionId,
-      stateToUse,
-      props.account.proxy_id
-    )
-    if (!tokenInfo) return
-
-    // Build credentials and extra info
-    const credentials = oauthClient.buildCredentials(tokenInfo)
-    const extra = oauthClient.buildExtraInfo(tokenInfo)
-
     try {
-      const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(props.account.id, {
-        type: 'oauth',
-        credentials,
-        extra
-      }, openaiOAuth.traceContext())
+      let updatedAccount: Account
+      if (props.verificationRequired) {
+        oauthClient.loading.value = true
+        oauthClient.error.value = ''
+        updatedAccount = await adminAPI.accounts.applyOAuthCredentials(props.account.id, {
+          type: 'oauth',
+          authorization: { session_id: sessionId, code: authCode.trim(), state: stateToUse }
+        }, oauthClient.traceContext())
+      } else {
+        const tokenInfo = await oauthClient.exchangeAuthCode(authCode.trim(), sessionId, stateToUse, props.account.proxy_id)
+        if (!tokenInfo) return
+        updatedAccount = await adminAPI.accounts.applyOAuthCredentials(props.account.id, {
+          type: 'oauth',
+          credentials: oauthClient.buildCredentials(tokenInfo),
+          extra: oauthClient.buildExtraInfo(tokenInfo)
+        }, oauthClient.traceContext())
+      }
 
       appStore.showSuccess(t('admin.accounts.reAuthorizedSuccess'))
       emit('reauthorized', updatedAccount)
       handleClose()
     } catch (error: any) {
-      oauthClient.error.value = error.response?.data?.detail || t('admin.accounts.oauth.authFailed')
+      oauthClient.error.value = error.response?.data?.detail || error.message || t('admin.accounts.oauth.authFailed')
       appStore.showError(oauthClient.error.value)
+    } finally {
+      oauthClient.loading.value = false
     }
   } else if (isGemini.value) {
     const sessionId = geminiOAuth.sessionId.value
@@ -629,7 +632,7 @@ const applyGrokReauthTokenInfo = async (tokenInfo: {
 
 /** Re-auth the existing account with one refresh token. */
 const handleValidateRefreshToken = async (refreshTokenInput: string) => {
-  if (!props.account) return
+  if (!props.account || props.verificationRequired) return
   if (isGrok.value) {
     await handleGrokValidateRefreshToken(refreshTokenInput)
     return

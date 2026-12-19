@@ -294,6 +294,10 @@ func (h *OpenAIOAuthHandler) RefreshAccountToken(c *gin.Context) {
 		return
 	}
 
+	if err := service.CheckAdminAccountAccess(c.Request.Context(), h.adminService, accountID); err != nil {
+		writeAuthFailure(c, err)
+		return
+	}
 	platform := oauthPlatformFromPath(c)
 	if account.Platform != platform {
 		response.BadRequest(c, "Account platform does not match OAuth endpoint")

@@ -234,6 +234,10 @@ func (s *AccountTestService) CheckAudio(ctx context.Context, id int64, scan *Aud
 	if a == nil {
 		return AudioResult{}, ErrAccountNotFound
 	}
+	if err := checkAccountAccess(ctx, s.accountRepo, id); err != nil {
+		skipped = "unavailable"
+		return AudioResult{}, err
+	}
 	info := AccountOverviewAt(a, time.Now())
 	if !info.Testable || (scan != nil && !a.Schedulable) {
 		skipped = "unavailable"

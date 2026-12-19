@@ -1318,6 +1318,10 @@ func (h *AccountHandler) RecoverState(c *gin.Context) {
 		return
 	}
 
+	if err := service.CheckAdminAccountAccess(c.Request.Context(), h.adminService, accountID); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
 	if h.rateLimitService == nil {
 		response.Error(c, http.StatusServiceUnavailable, "Rate limit service unavailable")
 		return
@@ -1408,6 +1412,9 @@ func (h *AccountHandler) refreshSingleAccount(ctx context.Context, account *serv
 	var newCredentials map[string]any
 
 	if account.IsOpenAI() {
+		if err := service.CheckAdminAccountAccess(ctx, h.adminService, account.ID); err != nil {
+			return nil, "", err
+		}
 		tokenInfo, err := h.openaiOAuthService.RefreshAccountToken(ctx, account)
 		if err != nil {
 			// 刷新失败但 access_token 可能仍有效，尝试设置隐私
@@ -1577,16 +1584,17 @@ func (h *AccountHandler) Refresh(c *gin.Context) {
 
 // ApplyOAuthCredentialsRequest is the payload for persisting re-authorized OAuth credentials.
 type ApplyOAuthCredentialsRequest struct {
-	Type        string         `json:"type" binding:"required,oneof=oauth setup-token"`
-	Credentials map[string]any `json:"credentials" binding:"required"`
-	Extra       map[string]any `json:"extra"`
+	Type          string                     `json:"type" binding:"required,oneof=oauth setup-token"`
+	Credentials   map[string]any             `json:"credentials" binding:"required_without=Authorization,excluded_with=Authorization"`
+	Authorization *OpenAIExchangeCodeRequest `json:"authorization"`
+	Extra         map[string]any             `json:"extra"`
 }
 
 // ApplyOAuthCredentials 将"重新授权"得到的新凭据原子落库。
 // POST /api/v1/admin/accounts/:id/apply-oauth-credentials
 //
 // 与通用 PUT /:id (Update) 接口的关键区别：
-//   - 仅接收 type / credentials / extra 三个字段（不接受 concurrency / rpm / quota_* 等可能误传的字段）
+//   - 二验账号仅接受手动登录的授权码，在服务端直接换取凭据
 //   - Extra 走 UpdateAccountExtra(JSONB key 级合并)，**绝不**全量覆盖；
 //     避免 base_rpm / window_cost_limit / max_sessions / quota_* / privacy_mode
 //     等持久化配置在重新授权后丢失
@@ -1621,6 +1629,34 @@ func (h *AccountHandler) ApplyOAuthCredentials(c *gin.Context) {
 		response.ErrorFrom(c, infraerrors.BadRequest("NOT_OAUTH", "cannot apply oauth credentials to non-OAuth account"))
 		return
 	}
+	// A token pasted into the normal reauthorization dialog (or obtained by
+	// refresh) must never count as completing a verification challenge.
+	if login := req.Authorization; login != nil {
+		accessErr := service.CheckAdminAccountAccess(ctx, h.adminService, accountID)
+		if infraerrors.Reason(accessErr) != "ACCOUNT_VERIFICATION_REQUIRED" {
+			if accessErr != nil {
+				writeAuthFailure(c, accessErr)
+			} else {
+				response.BadRequest(c, "账号验证状态已变化，请刷新后重试")
+			}
+			return
+		}
+		if !existing.IsOpenAIOAuth() || req.Type != service.AccountTypeOAuth || h.openaiOAuthService == nil {
+			response.BadRequest(c, "此账号不支持手动验证")
+			return
+		}
+		// The server-side session already holds the original redirect URI and proxy.
+		tokenInfo, err := h.openaiOAuthService.ExchangeCode(ctx, &service.OpenAIExchangeCodeInput{
+			SessionID: login.SessionID, Code: login.Code, State: login.State,
+		})
+		if err != nil {
+			writeAuthFailure(c, err)
+			return
+		}
+		authFields(c, tokenInfo)
+		req.Credentials = h.openaiOAuthService.BuildAccountCredentials(tokenInfo)
+		req.Extra = nil
+	}
 	if err := service.ValidateOpenAIIgnoreDefaultServiceTierDowngradeAccountExtra(existing.Platform, existing.Type, req.Extra); err != nil {
 		writeAuthFailure(c, err)
 		return
@@ -1643,8 +1679,9 @@ func (h *AccountHandler) ApplyOAuthCredentials(c *gin.Context) {
 	req.Credentials = service.SanitizeStoredCredentials(existing.Platform, req.Credentials)
 
 	updatedAccount, err := h.adminService.UpdateAccount(ctx, accountID, &service.UpdateAccountInput{
-		Type:        req.Type,
-		Credentials: req.Credentials,
+		ManualReauthorization: req.Authorization != nil,
+		Type:                  req.Type,
+		Credentials:           req.Credentials,
 	})
 	if err != nil {
 		writeAuthFailure(c, err)
@@ -2554,6 +2591,10 @@ func (h *AccountHandler) ClearRateLimit(c *gin.Context) {
 		return
 	}
 
+	if err := service.CheckAdminAccountAccess(c.Request.Context(), h.adminService, accountID); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
 	err = h.rateLimitService.ClearRateLimit(c.Request.Context(), accountID)
 	if err != nil {
 		response.ErrorFrom(c, err)
@@ -2578,6 +2619,10 @@ func (h *AccountHandler) ResetQuota(c *gin.Context) {
 		return
 	}
 
+	if err := service.CheckAdminAccountAccess(c.Request.Context(), h.adminService, accountID); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
 	if err := h.adminService.ResetAccountQuota(c.Request.Context(), accountID); err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -2627,6 +2672,10 @@ func (h *AccountHandler) ClearTempUnschedulable(c *gin.Context) {
 		return
 	}
 
+	if err := service.CheckAdminAccountAccess(c.Request.Context(), h.adminService, accountID); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
 	if err := h.rateLimitService.ClearTempUnschedulable(c.Request.Context(), accountID); err != nil {
 		response.ErrorFrom(c, err)
 		return

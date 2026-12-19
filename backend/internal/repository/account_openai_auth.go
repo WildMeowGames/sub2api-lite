@@ -17,6 +17,7 @@ func recordOpenAIAuth(ctx context.Context, db sqlExecutor, id int64, token strin
 	result, err := db.ExecContext(ctx, `WITH target AS (
  SELECT id, (($3 AND status='active') OR (NOT $3 AND status='error' AND error_message=$4)) AS changed
  FROM accounts WHERE id=$1 AND deleted_at IS NULL AND platform='openai' AND parent_account_id IS NULL
+ AND NOT EXISTS (SELECT FROM lite_current_access c WHERE c.account_id=accounts.id)
  AND sha256(convert_to(credentials->>'access_token','UTF8'))=$2 FOR UPDATE
 ), observed AS (
  UPDATE accounts a SET auth_checked_at=clock_timestamp(), quota_retry_at=NULL,

@@ -34,3 +34,20 @@ func TestLiteAccountOverviewOrder(t *testing.T) {
 		check(key, true, []int64{3, 2, 4, 1})
 	}
 }
+
+func TestLiteAccessAndRestrictionOrder(t *testing.T) {
+	now := time.Now()
+	early, late := now.Add(time.Hour), now.Add(2*time.Hour)
+	items := map[int64]service.AccountOverview{
+		1: {},
+		2: {Verification: []byte(`{"confirmed_at":"2026-12-19T01:00:00Z"}`)},
+		3: {Deletion: []byte(`{"confirmed_at":"2026-12-19T10:00:00+08:00"}`)},
+		4: service.AccountOverviewAt(&service.Account{OverloadUntil: &late, RateLimitResetAt: &early}, now),
+		5: service.AccountOverviewAt(&service.Account{TempUnschedulableUntil: &early}, now),
+	}
+	ids := []int64{1, 4, 2, 5, 3}
+	orderOverviewIDs(ids, items, "access_confirmed_at", true)
+	require.Equal(t, []int64{3, 2, 1, 4, 5}, ids)
+	orderOverviewIDs(ids, items, "restriction_reset", false)
+	require.Equal(t, []int64{5, 4, 1, 2, 3}, ids)
+}

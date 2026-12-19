@@ -9,6 +9,7 @@
           />
           <AccountTableActions
             :loading="loading || refreshingCategory"
+            :hide-refresh="accessIssueCategory"
             :refresh-label="refreshLabel"
             :refresh-title="zh ? '刷新当前分类和搜索结果中的所有页，检查额度和 401 状态' : 'Check quota and authorization for all matches across pages'"
             @refresh="handleManualRefresh()"
@@ -36,7 +37,7 @@
                         @change="saveRefresh(!refreshSettings.enabled, refreshSettings.interval_minutes)" />
                     </label>
                     <p class="my-2 text-xs leading-5 text-gray-500 dark:text-gray-400">
-                      {{ zh ? '后台逐个刷新全部账号。每个账号从上次有效检查后单独计时。' : 'All accounts refresh in the background, each timed from its last verified check.' }}
+                      {{ zh ? '后台逐个刷新账号，跳过需二验和已封禁账号。每个账号从上次有效检查后单独计时。' : 'Background refresh skips accounts that require verification or are banned. Each account is timed from its last verified check.' }}
                     </p>
                     <div class="grid grid-cols-3 gap-1.5">
                       <button v-for="minutes in autoRefreshIntervals" :key="minutes" :disabled="refreshSettingsBusy"
@@ -50,7 +51,7 @@
                   <button v-else @click="loadRefreshSettings">{{ zh ? '重新读取刷新设置' : 'Reload settings' }}</button>
                 </div>
               </div>
-              <button type="button" data-testid="audio-batch" class="btn btn-secondary"
+              <button v-if="!accessIssueCategory" type="button" data-testid="audio-batch" class="btn btn-secondary"
                 :disabled="audioBatchRunning || loading || !pagination.total || !canBatchTest" :title="zh ? '检测当前筛选中符合条件的账号，含已暂停账号。按系统设置处理降智结果' : 'Check eligible matches on all pages, including paused accounts. Degradation results follow system settings.'"
                 @click="runAudioBatch">
                 {{ audioBatchRunning ? (zh ? '检测中 ' : 'Checking ') + audioProgress : (zh ? '一键降智检测' : 'Check for degradation') }}
@@ -166,7 +167,7 @@
               @change="handleSort(($event.target as HTMLSelectElement).value)">
               <option v-for="option in sortOptions" :key="option.key" :value="option.key">{{ option.label }}</option>
             </select>
-            <button class="rounded-md p-1.5 hover:bg-gray-100 dark:hover:bg-dark-700" :aria-label="zh ? '切换排序方向' : 'Reverse sort'"
+            <button v-if="sortState.sort_by !== 'auto'" class="rounded-md p-1.5 hover:bg-gray-100 dark:hover:bg-dark-700" :aria-label="zh ? '切换排序方向' : 'Reverse sort'"
               @click="handleSort(sortState.sort_by, sortState.sort_order === 'asc' ? 'desc' : 'asc')">
               <Icon :name="sortState.sort_order === 'asc' ? 'arrowUp' : 'arrowDown'" size="sm" />
             </button>
@@ -174,6 +175,7 @@
         </div>
         <AccountBulkActionsBar v-if="selIds.length"
           :selected-ids="selIds"
+          :read-only="!manageableSelection.length"
           :total-results="pagination.total"
           :selecting-all="selectingAllResults"
           :all-results-selected="allResultsSelected"
@@ -204,7 +206,7 @@
         </div>
         <div v-if="accounts.length" class="account-grid" :aria-busy="loading" :inert="loading">
           <AccountCard v-for="row in accounts" :key="row.id" :account="row" :selected="isSelected(row.id)"
-            :overview="overview[row.id]" :audio-busy="audioBusy.has(row.id)" @audio="testOne(row.id)" @review="review = row"
+            :overview="overview[row.id]" :access-pending="!overviewReady" :audio-busy="audioBusy.has(row.id)" @audio="testOne(row.id)" @review="review = row"
             :compact="compactCards" :pending="togglingSchedulable.has(row.id)" :now="now"
             :live-count="liveCounts === null ? null : liveCounts[row.id]" :refreshing="refreshingCategory"
             :stats="todayStatsByAccountId[row.id]" :usage="usageBatchByAccountId[row.id]"
@@ -213,7 +215,7 @@
             @select="toggleSel(row.id)" @schedule="handleToggleSchedulable(row)" @edit="handleEdit(row)"
             @test="handleTest(row)" @reauth="handleReAuth(row)" @duplicate="handleDuplicateAccount(row)"
             @recover="handleRecoverState(row)" @reset-quota="handleResetQuota(row)"
-            @delete="handleDelete(row)" @stats="handleViewStats(row)" @details="overview[row.id]?.deletion || overview[row.id]?.verification ? review = row : detailId = row.id" />
+            @delete="handleDelete(row)" @stats="handleViewStats(row)" @details="!overviewReady || accessBlocked(row.id) ? review = row : detailId = row.id" />
         </div>
         <div v-else-if="loading" class="account-grid" aria-busy="true">
           <div v-for="n in 8" :key="n" :class="compactCards ? 'h-40' : 'h-64'" class="animate-pulse rounded-xl bg-gray-100 dark:bg-dark-800"></div>
@@ -234,7 +236,7 @@
               <AccountStatusIndicator :account="detail" @show-temp-unsched="handleShowTempUnsched" />
               <span class="font-mono text-xs text-gray-400">#{{ detail.id }}</span>
             </div>
-            <div v-if="canSetTraining(detail)" class="flex items-center justify-between gap-3">
+            <div v-if="detail.status === 'active' && !accessBlocked(detail.id) && canSetTraining(detail)" class="flex items-center justify-between gap-3">
               <span>{{ t('admin.accounts.trainingSharing') }}</span>
               <span>{{ t(trainingStatusKey(detail.extra?.privacy_mode)) }}</span>
             </div>
@@ -259,7 +261,8 @@
     </div>
     <CreateAccountModal :show="showCreate" @close="showCreate = false" @created="handleAccountsCreated" />
     <EditAccountModal :show="showEdit" :account="edAcc" @close="showEdit = false" @updated="handleAccountUpdated" />
-    <ReAuthAccountModal :show="showReAuth" :account="reAuthAcc" @close="closeReAuthModal" @reauthorized="handleAccountUpdated" />
+    <ReAuthAccountModal :show="showReAuth" :account="reAuthAcc" :verification-required="!!reAuthAcc && overview[reAuthAcc.id]?.category === 'verification'"
+      @close="closeReAuthModal" @reauthorized="handleAccountUpdated" />
     <AccountTestModal :show="showTest" :account="testingAcc" @close="closeTestModal" />
     <AccountStatsModal :show="showStats" :account="statsAcc" @close="closeStatsModal" />
     <ImportDataModal :show="showImportData" @close="showImportData = false" @imported="handleDataImported" />
@@ -448,19 +451,45 @@ const accountSortChoices = [
   ['quota_updated', '额度更新时间', 'Quota updated', 'desc'],
   ['audio_checked_at', '降智检测时间', 'Degradation check time', 'desc'],
   ['disabled_at', '暂停时间', 'Paused at', 'desc'],
+  ['access_confirmed_at', '二验或封禁时间', 'Access issue time', 'desc'],
+  ['restriction_reset', '限制解除时间', 'Limit ends', 'asc'],
+  ['updated_at', '账号更新时间', 'Account updated', 'desc'],
+  ['created_at', '添加时间', 'Added', 'desc'],
   ['last_used_at', '最近使用', 'Last used', 'desc'],
   ['priority', '调度优先级', 'Priority', 'asc'],
   ['name', '账号名称', 'Account name', 'asc']
 ] as const
-const sortOptions = computed(() => accountSortChoices.map(([key, cn, en]) => ({ key, label: zh.value ? cn : en })))
+type AccountSortKey = typeof accountSortChoices[number][0]
+const categorySort: Record<typeof overviewCategories[number][0], AccountSortKey> = {
+  '': 'last_used_at',
+  available: 'remaining_7d',
+  exhausted_5h: 'reset_5h',
+  exhausted_7d: 'reset_7d',
+  restricted: 'restriction_reset',
+  paused: 'disabled_at',
+  degraded: 'audio_checked_at',
+  abnormal: 'updated_at',
+  verification: 'access_confirmed_at',
+  deleted: 'access_confirmed_at',
+  unconfirmed: 'created_at'
+}
+function automaticSort(category: string) {
+  const key = categorySort[category as keyof typeof categorySort] ?? 'last_used_at'
+  return accountSortChoices.find(([value]) => value === key)!
+}
+function resolvedSort(category: string): AccountSortState {
+  if (sortState.sort_by !== 'auto') return { ...sortState }
+  const [sort_by, , , sort_order] = automaticSort(category)
+  return { sort_by, sort_order }
+}
 const loadInitialAccountSortState = (): AccountSortState => {
-  const fallback: AccountSortState = { sort_by: 'name', sort_order: 'asc' }
+  const fallback: AccountSortState = { sort_by: 'auto', sort_order: 'asc' }
   try {
     const raw = localStorage.getItem(ACCOUNT_SORT_STORAGE_KEY)
     if (!raw) return fallback
     const parsed = JSON.parse(raw) as { key?: string; order?: string }
     const key = typeof parsed.key === 'string' ? parsed.key : ''
-    if (!accountSortChoices.some(([value]) => value === key)) return fallback
+    if (key === 'auto' || !accountSortChoices.some(([value]) => value === key)) return fallback
     return {
       sort_by: key,
       sort_order: parsed.order === 'desc' ? 'desc' : 'asc'
@@ -509,7 +538,8 @@ const buildDefaultTodayStats = (): WindowStats => ({
   user_cost: 0
 })
 
-const accountSupportsBatchUsage = (account: Account) => account.type === 'oauth'
+const accessBlocked = (id: number) => ['verification', 'deleted'].includes(overview.value[id]?.category)
+const accountSupportsBatchUsage = (account: Account) => account.type === 'oauth' && !accessBlocked(account.id)
 
 const setUsageBatchLoading = (accountID: number, loadingState: boolean) => {
   usageBatchLoadingByAccountId.value = {
@@ -536,6 +566,7 @@ const flushQueuedUsageBatch = () => {
   const normal: number[] = []
   const forced: number[] = []
   for (const [id, force] of pendingUsageBatch) {
+    if (accessBlocked(id)) continue
     if (force) forced.push(id)
     else normal.push(id)
   }
@@ -701,6 +732,7 @@ async function saveRefresh(enabled: boolean, minutes: number) {
   }
 }
 
+const initialFilters = loadInitialAccountFilterValues()
 const {
   items: accounts,
   loading,
@@ -714,13 +746,18 @@ const {
 } = useTableLoader<AccountListItem, any>({
   fetchFn: adminAPI.accounts.list,
   initialParams: {
-    ...loadInitialAccountFilterValues(),
+    ...initialFilters,
     platform: '',
     search: '',
     lite: '1',
-    sort_by: sortState.sort_by,
-    sort_order: sortState.sort_order
+    ...resolvedSort(initialFilters.status)
   }
+})
+
+const sortOptions = computed(() => {
+  const [, cn, en, order] = automaticSort(params.status)
+  const label = (zh.value ? '自动排序 · ' + cn : 'Auto · ' + en) + (order === 'asc' ? ' ↑' : ' ↓')
+  return [{ key: 'auto', label }, ...accountSortChoices.map(([key, cn, en]) => ({ key, label: zh.value ? cn : en }))]
 })
 
 const {
@@ -764,6 +801,7 @@ const stockIssueCount = (key: string) => matchingAccessStock.value.filter(s => s
 const visibleAccessStock = computed(() => matchingAccessStock.value.filter(s => s.category === params.status))
 const showAccessStock = computed(() => pagination.page === 1 && visibleAccessStock.value.length > 0)
 const overviewReady = ref(false)
+const accessIssueCategory = computed(() => ['verification', 'deleted'].includes(params.status))
 const counts = computed(() => categoryCounts(overview.value))
 // Keep the selected filter visible if the final restriction ends mid-search.
 const visibleCategories = computed(() => overviewCategories.filter(([key]) =>
@@ -777,6 +815,7 @@ let overviewVersion = 0
 function selectCategory(key: string) {
   if (params.status === key) return
   params.status = key
+  Object.assign(params, resolvedSort(key))
   saveAccountFilterValues()
   clearSelection()
   void reload()
@@ -987,9 +1026,7 @@ const handleSort = (key: string, order: AccountSortOrder = accountSortChoices.fi
   try { localStorage.setItem(ACCOUNT_SORT_STORAGE_KEY, JSON.stringify({ key, order })) } catch { /* optional */ }
   sortState.sort_by = key
   sortState.sort_order = order
-  const requestParams = params as any
-  requestParams.sort_by = key
-  requestParams.sort_order = order
+  Object.assign(params, resolvedSort(params.status))
   pagination.page = 1
   hasPendingListSync.value = false
   resetAutoRefreshCache()
@@ -1007,8 +1044,12 @@ watch(loading, (isLoading, wasLoading) => {
   }
 })
 
+// Wait for the access verdict before scheduling even a passive batch read.
+watch(() => accounts.value.filter(a => overviewReady.value && !accessBlocked(a.id))
+  .map(a => a.id + ':' + buildAccountUsageRefreshKey(a)).join(','), () => {
+  if (overviewReady.value) for (const row of accounts.value) queueBatchedUsage(row)
+})
 watch(accounts, (rows) => {
-  for (const row of rows) queueBatchedUsage(row)
   const visibleIDs = new Set(rows.map((row) => String(row.id)))
   usageBatchByAccountId.value = Object.fromEntries(
     Object.entries(usageBatchByAccountId.value).filter(([key]) => visibleIDs.has(key))
@@ -1136,7 +1177,7 @@ const refreshAccountsIncrementally = async () => {
 
 // 新账号在后台同步共享选项。仅在本页有待同步记录时短暂刷新，避免逐账号轮询。
 watch(
-  () => accounts.value.filter(a => a.extra?.privacy_mode === 'training_pending').map(a => a.id).join(','),
+  () => accounts.value.filter(a => a.status === 'active' && !accessBlocked(a.id) && a.extra?.privacy_mode === 'training_pending').map(a => a.id).join(','),
   (ids, _, onCleanup) => {
     if (!ids) return
     let attempts = 0
@@ -1158,7 +1199,7 @@ const refreshLabel = computed(() => {
 const canRetry = (o: OverviewRows[number]) => !!o.quota_error && !['401','forbidden'].includes(o.quota_error) && o.refreshable
 const failedCount=computed(()=>Object.values(overview.value).filter(o=>canRetry(o)&&matchesCategory(o,params.status)).length)
 const handleManualRefresh = async (failedOnly=false) => {
-  if (loading.value || refreshingCategory.value) return
+  if (accessIssueCategory.value || loading.value || refreshingCategory.value) return
   refreshingCategory.value = true
   refreshProgress.value = ''
   const category = params.status
@@ -1302,10 +1343,11 @@ const handleBulkDelete = async () => {
     appStore.showError(String(error))
   }
 }
+const manageableSelection = computed(() => selIds.value.filter(id => overviewReady.value && !accessBlocked(id)))
 const handleBulkResetStatus = async () => {
   if (!confirm(t('common.confirm'))) return
   try {
-    const result = await adminAPI.accounts.batchClearError(selIds.value)
+    const result = await adminAPI.accounts.batchClearError(manageableSelection.value)
     if (result.failed > 0) {
       appStore.showError(t('admin.accounts.bulkActions.partialSuccess', { success: result.success, failed: result.failed }))
     } else {
@@ -1320,7 +1362,7 @@ const handleBulkResetStatus = async () => {
 }
 const handleBulkRefreshToken = async () => {
   if (!confirm(t('common.confirm'))) return
-  const accountIds = [...selIds.value]
+  const accountIds = [...manageableSelection.value]
   try {
     const result = await adminAPI.accounts.batchRefresh(accountIds)
     if (result.failed > 0) {
@@ -1404,7 +1446,7 @@ const normalizeBulkSchedulableResult = (
   }
 }
 const handleBulkToggleSchedulable = async (schedulable: boolean) => {
-  const accountIds = [...selIds.value]
+  const accountIds = [...manageableSelection.value]
   try {
     const result = await adminAPI.accounts.bulkUpdate(accountIds, { schedulable })
     const { successIds, failedIds, successCount, failedCount, hasIds, hasCounts } = normalizeBulkSchedulableResult(result, accountIds)
@@ -1475,7 +1517,7 @@ const collectSelectionMetadata = (rows: Account[]) => {
 const openBulkEditSelected = () => {
   bulkEditTarget.value = {
     mode: 'selected',
-    accountIds: [...selIds.value],
+    accountIds: [...manageableSelection.value],
     selectedPlatforms: [...selPlatforms.value],
     selectedTypes: [...selTypes.value]
   }
@@ -1507,8 +1549,7 @@ const buildAccountQueryFilters = () => ({
   platform: params.platform || '',
   status: params.status || '',
   search: params.search || '',
-  sort_by: sortState.sort_by,
-  sort_order: sortState.sort_order
+  ...resolvedSort(params.status)
 })
 const accountMatchesCurrentFilters = (account: Account) => {
   const filters = buildAccountQueryFilters()

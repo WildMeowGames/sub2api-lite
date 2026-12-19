@@ -46,9 +46,9 @@ BEGIN
  SELECT snapshot INTO STRICT row_snapshot FROM lite_current_access WHERE account_id=aid AND category='verification';
  ASSERT (row_snapshot->>'confirmed_at')::timestamptz=confirmed;
  ASSERT row_snapshot->>'five_used'='0' AND row_snapshot->>'seven_used'='80';
- ASSERT (SELECT schedulable AND status='active' FROM accounts WHERE id=aid);
+ ASSERT (SELECT NOT schedulable AND status='error' FROM accounts WHERE id=aid);
  -- Historical login failures remain in the journal and cannot tag imported accounts.
- UPDATE lite_authorizations SET status='done',phase='inventory_imported' WHERE id=jid;
+ UPDATE lite_authorizations SET status='done',reason='verified',phase='login_complete' WHERE id=jid;
  ASSERT NOT EXISTS(SELECT FROM lite_current_access WHERE account_id=aid);
  UPDATE lite_authorizations SET reason='account_deactivated' WHERE id=jid;
  ASSERT NOT EXISTS(SELECT FROM lite_current_access WHERE account_id=aid);
@@ -57,7 +57,7 @@ BEGIN
  ASSERT EXISTS(SELECT FROM lite_current_access WHERE account_id=aid AND category='verification');
  INSERT INTO lite_authorizations(account_id,status,reason,updated_at) VALUES(aid,'done','verified',now()+interval '2 seconds');
  ASSERT NOT EXISTS(SELECT FROM lite_current_access WHERE account_id=aid);
- RAISE NOTICE 'Zero-cost purchases, amount changes, explicit classification, preserved scheduling and first-response quotas passed';
+ RAISE NOTICE 'Zero-cost purchases, amount changes, explicit classification, verification hold and first-response quotas passed';
 END;
 $$;
 ROLLBACK;

@@ -152,6 +152,16 @@ func syncCurrentTraining(ctx context.Context, repo AccountRepository, proxies Pr
 	if !supportsTraining(current) {
 		return "", infraerrors.BadRequest("INVALID_TRAINING_ACCOUNT", "Training requires an OpenAI OAuth account with its own credentials")
 	}
+	// Check again under the lock, including direct retries after token refresh.
+	if _, lite := repo.(accountAccessReader); lite {
+		if !current.IsActive() || current.GetOpenAIAccessToken() == "" {
+			return "", nil
+		}
+		issues, err := accountAccessIssues(ctx, repo, []int64{id})
+		if err != nil || issues[id].Category != "" {
+			return "", err
+		}
+	}
 	// A create or credential refresh may already have handled this queue entry.
 	if pendingOnly && current.Extra["privacy_mode"] != PrivacyModePending {
 		return "", nil
@@ -185,7 +195,14 @@ func syncCurrentTraining(ctx context.Context, repo AccountRepository, proxies Pr
 	// 上游超时或客户端断开也要尽量记录本次结果。
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if saveErr := repo.UpdateExtra(saveCtx, current.ID, map[string]any{"training_allowed": allowed, "privacy_mode": mode}); saveErr != nil {
+	if store, ok := repo.(interface {
+		SaveTrainingResult(context.Context, int64, string, bool, string) (bool, error)
+	}); ok {
+		saved, saveErr := store.SaveTrainingResult(saveCtx, current.ID, current.GetOpenAIAccessToken(), allowed, mode)
+		if saveErr != nil || !saved {
+			return "", saveErr
+		}
+	} else if saveErr := repo.UpdateExtra(saveCtx, current.ID, map[string]any{"training_allowed": allowed, "privacy_mode": mode}); saveErr != nil {
 		return "", saveErr
 	}
 	if mode != trainingMode(allowed) {

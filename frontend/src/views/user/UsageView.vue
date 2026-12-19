@@ -4,28 +4,12 @@
       <UsageStatsCards v-if="usageStats" :stats="usageStats" :show-account-cost="false" :strike-standard-cost="true" />
 
       <p v-else class="card p-4 text-sm text-gray-500" role="status">
-        {{ endpointStatsLoading ? t('common.loading') : t('usage.statsUnavailable') }}
+        {{ statsLoading ? t('common.loading') : t('usage.statsUnavailable') }}
       </p>
 
       <TokenTrendCard v-model="range" :points="trendData" :generated-at="generatedAt"
         :loading="chartsLoading" :failed="chartFailed" :show-account-cost="false" error-key="usage.failedToLoad"
         @change="onTrendChange" @refresh="refreshData" />
-
-      <EndpointDistributionChart
-        v-model:source="endpointDistributionSource"
-        v-model:metric="endpointDistributionMetric"
-        :endpoint-stats="inboundEndpointStats"
-        :upstream-endpoint-stats="upstreamEndpointStats"
-        :endpoint-path-stats="endpointPathStats"
-        :loading="endpointStatsLoading"
-        :show-source-toggle="false"
-        :show-metric-toggle="true"
-        :enable-breakdown="false"
-        :show-account-cost="false"
-        :title="t('usage.endpointDistribution')"
-        :start-date="range.startDate"
-        :end-date="range.endDate"
-      />
 
       <div class="card p-6">
         <div class="flex flex-wrap items-end justify-between gap-4">
@@ -71,6 +55,10 @@
           </div>
 
           <div class="flex w-full flex-wrap items-center justify-end gap-3 sm:w-auto">
+            <button v-if="errorViewEnabled" type="button" class="btn btn-secondary" data-testid="toggle-error-requests"
+              @click="toggleErrorRequests">
+              {{ activeTab === 'errors' ? t('usage.title') : t('usage.tabs.errors') }}
+            </button>
             <button type="button" @click="refreshData" :disabled="activeTab === 'errors' ? errorLoading : loading" class="btn btn-secondary">
               {{ t('common.refresh') }}
             </button>
@@ -112,15 +100,6 @@
         </div>
       </div>
 
-      <div class="flex gap-2 border-b border-gray-200 dark:border-dark-700">
-        <button class="tab" :class="{ 'tab-active': activeTab === 'usage' }" @click="activeTab = 'usage'">
-          {{ t('usage.tabs.usage') }}
-        </button>
-        <button v-if="errorViewEnabled" class="tab" :class="{ 'tab-active': activeTab === 'errors' }" @click="switchToErrors">
-          {{ t('usage.tabs.errors') }}
-        </button>
-      </div>
-
       <template v-if="activeTab === 'usage'">
         <UsageTable
           :data="usageLogs"
@@ -132,7 +111,6 @@
           default-sort-key="created_at"
           default-sort-order="desc"
           @sort="handleSort"
-          @ipGeoBatchFailed="handleIpGeoBatchFailed"
         />
 
         <Pagination
@@ -156,7 +134,6 @@
         @sort="onErrorSort"
         @update:page="onErrorPage"
         @update:pageSize="onErrorPageSize"
-        @ipGeoBatchFailed="handleIpGeoBatchFailed"
       />
     </div>
   </AppLayout>
@@ -175,7 +152,6 @@ import UsageStatsCards from '@/components/admin/usage/UsageStatsCards.vue'
 import UsageTable from '@/components/admin/usage/UsageTable.vue'
 import TokenTrendCard from '@/components/charts/TokenTrendCard.vue'
 import { lastDayRange } from '@/components/charts/modelTokenTrend'
-import EndpointDistributionChart from '@/components/charts/EndpointDistributionChart.vue'
 import Icon from '@/components/icons/Icon.vue'
 import UserErrorRequestsTable from '@/components/user/UserErrorRequestsTable.vue'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
@@ -183,7 +159,6 @@ import { formatReasoningEffort } from '@/utils/format'
 import { getBillingModeLabel, getDisplayBillingMode as resolveDisplayBillingMode } from '@/utils/billingMode'
 import { resolveUsageRequestType, requestTypeToLegacyStream } from '@/utils/usageRequestType'
 import type {
-  EndpointStat,
   TrendDataPoint,
   UsageLog,
   UsageQueryParams,
@@ -196,21 +171,16 @@ import { COMMON_ERROR_STATUS_CODES } from '@/utils/errorBadges'
 const { t } = useI18n()
 const appStore = useAppStore()
 
-type DistributionMetric = 'tokens' | 'actual_cost'
-type EndpointSource = 'inbound' | 'upstream' | 'path'
 
 const usageStats = ref<UsageStatsResponse | null>(null)
 const usageLogs = ref<UsageLog[]>([])
 const trendData = shallowRef<TrendDataPoint[]>([])
 const generatedAt = ref('')
-const inboundEndpointStats = ref<EndpointStat[]>([])
-const upstreamEndpointStats = ref<EndpointStat[]>([])
-const endpointPathStats = ref<EndpointStat[]>([])
 
 const loading = ref(false)
 const chartsLoading = ref(false)
 const chartFailed = ref(false)
-const endpointStatsLoading = ref(false)
+const statsLoading = ref(false)
 const exporting = ref(false)
 const errorRows = ref<UserErrorRequest[]>([])
 const errorLoading = ref(false)
@@ -270,8 +240,6 @@ const dateParams = computed(() => ({
   period: range.value.rolling ? 'last24h' as const : undefined,
 }))
 
-const endpointDistributionMetric = ref<DistributionMetric>('tokens')
-const endpointDistributionSource = ref<EndpointSource>('inbound')
 const activeTab = ref<'usage' | 'errors'>('usage')
 const errorViewEnabled = computed(() => appStore.cachedPublicSettings?.allow_user_view_error_requests ?? false)
 
@@ -361,22 +329,16 @@ const loadLogs = async () => {
 const loadStats = async () => {
   const seq = ++statsReqSeq
   usageStats.value = null
-  endpointStatsLoading.value = true
+  statsLoading.value = true
   try {
-    const stats = await usageAPI.getStats(normalizedFilters.value)
+    const stats = await usageAPI.getStats({ ...normalizedFilters.value, summary_only: true })
     if (seq !== statsReqSeq) return
     usageStats.value = stats
-    inboundEndpointStats.value = stats.endpoints || []
-    upstreamEndpointStats.value = []
-    endpointPathStats.value = []
   } catch (error) {
     if (seq !== statsReqSeq) return
     console.error('Failed to load usage stats:', error)
-    inboundEndpointStats.value = []
-    upstreamEndpointStats.value = []
-    endpointPathStats.value = []
   } finally {
-    if (seq === statsReqSeq) endpointStatsLoading.value = false
+    if (seq === statsReqSeq) statsLoading.value = false
   }
 }
 
@@ -469,10 +431,6 @@ const handleSort = (key: string, order: 'asc' | 'desc') => {
   void loadLogs()
 }
 
-const handleIpGeoBatchFailed = () => {
-  appStore.showError(t('usage.ipGeo.batchFailed'))
-}
-
 const getRequestTypeExportText = (log: UsageLog): string => {
   const requestType = resolveUsageRequestType(log)
   if (requestType === 'cyber') return 'Cyber'
@@ -541,8 +499,6 @@ const exportToCSV = async () => {
       'Time',
       'Model',
       'Reasoning Effort',
-      'Inbound Endpoint',
-      'IP Address',
       'Type',
       'Billing Mode',
       'Input Tokens',
@@ -559,8 +515,6 @@ const exportToCSV = async () => {
       log.created_at,
       log.model,
       formatReasoningEffort(log.reasoning_effort),
-      log.inbound_endpoint || '',
-      log.ip_address || '',
       getRequestTypeExportText(log),
       getBillingModeLabel(getDisplayBillingMode(log), t),
       log.input_tokens,
@@ -600,8 +554,6 @@ const HIDDEN_COLUMNS_KEY = 'user-usage-hidden-columns'
 const allColumns = computed<Column[]>(() => [
   { key: 'model', label: t('usage.model'), sortable: true },
   { key: 'reasoning_effort', label: t('usage.reasoningEffort'), sortable: false },
-  { key: 'endpoint', label: t('usage.endpoint'), sortable: false },
-  { key: 'ip_address', label: 'IP', sortable: false },
   { key: 'stream', label: t('usage.type'), sortable: false },
   { key: 'billing_mode', label: t('admin.usage.billingMode'), sortable: false },
   { key: 'tokens', label: t('usage.tokens'), sortable: false },
@@ -632,7 +584,7 @@ const loadSavedColumns = () => {
   }
 }
 
-// 错误请求 tab 独立列设置(机制同用量列设置,存储互不影响)
+// 错误请求 独立列设置(机制同用量列设置,存储互不影响)
 const ERR_ALWAYS_VISIBLE = ['status', 'created_at']
 const ERR_DEFAULT_HIDDEN_COLUMNS = ['user_agent']
 const ERR_HIDDEN_COLUMNS_KEY = 'user-usage-error-hidden-columns'
@@ -640,8 +592,6 @@ const ERR_HIDDEN_COLUMNS_KEY = 'user-usage-error-hidden-columns'
 // key 须与 UserErrorRequestsTable 的 allColumns 一致
 const errAllColumns = computed<Column[]>(() => [
   { key: 'model', label: t('usage.errors.model') },
-  { key: 'endpoint', label: t('usage.errors.endpoint') },
-  { key: 'client_ip', label: 'IP' },
   { key: 'type', label: t('usage.type') },
   { key: 'category', label: t('usage.errors.category') },
   { key: 'status', label: t('usage.errors.status') },
@@ -675,7 +625,7 @@ const loadSavedErrColumns = () => {
   }
 }
 
-// 列设置下拉按当前 tab 分发
+// 列设置下拉按当前列表 分发
 const currentToggleableColumns = computed(() =>
   activeTab.value === 'errors' ? errToggleableColumns.value : toggleableColumns.value
 )
@@ -752,7 +702,11 @@ const onErrorPageSize = (pageSize: number) => {
   void loadErrors()
 }
 
-const switchToErrors = () => {
+const toggleErrorRequests = () => {
+  if (activeTab.value === 'errors') {
+    activeTab.value = 'usage'
+    return
+  }
   activeTab.value = 'errors'
   if (errorRows.value.length === 0) void loadErrors()
 }

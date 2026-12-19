@@ -65,7 +65,7 @@
             <span>
               <span class="font-medium">{{ zh ? '开启训练数据共享' : 'Enable training data sharing' }}</span>
               <span class="mt-1 block text-xs leading-5 text-gray-500 dark:text-gray-400">
-                {{ zh ? '开启后，允许上游将对话数据用于模型训练。也许能有效减少降智率，实际效果尚未验证。保存后统一应用于现有和新增的 OpenAI OAuth 账号，API Key 和影子账号不单独设置。' : 'Allows the provider to use conversation data for training. Any effect on degradation rates is unverified. Applies to all current and future OpenAI OAuth accounts. API keys and shadow accounts have no separate setting.' }}
+                {{ zh ? '开启后，允许上游将对话数据用于模型训练。也许能有效减少降智率，实际效果尚未验证。仅同步并统计已登录的 OpenAI OAuth 主账号。需二验的账号须手动重新登录成功后才会同步。' : 'Allows the provider to use conversation data for training. Any effect on degradation rates is unverified. Only signed-in primary OpenAI OAuth accounts are counted and synced. Accounts requiring verification must be signed in again manually first.' }}
               </span>
             </span>
           </label>

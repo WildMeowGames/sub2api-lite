@@ -9,7 +9,7 @@
       <input type="checkbox" :checked="selected" :aria-label="(zh ? '选择 ' : 'Select ') + account.name"
         class="h-4 w-4 shrink-0 cursor-pointer rounded border-gray-300 accent-primary-600" @change="emit('select')" />
       <button class="min-w-0 flex-1 truncate text-left text-sm font-semibold hover:text-primary-600" :title="account.name" @click="emit('details')">{{ account.name }}</button>
-      <button v-if="!overview?.deletion || account.schedulable" role="switch" :aria-checked="account.schedulable" :disabled="pending"
+      <button v-if="!snapshot && !accessPending" role="switch" :aria-checked="account.schedulable" :disabled="pending"
         :title="toggleLabel" :aria-label="toggleLabel + ' ' + account.name"
         :class="account.schedulable ? 'bg-primary-500 hover:bg-primary-600' : 'bg-gray-300 dark:bg-dark-500'"
         class="relative h-[18px] w-8 shrink-0 rounded-full transition-colors disabled:opacity-50" @click="emit('schedule')">
@@ -21,7 +21,7 @@
         <span class="h-1.5 w-1.5 rounded-full bg-current"></span>{{ status.text }}
       </button>
       <span class="min-w-0 truncate capitalize" :title="plan">{{ plan }}</span>
-      <span v-if="canSetTraining(account)" class="shrink-0 truncate text-[11px]"
+      <span v-if="!snapshot && !accessPending && account.status === 'active' && canSetTraining(account)" class="shrink-0 truncate text-[11px]"
         :title="t('admin.accounts.trainingSharing') + ' · ' + t(trainingStatusKey(account.extra?.privacy_mode))">
         {{ t(trainingStatusKey(account.extra?.privacy_mode)) }}
       </span>
@@ -59,8 +59,8 @@
       <span v-if="!meters.length" class="text-xs text-gray-500 dark:text-gray-400">{{ usageText }}</span>
     </button>
     <button v-if="!snapshot && overview?.quota_error" class="truncate text-left text-[11px] text-amber-700 dark:text-amber-400" @click="emit('review')">额度查询 · {{ quotaErrors[overview.quota_error] || '上游异常' }}</button>
-    <div v-if="account.type !== 'apikey' && !account.parent_account_id" class="flex min-w-0 items-center gap-2 text-[11px] tabular-nums text-gray-500 dark:text-gray-400" data-testid="audio-check">
-      <button v-if="!snapshot" type="button" class="shrink-0 rounded bg-primary-50 px-2 py-1 font-medium text-primary-700 hover:bg-primary-100 disabled:opacity-50 dark:bg-primary-900/30 dark:text-primary-300"
+    <div v-if="account.type !== 'apikey' && !account.parent_account_id && (!snapshot || overview?.audio)" class="flex min-w-0 items-center gap-2 text-[11px] tabular-nums text-gray-500 dark:text-gray-400" data-testid="audio-check">
+      <button v-if="!snapshot && !accessPending" type="button" class="shrink-0 rounded bg-primary-50 px-2 py-1 font-medium text-primary-700 hover:bg-primary-100 disabled:opacity-50 dark:bg-primary-900/30 dark:text-primary-300"
         :disabled="audioBusy || !overview?.testable" :title="zh ? '检测当前账号是否降智，按系统设置处理结果' : 'Check this account for degradation using system settings'" @click="emit('audio')">
         {{ audioBusy ? (zh ? '检测中' : 'Checking') : (zh ? '降智检测' : 'Check for degradation') }}
       </button>
@@ -74,7 +74,7 @@
       <time v-if="overview.disabled_at" :datetime="overview.disabled_at" :title="formatDateTime(overview.disabled_at)">{{ shortDate(overview.disabled_at) }}</time>
       <span v-else>—</span>
     </div>
-    <template v-if="!compact && !snapshot">
+    <template v-if="!compact && !snapshot && !accessPending">
       <div v-if="account.platform === 'openai' && account.type === 'oauth'" class="space-y-1.5">
         <div class="flex flex-wrap items-center justify-between gap-x-1 text-[11px] tabular-nums text-gray-500 dark:text-gray-400">
           <span>{{ t('admin.accounts.usageWindow.quotaObservedAt') }}</span>
@@ -99,7 +99,9 @@
       </button>
       <div class="-mx-1 flex flex-wrap items-center justify-between gap-x-0.5" data-testid="card-actions">
         <button class="card-action" :title="zh ? '详情' : 'Details'" @click="snapshot ? emit('review') : emit('details')">{{ zh ? '详情' : 'Details' }}</button>
-        <template v-if="!overview?.deletion">
+        <button v-if="overview?.verification && canReauth" class="card-action" data-testid="manual-reauth"
+          :title="zh ? '手动完成验证后才能重新使用此账号' : 'Sign in manually to complete verification'" @click="emit('reauth')">{{ zh ? '重新登录' : 'Sign in again' }}</button>
+        <template v-if="!snapshot && !accessPending">
           <button v-if="canRefresh" class="card-action" data-testid="query-usage"
             :title="zh ? '刷新此账号的额度和 401 状态' : 'Check quota and authorization'" :disabled="usageLoading || refreshing"
             @click="emit('query')">{{ usageLoading ? (zh ? '刷新中' : 'Checking') : (zh ? '刷新' : 'Refresh') }}</button>
@@ -110,7 +112,7 @@
           <button v-if="canResetQuota" class="card-action" @click="emit('reset-quota')">{{ t('admin.accounts.resetQuota') }}</button>
         </template>
         <button class="card-action" data-testid="card-stats" @click="emit('stats')">{{ zh ? '统计' : 'Stats' }}</button>
-        <button v-if="!snapshot" class="card-action" :aria-label="t('common.edit')" :title="t('common.edit')" @click="emit('edit')"><Icon name="edit" size="sm" /></button>
+        <button v-if="!snapshot && !accessPending" class="card-action" :aria-label="t('common.edit')" :title="t('common.edit')" @click="emit('edit')"><Icon name="edit" size="sm" /></button>
         <button class="card-action hover:!text-red-600" :aria-label="t('common.delete')" :title="t('common.delete')" @click="emit('delete')"><Icon name="trash" size="sm" /></button>
       </div>
     </div>
@@ -132,6 +134,7 @@ import type { AccountOverview } from '@/api/admin/accountAudio'
 const props = defineProps<{
   account: AccountListItem
   overview?: AccountOverview
+  accessPending?: boolean
   audioBusy?: boolean
   compact?: boolean
   selected: boolean

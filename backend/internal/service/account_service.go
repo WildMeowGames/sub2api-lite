@@ -137,7 +137,8 @@ type AccountDuplicateRepository interface {
 }
 
 type AccountEditFields struct {
-	SetName, SetNotes bool
+	VerifiedAccessJobID int64
+	SetName, SetNotes   bool
 }
 
 type AccountEditRepository interface {

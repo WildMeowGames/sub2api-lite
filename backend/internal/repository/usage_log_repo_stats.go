@@ -770,6 +770,25 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 		args = append(args, *filters.EndTime)
 	}
 
+	if filters.SummaryOnly {
+		// The personal page displays aggregate totals only. Avoid building and
+		// sorting all combinations of inbound and upstream endpoints.
+		query := `SELECT COUNT(*),COALESCE(SUM(input_tokens),0),COALESCE(SUM(output_tokens),0),
+ COALESCE(SUM(cache_creation_tokens),0),COALESCE(SUM(cache_read_tokens),0),
+ COALESCE(SUM(total_cost),0),COALESCE(SUM(actual_cost),0),COALESCE(AVG(duration_ms),0)
+ FROM usage_logs ` + buildWhere(conditions)
+		var stats UsageStats
+		err := scanSingleRow(ctx, r.sql, query, args, &stats.TotalRequests, &stats.TotalInputTokens,
+			&stats.TotalOutputTokens, &stats.TotalCacheCreationTokens, &stats.TotalCacheReadTokens,
+			&stats.TotalCost, &stats.TotalActualCost, &stats.AverageDurationMs)
+		if err != nil {
+			return nil, err
+		}
+		stats.TotalCacheTokens = stats.TotalCacheCreationTokens + stats.TotalCacheReadTokens
+		stats.TotalTokens = stats.TotalInputTokens + stats.TotalOutputTokens + stats.TotalCacheTokens
+		return &stats, nil
+	}
+
 	query := fmt.Sprintf(`
 		WITH scoped AS (
 			SELECT

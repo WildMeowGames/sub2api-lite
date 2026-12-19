@@ -8,9 +8,10 @@ import (
 )
 
 const trainingAccounts = `a.deleted_at IS NULL AND a.platform='openai' AND a.type='oauth'
- AND a.parent_account_id IS NULL
+ AND a.parent_account_id IS NULL AND a.status='active'
+ AND nullif(btrim(a.credentials->>'access_token'),'') IS NOT NULL
  AND a.extra->'synthetic_ui_test' IS DISTINCT FROM 'true'::jsonb
- AND NOT EXISTS (SELECT FROM lite_upstream_deletions d WHERE d.account_id=a.id)`
+ AND NOT EXISTS (SELECT FROM lite_current_access d WHERE d.account_id=a.id)`
 
 func readTrainingSettings(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -80,4 +81,19 @@ func (r *accountRepository) PendingTrainingIDs(ctx context.Context) ([]int64, er
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
+}
+
+// A new choice, credential replacement or verification challenge can arrive
+// while the provider is processing the request. Never commit a stale result.
+func (r *accountRepository) SaveTrainingResult(ctx context.Context, id int64, token string, allowed bool, mode string) (bool, error) {
+	result, err := r.sql.ExecContext(ctx, `UPDATE accounts a SET updated_at=now(),
+ extra=jsonb_set(a.extra,'{privacy_mode}',to_jsonb($4::text))
+ WHERE a.id=$1 AND `+trainingAccounts+` AND a.credentials->>'access_token'=$2
+ AND a.extra->'training_allowed'=to_jsonb($3::boolean)
+ AND a.extra->>'privacy_mode' IN ('training_pending','training_set_failed','training_set_cf_blocked')`, id, token, allowed, mode)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
 }

@@ -618,6 +618,24 @@ func TestUsageLogRepositoryGetUserModelStatsUsesRequestedModel(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+func TestLiteUsageSummaryWithoutEndpoints(t *testing.T) {
+	db, mock := newSQLMock(t)
+	repo := &usageLogRepository{sql: db}
+	mock.ExpectQuery(`(?s)^SELECT COUNT\(\*\).*FROM usage_logs\s+WHERE user_id = \$1 AND model = \$2$`).
+		WithArgs(int64(7), "gpt-6.3-astra").
+		WillReturnRows(sqlmock.NewRows([]string{"requests", "input", "output", "cache_creation", "cache_read", "cost", "actual_cost", "duration"}).
+			AddRow(3, 48, 17, 8, 12, 1.2, 1.0, 250))
+	stats, err := repo.GetStatsWithFilters(t.Context(), usagestats.UsageLogFilters{SummaryOnly: true, UserID: 7, Model: "gpt-6.3-astra"})
+	require.NoError(t, err)
+	require.EqualValues(t, 85, stats.TotalTokens)
+	require.EqualValues(t, 20, stats.TotalCacheTokens)
+	require.Equal(t, 1.0, stats.TotalActualCost)
+	require.Empty(t, stats.Endpoints)
+	require.Empty(t, stats.UpstreamEndpoints)
+	require.Empty(t, stats.EndpointPaths)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestUsageLogRepositoryGetStatsWithFiltersRequestedModelSource(t *testing.T) {
 	db, mock := newSQLMock(t)
 	repo := &usageLogRepository{sql: db}

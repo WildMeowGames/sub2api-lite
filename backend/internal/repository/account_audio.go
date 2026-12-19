@@ -62,6 +62,7 @@ func (r *accountRepository) ClaimAudioScan(ctx context.Context) (scan service.Au
    AND created_at<t.last_scan_at AND api_key_id>0
  ) u ON u.account_id=a.id
  WHERE a.status='active' AND a.schedulable AND a.parent_account_id IS NULL
+ AND NOT EXISTS (SELECT FROM lite_current_access c WHERE c.account_id=a.id)
  AND (a.expires_at IS NULL OR a.expires_at>now())
  AND (a.rate_limit_reset_at IS NULL OR a.rate_limit_reset_at<=now())
  AND (a.overload_until IS NULL OR a.overload_until<=now())
@@ -141,6 +142,7 @@ func (r *accountRepository) SaveAudioResult(ctx context.Context, a *service.Acco
  updated_at=CASE WHEN $3 THEN now() ELSE updated_at END
  FROM (SELECT set_config('lite.check_ms',$8::bigint::text,true)) AS timing
  WHERE id=$1 AND deleted_at IS NULL AND platform='openai'
+ AND NOT EXISTS (SELECT FROM lite_current_access c WHERE c.account_id=accounts.id)
  AND COALESCE(credentials->>'chatgpt_account_id','')=$4
  AND (NOT $5 OR (status='active' AND schedulable))
  AND sha256(convert_to(COALESCE(credentials->>'access_token',''),'UTF8'))=$7

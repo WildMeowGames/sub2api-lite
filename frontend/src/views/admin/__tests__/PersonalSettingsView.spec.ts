@@ -60,6 +60,7 @@ describe('Automatic account actions', () => {
     const control = view.get('[data-testid="training-enabled"]')
     expect((control.element as HTMLInputElement).checked).toBe(true)
     expect(view.text()).toContain('也许能有效减少降智率')
+    expect(view.text()).toContain('需二验的账号须手动重新登录成功后才会同步')
     await control.setValue(false)
     await view.findAll('form')[2]!.trigger('submit')
     await flushPromises()

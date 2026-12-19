@@ -1,11 +1,11 @@
 <template>
   <div class="space-y-1 text-xs tabular-nums text-gray-600 dark:text-gray-300" data-testid="access-snapshot">
-    <div class="flex items-center justify-between gap-2">
+    <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
       <span class="font-medium" :class="verification ? 'text-amber-700 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400'"
         :title="snapshot.reason">{{ verification ? '首次需二验' : '首次确认封禁' }} · {{ reasonText }}</span>
-      <time :datetime="snapshot.confirmed_at" :title="snapshot.source === 'login' ? '登录时确认' : '401 后重新授权时确认'">{{ formatDateTime(snapshot.confirmed_at) }}</time>
+      <time class="whitespace-nowrap text-gray-500 dark:text-gray-400" :datetime="snapshot.confirmed_at" :title="snapshot.source === 'login' ? '登录时确认' : '401 后重新授权时确认'">{{ formatDateTime(snapshot.confirmed_at) }}</time>
     </div>
-    <div v-for="w in readings" :key="w.name" class="flex items-center gap-2">
+    <div v-for="w in readings" :key="w.name" class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
       <span>{{ w.name }} 已用</span>
       <strong>{{ w.used == null ? '暂无数据' : w.used + '%' }}</strong>
       <time v-if="w.at" class="ml-auto text-gray-500 dark:text-gray-400" :datetime="w.at"

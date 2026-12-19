@@ -80,7 +80,7 @@ function mountView() {
     global: {
       stubs: {
         AppLayout: { template: '<div><slot /></div>' },
-        AccountTableActions: { template: `<div><button data-test="manual-refresh" @click="$emit('refresh')">refresh</button><button data-test="open-create" @click="$emit('create')">create</button><slot name="after" /></div>` },
+        AccountTableActions: { props: ['hideRefresh'], template: `<div><button v-if="!hideRefresh" data-test="manual-refresh" @click="$emit('refresh')">refresh</button><button data-test="open-create" @click="$emit('create')">create</button><slot name="after" /></div>` },
         AccountTableFilters: true,
         AccountBulkActionsBar: true,
         Pagination: true,
@@ -335,13 +335,56 @@ describe('Lite account cards', () => {
     expect(categories().slice(-7)).toEqual(['category-restricted', 'category-paused', 'category-degraded', 'category-abnormal', 'category-verification', 'category-deleted', 'category-unconfirmed'])
   })
 
+  it('resolves automatic sort on the server before pagination, including restored filters', async () => {
+    const view = mountView()
+    await flushPromises()
+    const sort = view.get('select[aria-label="排序"]')
+    expect((sort.element as HTMLSelectElement).value).toBe('auto')
+    expect(listAccounts.mock.lastCall?.[2]).toMatchObject({ sort_by: 'last_used_at', sort_order: 'desc' })
+    for (const [category, field, order] of [
+      ['exhausted_5h', 'reset_5h', 'asc'], ['available', 'remaining_7d', 'desc'],
+      ['paused', 'disabled_at', 'desc'], ['degraded', 'audio_checked_at', 'desc'],
+      ['verification', 'access_confirmed_at', 'desc'], ['deleted', 'access_confirmed_at', 'desc'],
+      ['exhausted_7d', 'reset_7d', 'asc']
+    ]) {
+      await view.get('[data-testid="category-' + category + '"]').trigger('click')
+      await flushPromises()
+      expect(listAccounts.mock.lastCall?.[2]).toMatchObject({ status: category, sort_by: field, sort_order: order })
+    }
+    await sort.setValue('name')
+    await sort.setValue('auto')
+    await flushPromises()
+    view.unmount()
+    mountView()
+    await flushPromises()
+    expect(listAccounts.mock.lastCall?.[2]).toMatchObject({ status: 'exhausted_7d', sort_by: 'reset_7d', sort_order: 'asc' })
+  })
+
+  it('skips verification and banned accounts in passive and manual usage batches', async () => {
+    const row = { category: 'verification', verification: { confirmed_at: '2026-12-19T00:00:00Z' }, refreshable: false }
+    audioApi.overview.mockResolvedValue({ 42: row, 43: { ...row, category: 'deleted' } })
+    const view = mountView()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(50)
+    await view.get('[data-test="manual-refresh"]').trigger('click')
+    await flushPromises()
+    expect(getBatchUsage).not.toHaveBeenCalled()
+    expect(view.find('[data-testid="manual-reauth"]').exists()).toBe(true)
+    for (const category of ['verification', 'deleted']) {
+      await view.get('[data-testid="category-' + category + '"]').trigger('click')
+      await flushPromises()
+      expect(view.find('[data-testid="audio-batch"]').exists()).toBe(false)
+      expect(view.find('[data-test="manual-refresh"]').exists()).toBe(false)
+    }
+  })
+
   it('offers quota and diagnostic sorts and keeps the selected order across tabs', async () => {
     const view = mountView()
     await flushPromises()
     const sort = view.get('select[aria-label="排序"]')
     expect(sort.findAll('option').map(item => item.attributes('value'))).toEqual([
-      'remaining_5h', 'remaining_7d', 'reset_5h', 'reset_7d', 'quota_updated',
-      'audio_checked_at', 'disabled_at', 'last_used_at', 'priority', 'name'
+      'auto', 'remaining_5h', 'remaining_7d', 'reset_5h', 'reset_7d', 'quota_updated',
+      'audio_checked_at', 'disabled_at', 'access_confirmed_at', 'restriction_reset', 'updated_at', 'created_at', 'last_used_at', 'priority', 'name'
     ])
     await sort.setValue('remaining_7d')
     await flushPromises()

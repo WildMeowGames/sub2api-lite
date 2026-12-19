@@ -808,6 +808,11 @@ func (s *AccountUsageService) getOpenAIUsage(ctx context.Context, account *Accou
 
 	applyExtraToUsage(usage, account.Extra, now)
 
+	if force {
+		if err := checkAccountAccess(ctx, s.accountRepo, account.ID); err != nil {
+			return nil, err
+		}
+	}
 	// A manual read always checks the same authenticated quota endpoint as the
 	// credits button. Loading a cached card alone cannot clear an auth failure.
 	if (force || (account.Status != StatusError && shouldRefreshOpenAICodexSnapshot(account, usage, now))) && s.shouldProbeOpenAICodexSnapshot(account.ID, now, force) {
@@ -863,6 +868,9 @@ func (s *AccountUsageService) refreshOpenAIWindows(ctx context.Context, account 
 	value, err, _ := s.quotaFlight.Do(key, func() (any, error) {
 		started := time.Now()
 		updates, err := s.readAndStoreOpenAIWindows(ctx, account)
+		if reason := infraerrors.Reason(err); reason == "ACCOUNT_VERIFICATION_REQUIRED" || reason == "OPENAI_ACCOUNT_DELETED" {
+			return nil, err
+		}
 		if recorder, ok := s.accountRepo.(interface {
 			RecordQuotaResult(context.Context, int64, string, string, int64) error
 		}); ok && ctx.Err() != context.Canceled {

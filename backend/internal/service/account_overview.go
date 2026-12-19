@@ -40,20 +40,21 @@ type AudioResult struct {
 }
 
 type AccountOverview struct {
-	five, seven   *UsageProgress
-	Verification  json.RawMessage `json:"verification,omitempty"`
-	Deletion      json.RawMessage `json:"deletion,omitempty"`
-	Category      string          `json:"category"`
-	FiveFull      bool            `json:"five_full"`
-	SevenFull     bool            `json:"seven_full"`
-	Schedulable   bool            `json:"schedulable"`
-	Refreshable   bool            `json:"refreshable"`
-	QuotaError    string          `json:"quota_error,omitempty"`
-	QuotaUpdated  string          `json:"quota_updated,omitempty"`
-	Testable      bool            `json:"testable"`
-	Audio         *AudioResult    `json:"audio,omitempty"`
-	DisabledAt    *time.Time      `json:"disabled_at,omitempty"`
-	DisableReason string          `json:"disable_reason,omitempty"`
+	five, seven     *UsageProgress
+	restrictedUntil *time.Time
+	Verification    json.RawMessage `json:"verification,omitempty"`
+	Deletion        json.RawMessage `json:"deletion,omitempty"`
+	Category        string          `json:"category"`
+	FiveFull        bool            `json:"five_full"`
+	SevenFull       bool            `json:"seven_full"`
+	Schedulable     bool            `json:"schedulable"`
+	Refreshable     bool            `json:"refreshable"`
+	QuotaError      string          `json:"quota_error,omitempty"`
+	QuotaUpdated    string          `json:"quota_updated,omitempty"`
+	Testable        bool            `json:"testable"`
+	Audio           *AudioResult    `json:"audio,omitempty"`
+	DisabledAt      *time.Time      `json:"disabled_at,omitempty"`
+	DisableReason   string          `json:"disable_reason,omitempty"`
 }
 
 func IsOverviewCategory(status string) bool {
@@ -105,7 +106,12 @@ func AccountOverviewAt(a *Account, now time.Time) AccountOverview {
 		known = o.five != nil && o.seven != nil
 	}
 	future := func(at *time.Time) bool { return at != nil && at.After(now) }
-	limited := future(a.RateLimitResetAt) || future(a.OverloadUntil) || future(a.TempUnschedulableUntil) ||
+	for _, at := range []*time.Time{a.RateLimitResetAt, a.OverloadUntil, a.TempUnschedulableUntil} {
+		if future(at) && (o.restrictedUntil == nil || at.After(*o.restrictedUntil)) {
+			o.restrictedUntil = at
+		}
+	}
+	limited := o.restrictedUntil != nil ||
 		(a.ExpiresAt != nil && !a.ExpiresAt.After(now)) || o.FiveFull || o.SevenFull ||
 		(a.SupportsAccountQuota() && a.IsQuotaExceeded())
 	switch {
@@ -149,6 +155,21 @@ func (o AccountOverview) SortValue(key string, now time.Time) (float64, bool) {
 			if w.ResetsAt != nil && w.ResetsAt.After(now) {
 				return float64(w.ResetsAt.UnixMilli()), true
 			}
+		}
+	case "restriction_reset":
+		if at := o.restrictedUntil; at != nil && at.After(now) {
+			return float64(at.UnixMilli()), true
+		}
+	case "access_confirmed_at":
+		snapshot := o.Verification
+		if len(snapshot) == 0 {
+			snapshot = o.Deletion
+		}
+		var issue struct {
+			At time.Time `json:"confirmed_at"`
+		}
+		if len(snapshot) > 0 && json.Unmarshal(snapshot, &issue) == nil && !issue.At.IsZero() {
+			return float64(issue.At.UnixMilli()), true
 		}
 	case "audio_checked_at":
 		if o.Audio != nil && !o.Audio.CheckedAt.IsZero() {
