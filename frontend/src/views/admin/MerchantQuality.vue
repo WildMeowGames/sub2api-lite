@@ -16,7 +16,7 @@
         <div class="flex items-center gap-5 text-xs">
           <strong>账号总成本 {{ money(r.cost, r.currency) }}</strong>
           <span>未启用 {{ r.storedNow }}</span>
-          <a class="ml-auto text-primary-600 hover:underline" :href="'/usage?view=analysis&merchant=' + r.id" target="_blank" rel="noopener">降智分析 ↗</a>
+          <a class="ml-auto text-primary-600 hover:underline" :href="'/degradation?merchant=' + r.id" target="_blank" rel="noopener">降智分析 ↗</a>
         </div>
         <div class="flex flex-wrap gap-x-5 gap-y-2 border-t pt-3 text-xs dark:border-dark-700">
           <span>购入满 7 天 {{ r.mature }} 份 · 当时已启用 {{ r.activated }} / 在库 {{ r.stored }}

@@ -11,7 +11,19 @@ import (
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
 
-// training_allowed 保存用户选择，privacy_mode 只记录同步结果。导入的数据不能充当上游确认。
+type TrainingSettings struct {
+	Enabled   bool `json:"enabled"`
+	Confirmed int  `json:"confirmed"`
+	Pending   int  `json:"pending"`
+	Failed    int  `json:"failed"`
+}
+
+type trainingQueue interface {
+	PendingTrainingIDs(context.Context) ([]int64, error)
+}
+
+// Only the synced result is per-account. Lite applies the global choice at
+// insertion, including direct SQL inserts made by the inventory login worker.
 func prepareTrainingForCreate(extra map[string]any) (map[string]any, error) {
 	allowed, ok := extra["training_allowed"].(bool)
 	if !ok {
@@ -58,8 +70,45 @@ func pendingTraining(extra map[string]any) (allowed, pending bool) {
 }
 
 func (s *adminServiceImpl) SetOpenAITraining(ctx context.Context, account *Account, allowed bool) error {
+	if _, global := s.accountRepo.(trainingQueue); global {
+		return infraerrors.Conflict("GLOBAL_TRAINING_SETTING", "请在系统设置中统一修改训练数据共享")
+	}
 	_, err := syncOpenAITraining(ctx, s.accountRepo, s.proxyRepo, s.privacyClientFactory, account, &allowed)
 	return err
+}
+
+// One bounded worker drains durable pending rows, including imports and
+// inventory logins. Failed rows wait for a credential refresh or another save.
+func (s *TokenRefreshService) runTrainingSync(queue trainingQueue) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.runCtx.Done():
+			return
+		case <-ticker.C:
+			ctx, cancel := context.WithTimeout(s.runCtx, 5*time.Second)
+			ids, err := queue.PendingTrainingIDs(ctx)
+			cancel()
+			if err != nil {
+				if s.runCtx.Err() == nil {
+					slog.Warn("training_queue_read_failed", "error", err)
+				}
+				continue
+			}
+			for _, id := range ids {
+				if s.runCtx.Err() != nil {
+					return
+				}
+				ctx, cancel := context.WithTimeout(s.runCtx, 20*time.Second)
+				_, err := syncCurrentTraining(ctx, s.accountRepo, s.proxyRepo, s.privacyClientFactory, id, nil, true)
+				cancel()
+				if err != nil && s.runCtx.Err() == nil {
+					slog.Warn("training_sync_failed", "account_id", id, "error", err)
+				}
+			}
+		}
+	}
 }
 
 func (s *adminServiceImpl) EnsureOpenAIPrivacy(ctx context.Context, account *Account) string {
@@ -74,7 +123,7 @@ func (s *adminServiceImpl) EnsureOpenAIPrivacy(ctx context.Context, account *Acc
 var trainingLocks [128]sync.Mutex
 
 func supportsTraining(a *Account) bool {
-	return a != nil && a.Platform == PlatformOpenAI && a.Type == AccountTypeOAuth && !a.IsCredentialShadow()
+	return a != nil && a.Platform == PlatformOpenAI && a.Type == AccountTypeOAuth && !a.IsCredentialShadow() && !a.IsSyntheticUITest()
 }
 
 func syncOpenAITraining(ctx context.Context, repo AccountRepository, proxies ProxyRepository, factory PrivacyClientFactory, account *Account, choice *bool) (string, error) {
@@ -88,16 +137,24 @@ func syncOpenAITraining(ctx context.Context, repo AccountRepository, proxies Pro
 	if _, pending := pendingTraining(account.Extra); choice == nil && !pending {
 		return "", nil
 	}
-	lock := &trainingLocks[uint64(account.ID)%uint64(len(trainingLocks))]
+	return syncCurrentTraining(ctx, repo, proxies, factory, account.ID, choice, false)
+}
+
+func syncCurrentTraining(ctx context.Context, repo AccountRepository, proxies ProxyRepository, factory PrivacyClientFactory, id int64, choice *bool, pendingOnly bool) (string, error) {
+	lock := &trainingLocks[uint64(id)%uint64(len(trainingLocks))]
 	lock.Lock()
 	defer lock.Unlock()
 
-	current, err := repo.GetByID(ctx, account.ID)
+	current, err := repo.GetByID(ctx, id)
 	if err != nil {
 		return "", err
 	}
 	if !supportsTraining(current) {
-		return "", invalid
+		return "", infraerrors.BadRequest("INVALID_TRAINING_ACCOUNT", "Training requires an OpenAI OAuth account with its own credentials")
+	}
+	// A create or credential refresh may already have handled this queue entry.
+	if pendingOnly && current.Extra["privacy_mode"] != PrivacyModePending {
+		return "", nil
 	}
 	allowed, pending := pendingTraining(current.Extra)
 	if choice != nil {
@@ -121,6 +178,9 @@ func syncOpenAITraining(ctx context.Context, repo AccountRepository, proxies Pro
 	}
 	if current.ProxyID == nil || proxyURL != "" {
 		mode = setOpenAITraining(ctx, factory, current.GetCredential("access_token"), proxyURL, allowed)
+	}
+	if ctx.Err() != nil && mode != trainingMode(allowed) {
+		return "", ctx.Err()
 	}
 	// 上游超时或客户端断开也要尽量记录本次结果。
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

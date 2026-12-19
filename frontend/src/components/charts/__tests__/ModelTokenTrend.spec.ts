@@ -63,6 +63,17 @@ describe('ModelTokenTrend', () => {
     expect(view.getComponent({ name: 'Bar' }).props('data').datasets[0].data).toEqual([80, 0, 0])
   })
 
+  it('labels single-model and total tokens with readable units in the tooltip', () => {
+    const points = [point('a', '2026-04-01', 1250000), point('b', '2026-04-01', 500)]
+    const view = mount(ModelTokenTrend, { props: { ...range, points } })
+    const cb = view.getComponent({ name: 'Bar' }).props('options').plugins.tooltip.callbacks
+    expect(view.getComponent({ name: 'Bar' }).props('options').scales.y.ticks.callback(5000)).toBe('5K Token')
+    expect(view.get('[role="group"] button').text()).toContain('1.25M Token')
+    expect(cb.label({ dataset: { label: 'b' }, raw: 500 })).toContain('500 Token')
+    expect(cb.footer([{ dataIndex: 0 }])[0]).toContain('1.25M Token')
+    expect(view.get('[aria-live] span').attributes('title')).toContain(' Token')
+  })
+
   it('shows both partial hours of a rolling day, without the rest of yesterday', () => {
     const labels = trendLabels({ ...range, granularity: 'hour', rolling: true, points: [] })
     expect(labels).toHaveLength(25)

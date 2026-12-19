@@ -5,7 +5,7 @@
   </div>
   <div v-else class="mt-4">
     <div class="flex flex-wrap items-baseline gap-x-5 gap-y-1 text-xs text-gray-500 tabular-nums dark:text-dark-400" aria-live="polite">
-      <span :title="number(summary.tokens)" class="text-sm">
+      <span :title="number(summary.tokens) + ' Token'" class="text-sm">
         <strong class="mr-1 text-2xl font-semibold tracking-tight text-gray-900 dark:text-white">{{ compact(summary.tokens) }}</strong>
         {{ t('admin.dashboard.tokens') }}
       </span>
@@ -40,7 +40,7 @@
           @click="selected = selected === model.name ? null : model.name">
           <span class="h-2.5 w-2.5 shrink-0 rounded-[3px]" :style="{ backgroundColor: model.color }" />
           <span class="truncate font-medium text-gray-800 dark:text-gray-200">{{ modelName(model.name) }}</span>
-          <span class="text-gray-500 dark:text-dark-400">{{ distribution === 'tokens' ? compact(model.totals.tokens) : money(model.totals.actual) }}</span>
+          <span class="text-gray-500 dark:text-dark-400">{{ distribution === 'tokens' ? tokenAmount(model.totals.tokens) : money(model.totals.actual) }}</span>
           <b>{{ percent(total[distribution] ? model.totals[distribution] / total[distribution] : 0) }}</b>
         </button>
       </div>
@@ -78,6 +78,7 @@ useMutationObserver(document.documentElement, () => {
 
 const notation = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 })
 const compact = (value: number) => notation.format(value)
+const tokenAmount = (value: number) => compact(value) + ' Token'
 const number = (value: number) => value.toLocaleString(locale.value)
 const percent = (value: number) => (value * 100).toFixed(1) + '%'
 const money = (value: number) => '$' + value.toFixed(value > 0 && value < 0.01 ? 4 : 2)
@@ -93,7 +94,7 @@ const costDetails = (s: ReturnType<typeof sumUsage>) => [
 function modelDetails({ name, totals }: ReturnType<typeof groupByModel>[number]) {
   return [
     modelName(name),
-    t('admin.dashboard.tokens') + ' ' + number(totals.tokens) + '  ·  ' + t('admin.dashboard.requests') + ' ' + number(totals.requests),
+    tokenAmount(totals.tokens) + '  ·  ' + t('admin.dashboard.requests') + ' ' + number(totals.requests),
     costDetails(totals),
     t('admin.dashboard.filterModelHint')
   ].join('\n')
@@ -141,14 +142,14 @@ const options = computed<ChartOptions<'bar'>>(() => {
         callbacks: {
           label: item => {
             const name = item.dataset.label ?? ''
-            return (name.length > 28 ? name.slice(0, 27) + '…' : name) + '   ' + number(Number(item.raw))
+            return (name.length > 28 ? name.slice(0, 27) + '…' : name) + '   ' + tokenAmount(Number(item.raw))
           },
           footer: items => {
             if (!items.length) return ''
             const key = dates[items[0].dataIndex]
             const data = sumUsage(visible.value.flatMap(model => model.rows.get(key) ?? []))
             return [
-              t('admin.dashboard.totalTokens') + ' ' + number(data.tokens) + '  ·  ' + t('admin.dashboard.requests') + ' ' + number(data.requests),
+              t('admin.dashboard.totalTokens') + ' ' + tokenAmount(data.tokens) + '  ·  ' + t('admin.dashboard.requests') + ' ' + number(data.requests),
               t('admin.dashboard.input') + ' ' + compact(data.input) + '  ·  ' + t('admin.dashboard.output') + ' ' + compact(data.output),
               t('usage.cacheReadTokensLabel') + ' ' + compact(data.read) + '  ·  ' + t('usage.cacheCreationTokensLabel') + ' ' + compact(data.created),
               t('usage.cacheHitRate') + ' ' + percent(data.hitRate) + '  ·  ' + costLabel.value + ' ' + displayedCost(data)
@@ -179,7 +180,7 @@ const options = computed<ChartOptions<'bar'>>(() => {
         beginAtZero: true,
         border: { display: false, dash: [4, 4] },
         grid: { color: dark.value ? '#334155' : '#e5eaf0', drawTicks: false },
-        ticks: { color: tick, precision: 0, maxTicksLimit: 6, padding: 10, font: { size: 11 }, callback: value => compact(Number(value)) }
+        ticks: { color: tick, precision: 0, maxTicksLimit: 6, padding: 10, font: { size: 11 }, callback: value => tokenAmount(Number(value)) }
       }
     }
   }

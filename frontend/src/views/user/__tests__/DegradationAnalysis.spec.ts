@@ -3,6 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import DegradationAnalysis from '../DegradationAnalysis.vue'
 
 const get = vi.hoisted(() => vi.fn())
+vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<main><slot /></main>' } }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@/api/client', () => ({ apiClient: { get } }))
 vi.mock('@/components/account/AccountReview.vue', () => ({
@@ -20,7 +21,7 @@ describe('降智与正常时段对照', () => {
   })
   afterEach(() => window.history.replaceState({}, '', '/'))
   it('商家入口带入来源，打开正常样本时使用所选检测编号', async () => {
-    window.history.replaceState({}, '', '/usage?view=analysis&merchant=8')
+    window.history.replaceState({}, '', '/degradation?merchant=8')
     const w = mount(DegradationAnalysis)
     await flushPromises()
     expect(get.mock.calls[1][1].params.merchant).toBe(8)

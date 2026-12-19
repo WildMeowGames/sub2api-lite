@@ -80,7 +80,7 @@
         >关联账号<select v-model="accountId" class="input" required>
           <option value="">选择已授权账号</option>
           <option v-for="a in books?.accounts.filter((a) => !a.removed_at)" :key="a.id" :value="a.id">
-            #{{ a.id }} {{ a.name }}　{{ a.email }}
+            #{{ a.id }} {{ a.name }}&emsp;{{ a.email }}
           </option>
         </select></label
       >
@@ -88,7 +88,7 @@
         仅登记实际使用的 1 次接码，成本会计入所选账号。
       </p>
       <p v-if="problem" role="alert" class="col-span-2 text-rose-600">{{ problem }}
-        <a :href="'/usage?view=activity&trace=' + request" class="ml-2 underline" target="_blank" rel="noopener">查看操作日志</a>
+        <a :href="'/operations?trace=' + request" class="ml-2 underline" target="_blank" rel="noopener">查看操作日志</a>
       </p>
       <div class="col-span-2 mt-2 flex justify-end gap-2">
         <button type="button" :disabled="saving" class="btn btn-secondary" @click="close">返回</button>

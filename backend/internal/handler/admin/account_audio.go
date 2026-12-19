@@ -5,11 +5,36 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 )
+
+// LiveConcurrency reads the same in-flight business slots used by automatic
+// audio checks. It does not fetch credentials, check quota or contact upstream.
+func (h *AccountHandler) LiveConcurrency(c *gin.Context) {
+	var input struct {
+		IDs []int64 `json:"account_ids" binding:"min=1,max=1000,unique,dive,gt=0"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
+		response.BadRequest(c, "Expected 1 to 1000 distinct positive account IDs")
+		return
+	}
+	if h.concurrencyService == nil {
+		response.Error(c, 503, "Concurrency data unavailable")
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+	defer cancel()
+	counts, err := h.concurrencyService.GetAccountConcurrencyBatch(ctx, input.IDs)
+	if err != nil {
+		response.Error(c, 503, "Concurrency data unavailable")
+		return
+	}
+	response.Success(c, counts)
+}
 
 func (h *AccountHandler) Overview(c *gin.Context) {
 	repo, err := h.accountTestService.AudioRepository()
@@ -50,6 +75,32 @@ func (h *AccountHandler) AudioSettings(c *gin.Context) {
 		return
 	}
 	settings, err := repo.AudioSettings(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, settings)
+}
+
+func (h *AccountHandler) TrainingSettings(c *gin.Context) {
+	repo, err := h.accountTestService.AudioRepository()
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	var settings service.TrainingSettings
+	if c.Request.Method == "PUT" {
+		var input struct {
+			Enabled *bool `json:"enabled" binding:"required"`
+		}
+		if c.ShouldBindJSON(&input) != nil {
+			response.BadRequest(c, "请设置训练数据共享开关")
+			return
+		}
+		settings, err = repo.SetTrainingSettings(c.Request.Context(), *input.Enabled)
+	} else {
+		settings, err = repo.TrainingSettings(c.Request.Context())
+	}
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

@@ -6,7 +6,7 @@ import AccountsView from '../AccountsView.vue'
 import AccountCard from '@/components/account/AccountCard.vue'
 import AccountTableFilters from '@/components/admin/account/AccountTableFilters.vue'
 
-const audioApi = vi.hoisted(() => ({ overview: vi.fn(), overviewWithAccessStock: vi.fn(), check: vi.fn(), refreshSettings: vi.fn(), saveRefreshSettings: vi.fn() }))
+const audioApi = vi.hoisted(() => ({ liveConcurrency: vi.fn(), overview: vi.fn(), overviewWithAccessStock: vi.fn(), check: vi.fn(), refreshSettings: vi.fn(), saveRefreshSettings: vi.fn() }))
 vi.mock('@/api/admin/accountAudio', () => ({ accountAudio: audioApi }))
 
 const {
@@ -86,12 +86,10 @@ function mountView() {
         Pagination: true,
         ConfirmDialog: true,
         BaseDialog: { props: ['show'], template: '<section v-if="show" data-test="detail"><slot /></section>' },
-        AccountActionMenu: true,
         ImportDataModal: true,
         ReAuthAccountModal: true,
         AccountTestModal: AccountTestModalStub,
         AccountStatsModal: AccountStatsModalStub,
-        ScheduledTestsPanel: true,
         TempUnschedStatusModal: true,
         CreateAccountModal: true,
         EditAccountModal: EditAccountModalStub,
@@ -133,6 +131,7 @@ describe('Lite account cards', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     localStorage.clear()
+    audioApi.liveConcurrency.mockReset().mockResolvedValue({ 42: 0 })
     audioApi.refreshSettings.mockReset().mockResolvedValue({ enabled: true, interval_minutes: 2 })
     audioApi.saveRefreshSettings.mockReset().mockImplementation(async (enabled, interval_minutes) => ({ enabled, interval_minutes }))
     audioApi.overview.mockReset().mockResolvedValue({})
@@ -155,6 +154,77 @@ describe('Lite account cards', () => {
     vi.restoreAllMocks()
   })
 
+  it('keeps daily token totals before the cost and actions visible in both modes', async () => {
+    getBatchTodayStats.mockResolvedValue({ stats: { 42: { requests: 12, tokens: 1250321, cost: 3.4 } } })
+    const view = mountView()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(1)
+    for (const compact of [false, true]) {
+      await view.get('[data-testid="compact-cards"]').setValue(compact)
+      const stats = view.get('[data-testid="today-stats"]').findAll('span')
+      expect(stats.map(el => el.text())).toEqual(['今日 12 次', '1.3M Token', '$3.40'])
+      expect(stats[1].attributes('title')).toBe('1,250,321 Token')
+      const actions = view.get('[data-testid="card-actions"]')
+      expect(actions.findAll('button').slice(0, 5).map(b => b.text())).toEqual(['详情', '刷新', '测试', '重授权', '统计'])
+      expect(actions.find('[title="common.more"]').exists()).toBe(false)
+      expect(view.getComponent(AccountCard).text()).not.toContain('admin.accounts.columns.priority')
+    }
+    await view.get('[title="详情"]').trigger('click')
+    expect(view.get('[data-test="detail"]').text()).toContain('admin.accounts.columns.priority')
+  })
+
+  it('shows zero tokens even without a charge', async () => {
+    const view = mountView()
+    await flushPromises()
+    expect(view.get('[data-testid="today-stats"]').text()).toContain('0 Token')
+  })
+
+  it('highlights only in-flight requests and clears stale counts without fetching quota', async () => {
+    listAccounts.mockResolvedValueOnce({ items: [{ ...listRow, last_used_at: new Date().toISOString() },
+      { ...listRow, id: 43, current_concurrency: 1 }], total: 2, page: 1, page_size: 20, pages: 1 })
+    audioApi.liveConcurrency.mockResolvedValueOnce({ 42: 2, 43: 0 }).mockRejectedValueOnce(new Error('offline'))
+    const view = mountView()
+    await flushPromises()
+    const cards = view.findAllComponents(AccountCard)
+    expect(cards[0].text()).not.toContain('请求中')
+    expect(cards[1].text()).toContain('请求中')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(audioApi.liveConcurrency).toHaveBeenCalledWith([42, 43], expect.any(AbortSignal))
+    expect(cards[0].text()).toContain('请求中')
+    expect(cards[0].classes()).toContain('border-emerald-500')
+    expect(cards[1].text()).not.toContain('请求中')
+    await cards[0].get('input').setValue(true)
+    expect(cards[0].classes()).toContain('ring-2')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(cards[0].text()).not.toContain('请求中')
+    expect(cards[0].get('[data-testid="concurrency"]').text()).toContain('—')
+    expect(getBatchUsage).toHaveBeenCalledTimes(1)
+    expect(audioApi.check).not.toHaveBeenCalled()
+    expect(listWithEtag).not.toHaveBeenCalled()
+  })
+
+  it('stops polling while hidden, aborts outstanding reads and ignores late responses', async () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    let finish!: (counts: Record<number, number>) => void
+    audioApi.liveConcurrency.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const view = mountView()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(audioApi.liveConcurrency).toHaveBeenCalledTimes(1)
+    hidden.mockReturnValue(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(audioApi.liveConcurrency.mock.calls[0][1].aborted).toBe(true)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(audioApi.liveConcurrency).toHaveBeenCalledTimes(1)
+    hidden.mockReturnValue(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    finish({ 42: 1 })
+    await flushPromises()
+    expect(audioApi.liveConcurrency).toHaveBeenCalledTimes(2)
+    expect(view.getComponent(AccountCard).text()).not.toContain('请求中')
+  })
+
   it('loads a lightweight list and refreshes only the requested card', async () => {
     const second = { ...listRow, id: 43, name: 'second' }
     listAccounts.mockResolvedValueOnce({ items: [listRow, second], total: 2, page: 1, page_size: 20, pages: 1 })
@@ -165,6 +235,7 @@ describe('Lite account cards', () => {
     expect(getBatchUsage).toHaveBeenCalledWith([42, 43], false)
     expect(view.findAllComponents(AccountCard)).toHaveLength(2)
     getBatchUsage.mockResolvedValueOnce({ usage: { 42: { five_hour: { utilization: 39 } } } })
+    await view.get('[data-testid="compact-cards"]').setValue(true)
     await view.get('[data-testid="query-usage"]').trigger('click')
     await vi.advanceTimersByTimeAsync(1)
     expect(getBatchUsage).toHaveBeenLastCalledWith([42], true)

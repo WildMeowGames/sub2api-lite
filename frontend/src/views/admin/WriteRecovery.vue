@@ -19,8 +19,8 @@
         href="/admin/procurement?view=orders&deleted=1" class="text-primary-600 hover:underline">查看已删除</a>
       <a v-else-if="orderID(item) && !(item.action === 'purge_purchase' && results[item.trace]?.committed)" :href="'/admin/procurement?view=orders&order=' + orderID(item)"
         class="text-primary-600 hover:underline">采购单 #{{ orderID(item) }}</a>
-      <a v-if="item.job" :href="'/usage?view=activity&job=' + item.job" class="text-primary-600 hover:underline">任务 #{{ item.job }}</a>
-      <a :href="'/usage?view=activity&trace=' + item.trace" target="_blank" rel="noopener"
+      <a v-if="item.job" :href="'/operations?job=' + item.job" class="text-primary-600 hover:underline">任务 #{{ item.job }}</a>
+      <a :href="'/operations?trace=' + item.trace" target="_blank" rel="noopener"
         class="text-primary-600 hover:underline">操作日志</a>
       <button class="ml-auto text-gray-500 hover:underline" title="只关闭这条提示，保留原记录和操作日志"
         @click="dismissWrite(item.trace)">已核对，关闭提示</button>

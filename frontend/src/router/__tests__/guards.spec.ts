@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import router from '../index'
 
 describe('personal workspace', () => {
@@ -9,7 +9,7 @@ describe('personal workspace', () => {
     expect(home.matched[0].redirect).toBeUndefined()
   })
 
-  it.each(['/login', '/register', '/setup', '/profile', '/admin/users',
+  it.each(['/keys', '/admin/proxies', '/login', '/register', '/setup', '/profile', '/admin/users',
     '/admin/channels', '/admin/channels/pricing', '/admin/channels/monitor',
     '/admin/subscriptions', '/payment', '/redeem', '/affiliate', '/admin/dashboard'
   ])('sends obsolete route %s home', path => {
@@ -17,7 +17,20 @@ describe('personal workspace', () => {
     expect(match?.redirect).toBe('/')
   })
 
-  it.each(['/keys', '/usage', '/admin/accounts', '/admin/proxies', '/admin/settings'])(
+  it.each([
+    ['/usage?view=analysis&merchant=8', '/degradation?merchant=8'],
+    ['/usage?view=activity&job=42&trace=test', '/operations?job=42&trace=test']
+  ])('preserves filters in old links for %s', async (from, target) => {
+    const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    try {
+      await router.push(from)
+      expect(router.currentRoute.value.fullPath).toBe(target)
+    } finally {
+      scroll.mockRestore()
+    }
+  })
+
+  it.each(['/usage', '/degradation', '/operations', '/admin/auto-login', '/admin/accounts', '/admin/settings'])(
     'retains %s without an authentication guard', path => {
       const match = router.resolve(path)
       expect(match.name).toBeTruthy()

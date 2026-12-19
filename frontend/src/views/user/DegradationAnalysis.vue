@@ -1,151 +1,154 @@
 <template>
-  <section class="space-y-4 text-sm tabular-nums text-gray-700 dark:text-gray-200">
-    <div class="flex flex-wrap items-end gap-3">
-      <DateRangePicker v-bind="period" :max-days="93" @change="period = $event; load()" />
-      <label
-        >来源<select v-model.number="merchant" class="input">
-          <option :value="0">全部商家</option>
-          <option :value="-1">未关联</option>
-          <option v-for="[id, name] in shops" :key="id" :value="id">{{ name }} #{{ id }}</option>
-        </select></label
-      >
-      <label
-        >批次<select v-model.number="batch" class="input">
-          <option :value="0">全部批次</option>
-          <option v-for="o in books?.orders.filter((o) => o.product === 'account')" :key="o.id" :value="o.id">
-            {{ o.shop }} #{{ o.id }}
-          </option>
-        </select></label
-      >
-      <label
-        >账号<select v-model.number="account" class="input max-w-60">
-          <option :value="0">全部账号</option>
-          <option v-for="a in books?.accounts" :key="a.id" :value="a.id">{{ a.name }} #{{ a.id }}</option>
-        </select></label
-      >
-      <button class="btn btn-primary" :disabled="busy" @click="load">查询</button>
-    </div>
-    <p v-if="error" class="text-rose-600" role="alert">{{ error }}</p>
-    <p v-else-if="busy">正在汇总检测记录…</p>
-    <template v-else-if="data">
-      <div class="grid grid-cols-5 gap-3">
-        <div v-for="m in metrics" :key="m[0]" class="card px-4 py-3">
-          <span class="text-xs text-gray-500">{{ m[0] }}</span
-          ><strong class="mt-1 block text-xl">{{ m[1] }}</strong>
-        </div>
-      </div>
-      <div class="card space-y-4 p-4">
-        <div class="flex flex-wrap items-center gap-4">
-          <label
-            >按<select v-model="dimension" class="input !inline-block !w-auto">
-              <option v-for="item in dimensions" :key="item" :value="item">{{ item }}</option>
-            </select></label
-          >
-          <template v-if="dimension === '负载'">
-            <label
-              >并发峰值 ≥ <input v-model.number="peak" type="number" min="1" class="input !inline-block !w-20"
-            /></label>
-            <label
-              >5h 每分钟消耗 ≥
-              <input v-model.number="rate" type="number" min="0" step="0.1" class="input !inline-block !w-20" />
-              个百分点</label
-            >
-          </template>
-          <button v-if="focus" class="text-primary-600" @click="focus = ''">清除分组 ×</button>
-        </div>
-        <div v-if="groups.length" class="max-h-64 space-y-2 overflow-auto">
-          <button
-            v-for="g in groups"
-            :key="g.key"
-            class="grid w-full grid-cols-[14rem_1fr_8rem_7rem] items-center gap-4 rounded p-1 text-left hover:bg-gray-50 dark:hover:bg-dark-800"
-            @click="focus = focus === g.key ? '' : g.key"
-          >
-            <span class="truncate" :class="{ 'text-primary-600': focus === g.key }">{{ g.key }}</span>
-            <span class="h-2 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700"
-              ><span class="block h-full rounded-full bg-amber-500" :style="{ width: g.percent + '%' }"></span
-            ></span>
-            <b>{{ g.bad }} / {{ g.total }} · {{ g.percent.toFixed(1) }}%</b
-            ><span class="text-xs text-gray-500">{{ g.total < 20 ? '样本较少' : '' }} {{ g.count }} 个账号</span>
-          </button>
-        </div>
-        <p v-else class="py-4 text-center text-gray-500">暂无符合条件的可比时段</p>
-        <p class="text-xs leading-5 text-gray-500">
-          分子是正常转为降智的次数，分母含保持正常的时段。仅对比相同版本、模型和间隔的相邻自动检测。负载取前次正常之前
-          10 分钟，缺失或跨重置的样本不参与负载分组。音频检测只反映输入支持情况，关联不代表原因。
-        </p>
-        <div v-if="data.truncated" class="flex flex-wrap items-center gap-3 text-xs text-amber-600">
-          <span>当前汇总已加载的 {{ rows.length.toLocaleString() }} 条明确检测。无法确认次数按查询全时段统计。</span>
-          <button class="btn btn-secondary btn-sm" :disabled="loadingMore || dirty" @click="more">
-            {{ loadingMore ? '读取中…' : dirty ? '条件已变，请重新查询' : '加载更早的检测并合并统计' }}
-          </button>
-          <span v-if="moreError" role="alert">{{ moreError }}</span>
-        </div>
-      </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <button
-          v-for="(label, key) in categories"
-          :key="key"
-          class="rounded-md px-3 py-1.5 text-xs"
-          :class="filter === key ? 'bg-primary-600 text-white' : 'bg-gray-100 dark:bg-dark-700'"
-          @click="selectCategory(String(key))"
+  <AppLayout>
+    <section class="space-y-4 text-sm tabular-nums text-gray-700 dark:text-gray-200">
+      <div class="flex flex-wrap items-end gap-3">
+        <DateRangePicker v-bind="period" :max-days="93" @change="period = $event; load()" />
+        <label
+          >来源<select v-model.number="merchant" class="input">
+            <option :value="0">全部商家</option>
+            <option :value="-1">未关联</option>
+            <option v-for="[id, name] in shops" :key="id" :value="id">{{ name }} #{{ id }}</option>
+          </select></label
         >
-          {{ label }} {{ count(String(key)) }}
-        </button>
+        <label
+          >批次<select v-model.number="batch" class="input">
+            <option :value="0">全部批次</option>
+            <option v-for="o in books?.orders.filter((o) => o.product === 'account')" :key="o.id" :value="o.id">
+              {{ o.shop }} #{{ o.id }}
+            </option>
+          </select></label
+        >
+        <label
+          >账号<select v-model.number="account" class="input max-w-60">
+            <option :value="0">全部账号</option>
+            <option v-for="a in books?.accounts" :key="a.id" :value="a.id">{{ a.name }} #{{ a.id }}</option>
+          </select></label
+        >
+        <button class="btn btn-primary" :disabled="busy" @click="load">查询</button>
       </div>
-      <div class="card max-h-96 overflow-auto">
-        <table class="w-full whitespace-nowrap text-left text-xs">
-          <thead>
-            <tr>
-              <th>检测时间</th>
-              <th>账号 / 来源</th>
-              <th>判定</th>
-              <th>模型 / 间隔</th>
-              <th>峰值 / 发起</th>
-              <th>5h / 7d 每分钟</th>
-              <th>同分钟转变</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="r in visible.slice(0, limit)" :key="r.id">
-              <td>{{ dateTime(r.observed_at) }}</td>
-              <td>
-                <button class="text-primary-600 hover:underline" @click="review = r">{{ r.name }}</button> ·
-                {{ r.shop || '未关联' }}
-              </td>
-              <td :class="r.verdict === 'degraded' ? 'text-rose-600' : ''">
-                {{
-                  transition(r)
-                    ? '转为降智'
-                    : r.verdict === 'healthy'
-                      ? '正常'
-                      : r.prior_verdict
-                        ? '持续降智'
-                        : '初次检出'
-                }}
-                · {{ categories[r.coverage] }}
-              </td>
-              <td>{{ r.model || '—' }} / {{ r.interval_minutes || '—' }} 分</td>
-              <td>{{ r.peak ?? '—' }} / {{ r.starts ?? '—' }}</td>
-              <td>{{ r.five_rate ?? '—' }} / {{ r.seven_rate ?? '—' }}</td>
-              <td>{{ simultaneous.get(dateTime(r.observed_at))?.size || 0 }} 个账号</td>
-            </tr>
-          </tbody>
-        </table>
-        <p v-if="!visible.length" class="py-6 text-center text-gray-500">暂无记录</p>
-        <button v-if="visible.length > limit" class="w-full py-3 text-primary-600" @click="limit += 100">
-          显示更多
-        </button>
-      </div>
-    </template>
-    <AccountReview
-      v-if="review"
-      :account="{ id: review.account_id, name: review.name }"
-      :event="review.id"
-      @close="review = undefined"
-    />
-  </section>
+      <p v-if="error" class="text-rose-600" role="alert">{{ error }}</p>
+      <p v-else-if="busy">正在汇总检测记录…</p>
+      <template v-else-if="data">
+        <div class="grid grid-cols-5 gap-3">
+          <div v-for="m in metrics" :key="m[0]" class="card px-4 py-3">
+            <span class="text-xs text-gray-500">{{ m[0] }}</span
+            ><strong class="mt-1 block text-xl">{{ m[1] }}</strong>
+          </div>
+        </div>
+        <div class="card space-y-4 p-4">
+          <div class="flex flex-wrap items-center gap-4">
+            <label
+              >按<select v-model="dimension" class="input !inline-block !w-auto">
+                <option v-for="item in dimensions" :key="item" :value="item">{{ item }}</option>
+              </select></label
+            >
+            <template v-if="dimension === '负载'">
+              <label
+                >并发峰值 ≥ <input v-model.number="peak" type="number" min="1" class="input !inline-block !w-20"
+              /></label>
+              <label
+                >5h 每分钟消耗 ≥
+                <input v-model.number="rate" type="number" min="0" step="0.1" class="input !inline-block !w-20" />
+                个百分点</label
+              >
+            </template>
+            <button v-if="focus" class="text-primary-600" @click="focus = ''">清除分组 ×</button>
+          </div>
+          <div v-if="groups.length" class="max-h-64 space-y-2 overflow-auto">
+            <button
+              v-for="g in groups"
+              :key="g.key"
+              class="grid w-full grid-cols-[14rem_1fr_8rem_7rem] items-center gap-4 rounded p-1 text-left hover:bg-gray-50 dark:hover:bg-dark-800"
+              @click="focus = focus === g.key ? '' : g.key"
+            >
+              <span class="truncate" :class="{ 'text-primary-600': focus === g.key }">{{ g.key }}</span>
+              <span class="h-2 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700"
+                ><span class="block h-full rounded-full bg-amber-500" :style="{ width: g.percent + '%' }"></span
+              ></span>
+              <b>{{ g.bad }} / {{ g.total }} · {{ g.percent.toFixed(1) }}%</b
+              ><span class="text-xs text-gray-500">{{ g.total < 20 ? '样本较少' : '' }} {{ g.count }} 个账号</span>
+            </button>
+          </div>
+          <p v-else class="py-4 text-center text-gray-500">暂无符合条件的可比时段</p>
+          <p class="text-xs leading-5 text-gray-500">
+            分子是正常转为降智的次数，分母含保持正常的时段。仅对比相同版本、模型和间隔的相邻自动检测。负载取前次正常之前
+            10 分钟，缺失或跨重置的样本不参与负载分组。音频检测只反映输入支持情况，关联不代表原因。
+          </p>
+          <div v-if="data.truncated" class="flex flex-wrap items-center gap-3 text-xs text-amber-600">
+            <span>当前汇总已加载的 {{ rows.length.toLocaleString() }} 条明确检测。无法确认次数按查询全时段统计。</span>
+            <button class="btn btn-secondary btn-sm" :disabled="loadingMore || dirty" @click="more">
+              {{ loadingMore ? '读取中…' : dirty ? '条件已变，请重新查询' : '加载更早的检测并合并统计' }}
+            </button>
+            <span v-if="moreError" role="alert">{{ moreError }}</span>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            v-for="(label, key) in categories"
+            :key="key"
+            class="rounded-md px-3 py-1.5 text-xs"
+            :class="filter === key ? 'bg-primary-600 text-white' : 'bg-gray-100 dark:bg-dark-700'"
+            @click="selectCategory(String(key))"
+          >
+            {{ label }} {{ count(String(key)) }}
+          </button>
+        </div>
+        <div class="card max-h-96 overflow-auto">
+          <table class="w-full whitespace-nowrap text-left text-xs">
+            <thead>
+              <tr>
+                <th>检测时间</th>
+                <th>账号 / 来源</th>
+                <th>判定</th>
+                <th>模型 / 间隔</th>
+                <th>峰值 / 发起</th>
+                <th>5h / 7d 每分钟</th>
+                <th>同分钟转变</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in visible.slice(0, limit)" :key="r.id">
+                <td>{{ dateTime(r.observed_at) }}</td>
+                <td>
+                  <button class="text-primary-600 hover:underline" @click="review = r">{{ r.name }}</button> ·
+                  {{ r.shop || '未关联' }}
+                </td>
+                <td :class="r.verdict === 'degraded' ? 'text-rose-600' : ''">
+                  {{
+                    transition(r)
+                      ? '转为降智'
+                      : r.verdict === 'healthy'
+                        ? '正常'
+                        : r.prior_verdict
+                          ? '持续降智'
+                          : '初次检出'
+                  }}
+                  · {{ categories[r.coverage] }}
+                </td>
+                <td>{{ r.model || '—' }} / {{ r.interval_minutes || '—' }} 分</td>
+                <td>{{ r.peak ?? '—' }} / {{ r.starts ?? '—' }}</td>
+                <td>{{ r.five_rate ?? '—' }} / {{ r.seven_rate ?? '—' }}</td>
+                <td>{{ simultaneous.get(dateTime(r.observed_at))?.size || 0 }} 个账号</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-if="!visible.length" class="py-6 text-center text-gray-500">暂无记录</p>
+          <button v-if="visible.length > limit" class="w-full py-3 text-primary-600" @click="limit += 100">
+            显示更多
+          </button>
+        </div>
+      </template>
+      <AccountReview
+        v-if="review"
+        :account="{ id: review.account_id, name: review.name }"
+        :event="review.id"
+        @close="review = undefined"
+      />
+    </section>
+  </AppLayout>
 </template>
 <script setup lang="ts">
+import AppLayout from '@/components/layout/AppLayout.vue'
 import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import { dateRange, rangeBounds } from '@/utils/dateRange'
 import { ref, shallowRef, computed, onMounted, watch } from 'vue'

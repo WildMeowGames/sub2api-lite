@@ -103,6 +103,8 @@ const items = [
   { path: '/admin/procurement', label: 'nav.procurement', icon: 'shoppingBag' },
   { path: '/admin/auto-login', label: 'nav.autoLogin', icon: 'play' },
   { path: '/usage', label: 'nav.usage', icon: 'chart' },
+  { path: '/degradation', label: 'nav.degradation', icon: 'trendingUp' },
+  { path: '/operations', label: 'nav.operationLog', icon: 'document' },
   { path: '/admin/ops', label: 'nav.ops', icon: 'cpu' },
   { path: '/admin/settings', label: 'nav.settings', icon: 'cog' },
 ] as const

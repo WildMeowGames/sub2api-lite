@@ -191,7 +191,7 @@
           <article v-for="row in visibleAccessStock" :key="row.id" class="card space-y-2 p-3 text-sm" data-testid="access-stock">
             <div class="flex items-center justify-between gap-2">
               <strong class="truncate">{{ row.name }}</strong>
-              <a class="shrink-0 text-xs text-primary-600 hover:underline" :href="'/usage?view=activity&job=' + row.job_id">操作日志 ↗</a>
+              <a class="shrink-0 text-xs text-primary-600 hover:underline" :href="'/operations?job=' + row.job_id">操作日志 ↗</a>
             </div>
             <p class="truncate text-xs text-gray-500">{{ row.email }}</p>
             <AccessSnapshot :snapshot="row.snapshot" />
@@ -206,11 +206,14 @@
           <AccountCard v-for="row in accounts" :key="row.id" :account="row" :selected="isSelected(row.id)"
             :overview="overview[row.id]" :audio-busy="audioBusy.has(row.id)" @audio="testOne(row.id)" @review="review = row"
             :compact="compactCards" :pending="togglingSchedulable.has(row.id)" :now="now"
+            :live-count="liveCounts === null ? null : liveCounts[row.id]" :refreshing="refreshingCategory"
             :stats="todayStatsByAccountId[row.id]" :usage="usageBatchByAccountId[row.id]"
             :usage-error="usageBatchErrorByAccountId[row.id]" :usage-loading="!!usageBatchLoadingByAccountId[row.id]"
-            @quota-checked="refreshOverview(true)" @query="queueBatchedUsage(row, { force: true })" @updated="handleAccountUpdated" @error="appStore.showError($event)"
+            @quota-checked="refreshOverview(true)" @query="queueBatchedUsage(row, { force: true })" @updated="handleAccountUpdated"
             @select="toggleSel(row.id)" @schedule="handleToggleSchedulable(row)" @edit="handleEdit(row)"
-            @delete="handleDelete(row)" @more="openMenu(row, $event)" @stats="handleViewStats(row)" @details="overview[row.id]?.deletion || overview[row.id]?.verification ? review = row : detailId = row.id" />
+            @test="handleTest(row)" @reauth="handleReAuth(row)" @duplicate="handleDuplicateAccount(row)"
+            @recover="handleRecoverState(row)" @reset-quota="handleResetQuota(row)"
+            @delete="handleDelete(row)" @stats="handleViewStats(row)" @details="overview[row.id]?.deletion || overview[row.id]?.verification ? review = row : detailId = row.id" />
         </div>
         <div v-else-if="loading" class="account-grid" aria-busy="true">
           <div v-for="n in 8" :key="n" :class="compactCards ? 'h-40' : 'h-64'" class="animate-pulse rounded-xl bg-gray-100 dark:bg-dark-800"></div>
@@ -233,9 +236,11 @@
             </div>
             <div v-if="canSetTraining(detail)" class="flex items-center justify-between gap-3">
               <span>{{ t('admin.accounts.trainingSharing') }}</span>
-              <button class="text-primary-600 hover:underline dark:text-primary-400" @click="trainingAccount = detail">
-                {{ t(trainingStatusKey(detail.extra?.privacy_mode)) }}
-              </button>
+              <span>{{ t(trainingStatusKey(detail.extra?.privacy_mode)) }}</span>
+            </div>
+            <div class="flex items-center justify-between gap-3">
+              <span>{{ t('admin.accounts.columns.priority') }}</span>
+              <AccountPriorityCell :key="detail.id" :account="detail" @updated="handleAccountUpdated" @error="appStore.showError($event)" />
             </div>
             <p v-if="detail.error_message" class="break-words text-xs text-red-600 dark:text-red-400">{{ detail.error_message }}</p>
             <p v-if="accountDisplayEmail(detail)" class="break-all">{{ accountDisplayEmail(detail) }}</p>
@@ -252,15 +257,11 @@
         </BaseDialog>
       <Pagination v-if="pagination.total > 0" :page="pagination.page" :total="pagination.total" :page-size="pagination.page_size" @update:page="handlePageChange" @update:pageSize="handlePageSizeChange" />
     </div>
-    <TrainingSharingDialog v-if="trainingAccount" :key="trainingAccount.id" :account="trainingAccount"
-      @updated="handleAccountUpdated" @close="trainingAccount = null" />
     <CreateAccountModal :show="showCreate" @close="showCreate = false" @created="handleAccountsCreated" />
     <EditAccountModal :show="showEdit" :account="edAcc" @close="showEdit = false" @updated="handleAccountUpdated" />
     <ReAuthAccountModal :show="showReAuth" :account="reAuthAcc" @close="closeReAuthModal" @reauthorized="handleAccountUpdated" />
     <AccountTestModal :show="showTest" :account="testingAcc" @close="closeTestModal" />
     <AccountStatsModal :show="showStats" :account="statsAcc" @close="closeStatsModal" />
-    <ScheduledTestsPanel :show="showSchedulePanel" :account-id="scheduleAcc?.id ?? null" :model-options="scheduleModelOptions" @close="closeSchedulePanel" />
-    <AccountActionMenu :show="menu.show" :account="menu.acc" :anchor-rect="menu.anchorRect" @close="menu.show = false" @test="handleTest" @stats="handleViewStats" @schedule="handleSchedule" @duplicate="handleDuplicateAccount" @reauth="handleReAuth" @refresh-token="handleRefresh" @recover-state="handleRecoverState" @reset-quota="handleResetQuota" @set-privacy="handleSetPrivacy" @create-spark-shadow="handleCreateSparkShadow" />
     <ImportDataModal :show="showImportData" @close="showImportData = false" @imported="handleDataImported" />
     <BulkEditAccountModal
       :show="showBulkEdit"
@@ -273,7 +274,6 @@
     />
     <TempUnschedStatusModal :show="showTempUnsched" :account="tempUnschedAcc" @close="showTempUnsched = false" @reset="handleTempUnschedReset" />
     <ConfirmDialog :show="showDeleteDialog" :title="t('admin.accounts.deleteAccount')" :message="t('admin.accounts.deleteConfirm', { name: deletingAcc?.name })" :confirm-text="t('common.delete')" :cancel-text="t('common.cancel')" :danger="true" @confirm="confirmDelete" @cancel="showDeleteDialog = false" />
-    <ConfirmDialog :show="showCreateShadowDialog" :title="t('admin.accounts.createSparkShadow')" :message="t('admin.accounts.createSparkShadowConfirm', { name: creatingShadowAcc?.name })" @confirm="confirmCreateSparkShadow" @cancel="showCreateShadowDialog = false" />
     <ConfirmDialog :show="showExportDataDialog" :title="t('admin.accounts.dataExport')" :message="t('admin.accounts.dataExportConfirmMessage')" :confirm-text="t('admin.accounts.dataExportConfirm')" :cancel-text="t('common.cancel')" @confirm="handleExportData" @cancel="showExportDataDialog = false">
     </ConfirmDialog>
     <ErrorPassthroughRulesModal :show="showErrorPassthrough" @close="showErrorPassthrough = false" />
@@ -283,14 +283,14 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onUnmounted, toRaw, watch } from 'vue'
-import { useIntervalFn, useStorage } from '@vueuse/core'
+import { useEventListener, useIntervalFn, useStorage } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
 import { useTableLoader } from '@/composables/useTableLoader'
 import { useTableSelection } from '@/composables/useTableSelection'
 import AppLayout from '@/components/layout/AppLayout.vue'
-import TrainingSharingDialog from '@/components/admin/account/TrainingSharingDialog.vue'
+import AccountPriorityCell from '@/components/account/AccountPriorityCell.vue'
 import { canSetTraining, trainingStatusKey } from '@/utils/trainingSharing'
 import AccountCard from '@/components/account/AccountCard.vue'
 import AccessSnapshot from '@/components/account/AccessSnapshot.vue'
@@ -304,13 +304,10 @@ import { CreateAccountModal, EditAccountModal, BulkEditAccountModal, TempUnsched
 import AccountTableActions from '@/components/admin/account/AccountTableActions.vue'
 import AccountTableFilters from '@/components/admin/account/AccountTableFilters.vue'
 import AccountBulkActionsBar from '@/components/admin/account/AccountBulkActionsBar.vue'
-import AccountActionMenu from '@/components/admin/account/AccountActionMenu.vue'
 import ImportDataModal from '@/components/admin/account/ImportDataModal.vue'
 import ReAuthAccountModal from '@/components/admin/account/ReAuthAccountModal.vue'
 import AccountTestModal from '@/components/admin/account/AccountTestModal.vue'
 import AccountStatsModal from '@/components/admin/account/AccountStatsModal.vue'
-import ScheduledTestsPanel from '@/components/admin/account/ScheduledTestsPanel.vue'
-import type { SelectOption } from '@/components/common/Select.vue'
 import AccountStatusIndicator from '@/components/account/AccountStatusIndicator.vue'
 import AccountTodayStatsCell from '@/components/account/AccountTodayStatsCell.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -324,7 +321,7 @@ import { buildAccountUsageRefreshKey } from '@/utils/accountUsageRefresh'
 import { formatDateTime, formatRelativeTime } from '@/utils/format'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { getFloatingPanelPosition } from '@/utils/floatingPanel'
-import type { Account, AccountListItem, AccountPlatform, AccountType, AccountUsageInfo, WindowStats, ClaudeModel } from '@/types'
+import type { Account, AccountListItem, AccountPlatform, AccountType, AccountUsageInfo, WindowStats } from '@/types'
 
 const { t, locale } = useI18n()
 const zh = computed(() => locale.value.startsWith('zh'))
@@ -333,7 +330,6 @@ const appStore = useAppStore()
 const compactCards = useStorage('account-cards-compact', false)
 const review = ref<{ id: number; name: string } | null>(null)
 const detailId = ref<number | null>(null)
-const trainingAccount = ref<AccountListItem | null>(null)
 const now = ref(Date.now())
 useIntervalFn(() => { now.value = Date.now() }, 15000)
 type AccountBulkEditTarget =
@@ -380,7 +376,6 @@ const showBulkEdit = ref(false)
 const bulkEditTarget = ref<AccountBulkEditTarget | null>(null)
 const showTempUnsched = ref(false)
 const showDeleteDialog = ref(false)
-const showCreateShadowDialog = ref(false)
 const showReAuth = ref(false)
 const showTest = ref(false)
 const showStats = ref(false)
@@ -392,15 +387,10 @@ const handleAccountsCreated = () => { void reload() }
 const edAcc = ref<Account | null>(null)
 const tempUnschedAcc = ref<Account | null>(null)
 const deletingAcc = ref<Account | null>(null)
-const creatingShadowAcc = ref<Account | null>(null)
 const reAuthAcc = ref<Account | null>(null)
 const testingAcc = ref<Account | null>(null)
 const statsAcc = ref<Account | null>(null)
-const showSchedulePanel = ref(false)
-const scheduleAcc = ref<Account | null>(null)
-const scheduleModelOptions = ref<SelectOption[]>([])
 const togglingSchedulable = reactive(new Set<number>())
-const menu = reactive<{show:boolean, acc:Account|null, anchorRect:DOMRect|null}>({ show: false, acc: null, anchorRect: null })
 const exportingData = ref(false)
 
 // Account tools dropdown
@@ -792,6 +782,39 @@ function selectCategory(key: string) {
   void reload()
 }
 
+// Keep live business slots separate from account snapshots and usage caches.
+const liveCounts = ref<Record<number, number> | null>({})
+let liveRequest: AbortController | undefined
+function cancelLiveCounts() {
+  liveRequest?.abort()
+  liveRequest = undefined
+}
+watch(() => accounts.value.map(a => a.id).join(','), () => {
+  cancelLiveCounts()
+  liveCounts.value = {}
+})
+async function readLiveCounts() {
+  if (document.hidden || loading.value || liveRequest || !accounts.value.length) return
+  const request = new AbortController()
+  liveRequest = request
+  try {
+    const counts = await accountAudio.liveConcurrency(accounts.value.map(a => a.id), request.signal)
+    if (!request.signal.aborted) liveCounts.value = counts
+  } catch {
+    if (!request.signal.aborted) liveCounts.value = null
+  } finally {
+    if (liveRequest === request) liveRequest = undefined
+  }
+}
+useIntervalFn(readLiveCounts, 2000)
+useEventListener(document, 'visibilitychange', () => {
+  if (document.hidden) {
+    cancelLiveCounts()
+    liveCounts.value = null
+  } else void readLiveCounts()
+})
+onUnmounted(cancelLiveCounts)
+
 const overviewFilters = () => ({ search: params.search })
 const canBatchTest = computed(() => !overviewReady.value ||
   Object.values(overview.value).some(row => row.testable && matchesCategory(row, params.status)))
@@ -880,7 +903,7 @@ async function runAudioBatch() {
     let done = 0
     let failed = 0
     audioProgress.value = '0/' + eligible.length
-    async function worker() {
+    const worker = async () => {
       for (const id of queue) {
         if (audioController.signal.aborted) return
         if (!await testOne(id, true)) failed++
@@ -1004,7 +1027,6 @@ watch(accounts, (rows) => {
 const isAnyModalOpen = computed(() => {
   return (
     !!detail.value ||
-    !!trainingAccount.value ||
     showCreate.value ||
     showEdit.value ||
     showImportData.value ||
@@ -1015,7 +1037,6 @@ const isAnyModalOpen = computed(() => {
     showReAuth.value ||
     showTest.value ||
     showStats.value ||
-    showSchedulePanel.value ||
     showErrorPassthrough.value ||
     showTLSFingerprintProfiles.value
   )
@@ -1050,7 +1071,6 @@ const syncAccountRefs = (nextAccount: Account) => {
   if (reAuthAcc.value?.id === nextAccount.id) reAuthAcc.value = nextAccount
   if (tempUnschedAcc.value?.id === nextAccount.id) tempUnschedAcc.value = nextAccount
   if (deletingAcc.value?.id === nextAccount.id) deletingAcc.value = nextAccount
-  if (menu.acc?.id === nextAccount.id) menu.acc = nextAccount
 }
 
 const mergeAccountsIncrementally = (nextRows: Account[]) => {
@@ -1260,12 +1280,6 @@ const handleEdit = async (a: AccountListItem) => {
   if (!account) return
   edAcc.value = account
   showEdit.value = true
-}
-const openMenu = (a: Account, e: MouseEvent) => {
-  menu.acc = a
-  const target = e.currentTarget as HTMLElement
-  menu.anchorRect = target.getBoundingClientRect()
-  menu.show = true
 }
 const handleBulkDelete = async () => {
   const accountIds = [...selIds.value]
@@ -1533,10 +1547,6 @@ const patchAccountInList = (updatedAccount: Account) => {
     accounts.value = accounts.value.filter(account => account.id !== mergedAccount.id)
     syncPaginationAfterLocalRemoval()
     removeSelectedAccounts([mergedAccount.id])
-    if (menu.acc?.id === mergedAccount.id) {
-      menu.show = false
-      menu.acc = null
-    }
     return
   }
   const nextAccounts = [...accounts.value]
@@ -1605,19 +1615,12 @@ const handleViewStats = async (a: AccountListItem) => {
   statsAcc.value = account
   showStats.value = true
 }
-const handleSchedule = async (a: Account) => {
-  scheduleAcc.value = a
-  scheduleModelOptions.value = []
-  showSchedulePanel.value = true
-  try {
-    const models = await adminAPI.accounts.getAvailableModels(a.id)
-    scheduleModelOptions.value = models.map((m: ClaudeModel) => ({ value: m.id, label: m.display_name || m.id }))
-  } catch {
-    scheduleModelOptions.value = []
-  }
+const handleReAuth = async (a: AccountListItem) => {
+  const account = await loadAccountDetails(a)
+  if (!account) return
+  reAuthAcc.value = account
+  showReAuth.value = true
 }
-const closeSchedulePanel = () => { showSchedulePanel.value = false; scheduleAcc.value = null; scheduleModelOptions.value = [] }
-const handleReAuth = (a: Account) => { reAuthAcc.value = a; showReAuth.value = true }
 const duplicatingAccountIDs = new Set<number>()
 const handleDuplicateAccount = async (a: Account) => {
   if (duplicatingAccountIDs.has(a.id)) return
@@ -1631,25 +1634,6 @@ const handleDuplicateAccount = async (a: Account) => {
     appStore.showError(error?.message || t('admin.accounts.duplicateFailed'))
   } finally {
     duplicatingAccountIDs.delete(a.id)
-  }
-}
-const lastManualRefreshAt = new Map<number, number>()
-const MANUAL_REFRESH_WARN_INTERVAL_MS = 60_000
-
-const handleRefresh = async (a: Account) => {
-  // 只提醒不阻拦：短时间内反复手动刷新可能与后台自动刷新竞争同一份轮换令牌
-  const lastAt = lastManualRefreshAt.get(a.id) ?? 0
-  if (Date.now() - lastAt < MANUAL_REFRESH_WARN_INTERVAL_MS) {
-    appStore.showWarning(t('admin.accounts.refreshTokenFrequentWarning'))
-  }
-  lastManualRefreshAt.set(a.id, Date.now())
-  try {
-    const result = await adminAPI.accounts.refreshCredentials(a.id)
-    patchAccountInList(result.account)
-    enterAutoRefreshSilentWindow()
-    if (result.warning) appStore.showWarning(result.message)
-  } catch (error) {
-    console.error('Failed to refresh credentials:', error)
   }
 }
 const handleRecoverState = async (a: Account) => {
@@ -1674,42 +1658,6 @@ const handleResetQuota = async (a: Account) => {
   }
 }
 
-const handleSetPrivacy = async (a: Account) => {
-  if (canSetTraining(a)) {
-    trainingAccount.value = a
-    return
-  }
-  if (a.platform !== 'antigravity') return
-  try {
-    const updated = await adminAPI.accounts.setPrivacy(a.id)
-    handleAccountUpdated(updated)
-    if (updated.extra?.privacy_mode === 'privacy_set') {
-      appStore.showSuccess(t('admin.accounts.privacyAntigravitySet'))
-    } else {
-      appStore.showError(t('admin.accounts.privacyAntigravityFailed'))
-    }
-  } catch {
-    appStore.showError(t('admin.accounts.privacyAntigravityFailed'))
-  }
-}
-const handleCreateSparkShadow = (a: Account) => {
-  creatingShadowAcc.value = a
-  showCreateShadowDialog.value = true
-}
-const confirmCreateSparkShadow = async () => {
-  const a = creatingShadowAcc.value
-  if (!a) return
-  try {
-    await adminAPI.accounts.createSparkShadow(a.id, { name: `${a.name} (Spark)` })
-    showCreateShadowDialog.value = false
-    creatingShadowAcc.value = null
-    appStore.showSuccess(t('admin.accounts.createSparkShadowSuccess'))
-    reload()
-  } catch (error: any) {
-    console.error('Failed to create spark shadow:', error)
-    appStore.showError(error?.response?.data?.message || t('admin.accounts.createSparkShadowFailed'))
-  }
-}
 const handleDelete = (a: Account) => { deletingAcc.value = a; showDeleteDialog.value = true }
 const confirmDelete = async () => { if(!deletingAcc.value) return; try { await adminAPI.accounts.delete(deletingAcc.value.id); showDeleteDialog.value = false; deletingAcc.value = null; reload() } catch (error) { console.error('Failed to delete account:', error) } }
 const handleToggleSchedulable = async (a: Account) => {
@@ -1749,13 +1697,6 @@ const formatExpiresAt = (value: number | null) => {
     'sv-SE'
   )
 }
-// 表格滚动时关闭行操作菜单，并让顶部工具菜单继续贴紧触发按钮。
-const handleScroll = (event: Event) => {
-  if (event.target instanceof Element && event.target.closest('.action-menu-content')) return
-  menu.show = false
-  if (showAccountToolsDropdown.value) updateAccountToolsDropdownPosition()
-}
-
 const handleViewportResize = () => {
   if (showAccountToolsDropdown.value) updateAccountToolsDropdownPosition()
 }
@@ -1773,7 +1714,7 @@ const handleClickOutside = (event: MouseEvent) => {
 
 onMounted(async () => {
   load()
-  window.addEventListener('scroll', handleScroll, true)
+  window.addEventListener('scroll', handleViewportResize, true)
   window.addEventListener('resize', handleViewportResize)
   document.addEventListener('click', handleClickOutside)
 
@@ -1787,7 +1728,7 @@ onUnmounted(() => {
     usageBatchFlushTimer = null
   }
   pendingUsageBatch.clear()
-  window.removeEventListener('scroll', handleScroll, true)
+  window.removeEventListener('scroll', handleViewportResize, true)
   window.removeEventListener('resize', handleViewportResize)
   document.removeEventListener('click', handleClickOutside)
 })

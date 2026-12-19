@@ -4,7 +4,7 @@ import AccountCard from '../AccountCard.vue'
 import type { AccountListItem, AccountUsageInfo } from '@/types'
 
 vi.mock('@/api/admin/accounts', () => ({ update: vi.fn(), refreshOpenAIQuota: vi.fn(), resetOpenAIQuota: vi.fn() }))
-vi.mock('@/utils/format', () => ({ formatDateTime: (value: string) => value }))
+vi.mock('@/utils/format', () => ({ formatDateTime: (value: string) => value, formatCompactNumber: String }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ locale: { value: 'zh' }, t: (key: string) => key }) }))
 
 function mountCard() {
@@ -60,10 +60,18 @@ describe('personal account card', () => {
     const card = mountCard()
     const account = { ...card.props('account'), current_concurrency: 6, concurrency: 10 }
     await card.setProps({ account })
-    expect(card.text()).toContain('自动并发 6')
+    expect(card.get('[data-testid="concurrency"]').text()).toContain('请求中6')
+    expect(card.classes()).toContain('border-emerald-500')
     expect(card.text()).not.toContain('6/10')
     await card.setProps({ account: { ...account, extra: { concurrency_mode: 'fixed' } } })
-    expect(card.text()).toContain('固定 6/10')
+    expect(card.get('[data-testid="concurrency"]').text()).toContain('请求中6/10')
+    await card.setProps({ liveCount: 0, selected: true })
+    expect(card.get('[data-testid="concurrency"]').text()).toContain('固定0/10')
+    expect(card.classes()).not.toContain('border-emerald-500')
+    expect(card.classes()).toContain('ring-2')
+    await card.setProps({ liveCount: null })
+    expect(card.text()).not.toContain('请求中')
+    expect(card.get('[data-testid="concurrency"]').text()).toContain('—/10')
   })
 
   it('shows an authentication error and identifies the old quota without marking audio degraded', async () => {
@@ -91,11 +99,12 @@ describe('personal account card', () => {
     expect(card.text()).not.toContain('undefined%')
   })
 
-  it('shows the four quota actions, actual sampling time, priority and statistics on a full card', async () => {
+  it('keeps quota controls and shows refresh and statistics in the action row', async () => {
     const card = mountCard()
     expect(card.get('time').attributes('datetime')).toBe('2026-12-17T10:41:56Z')
-    expect(card.get('[data-testid="account-priority-value"]').text()).toBe('7')
-    expect(card.get('.quota-actions').findAll('button')).toHaveLength(4)
+    expect(card.find('[data-testid="account-priority-cell"]').exists()).toBe(false)
+    expect(card.get('.quota-actions').findAll('button')).toHaveLength(3)
+    expect(card.get('[data-testid="card-actions"] [data-testid="query-usage"]').text()).toBe('刷新')
     expect(card.find('[data-testid="referral-open"]').exists()).toBe(false)
     await card.get('[data-testid="query-usage"]').trigger('click')
     await card.get('[data-testid="card-stats"]').trigger('click')
@@ -109,7 +118,9 @@ describe('personal account card', () => {
   it('keeps the existing meters and basic actions in compact mode', async () => {
     const card = mountCard()
     await card.setProps({ compact: true })
-    expect(card.find('.quota-actions, time, [data-testid="account-priority-cell"], [data-testid="card-stats"]').exists()).toBe(false)
+    expect(card.find('.quota-actions, time, [data-testid="account-priority-cell"]').exists()).toBe(false)
+    expect(card.get('[data-testid="card-stats"]').text()).toBe('统计')
+    expect(card.get('[data-testid="query-usage"]').text()).toBe('刷新')
     expect(card.text()).toContain('5h')
     expect(card.text()).toContain('7d')
     expect(card.text()).toContain('详情')
@@ -226,7 +237,9 @@ describe('personal account card', () => {
     expect(card.emitted('query')).toHaveLength(1)
     await card.setProps({ account: { ...card.props('account'), type: 'apikey' } })
     expect(card.find('.quota-actions').exists()).toBe(false)
-    expect(card.find('[data-testid="account-priority-cell"]').exists()).toBe(true)
+    expect(card.find('[data-testid="query-usage"], [data-testid="account-priority-cell"]').exists()).toBe(false)
+    expect(card.text()).toContain('复制')
+    expect(card.text()).not.toContain('重授权')
   })
 
   it('keeps test and disable times on both layouts and permits retesting paused accounts', async () => {

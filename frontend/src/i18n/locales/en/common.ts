@@ -194,6 +194,8 @@ export default {
     subscriptions: 'Subscriptions',
     accounts: 'Accounts',
     procurement: 'Procurement',
+    degradation: 'Degradation analysis',
+    operationLog: 'Operation log',
     autoLogin: 'Auto login',
     plugins: 'Plugins',
     proxies: 'Proxies',

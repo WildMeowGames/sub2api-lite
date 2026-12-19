@@ -67,9 +67,24 @@ export interface AccessInventory {
 }
 
 export type OverviewRows = Record<number, AccountOverview>
+export interface TrainingSettings {
+  enabled: boolean
+  confirmed: number
+  pending: number
+  failed: number
+}
 const base = '/admin/accounts'
 
 export const accountAudio = {
+  async trainingSettings() {
+    return (await apiClient.get<TrainingSettings>(base + '/training-settings')).data
+  },
+  async saveTrainingSettings(enabled: boolean) {
+    return (await apiClient.put<TrainingSettings>(base + '/training-settings', { enabled })).data
+  },
+  async liveConcurrency(account_ids: number[], signal: AbortSignal) {
+    return (await apiClient.post<Record<number, number>>(base + '/live-concurrency', { account_ids }, { signal, timeout: 3000 })).data
+  },
   async automationSettings() {
     return (await apiClient.get<AccountAutomationSettings>(base + '/automation-settings')).data
   },

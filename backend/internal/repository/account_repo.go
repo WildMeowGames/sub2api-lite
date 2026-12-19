@@ -2722,9 +2722,14 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 	if service.ShouldEnsureCodexFingerprintSeedForExtraUpdates(updates) {
 		extraExpression = ensureCodexFingerprintSeedSQL(extraExpression)
 	}
+	where := " WHERE id = $2 AND deleted_at IS NULL"
+	if _, training := updates["training_allowed"]; training {
+		// A late upstream acknowledgement must not undo a more recent global choice.
+		where += " AND extra->'training_allowed' = ($1::jsonb)->'training_allowed'"
+	}
 	result, err := client.ExecContext(
 		ctx,
-		"UPDATE accounts SET extra = "+extraExpression+", updated_at = NOW() WHERE id = $2 AND deleted_at IS NULL",
+		"UPDATE accounts SET extra = "+extraExpression+", updated_at = NOW()"+where,
 		string(payload), id,
 	)
 

@@ -174,3 +174,42 @@ func TestOpenAITrainingEnrichmentReadOnly(t *testing.T) {
 		require.Equal(t, http.MethodGet, method)
 	}
 }
+
+type globalTrainingTestRepo struct{ *trainingTestRepo }
+
+func (r globalTrainingTestRepo) PendingTrainingIDs(context.Context) ([]int64, error) {
+	return []int64{r.row.ID}, nil
+}
+
+func TestLiteTrainingQueueUsesCurrentChoiceAndSkipsHandledRows(t *testing.T) {
+	repo := globalTrainingTestRepo{newTrainingTestRepo()}
+	repo.row.Extra = map[string]any{"training_allowed": false, "privacy_mode": PrivacyModePending}
+	svc := &adminServiceImpl{accountRepo: repo}
+	require.Error(t, svc.SetOpenAITraining(t.Context(), repo.row, true))
+	require.Zero(t, repo.writes)
+	requests := make(chan string, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.URL.Query().Get("value")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	run := func() {
+		t.Helper()
+		_, err := syncCurrentTraining(t.Context(), repo, nil, newQuotaRedirectingFactory(srv), repo.row.ID, nil, true)
+		require.NoError(t, err)
+	}
+	run()
+	require.Len(t, requests, 1)
+	require.Equal(t, "false", <-requests)
+	require.Equal(t, PrivacyModeTrainingOff, repo.row.Extra["privacy_mode"])
+	run()
+	repo.row.Extra["privacy_mode"] = PrivacyModeFailed
+	run()
+	require.Empty(t, requests)
+	require.Equal(t, 1, repo.writes)
+	repo.row.Extra = map[string]any{"training_allowed": true, "privacy_mode": PrivacyModePending}
+	run()
+	require.Len(t, requests, 1)
+	require.Equal(t, "true", <-requests)
+	require.Equal(t, PrivacyModeTrainingOn, repo.row.Extra["privacy_mode"])
+}

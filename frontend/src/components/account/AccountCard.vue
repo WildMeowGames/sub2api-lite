@@ -1,6 +1,10 @@
 <template>
-  <article class="account-card flex min-w-0 flex-col gap-2 rounded-xl border bg-white px-3.5 pb-2 pt-3 text-gray-900 shadow-sm transition-colors dark:bg-dark-800 dark:text-gray-100"
-    :class="selected ? 'border-primary-500 ring-1 ring-primary-400' : 'border-gray-200 hover:border-primary-300 dark:border-dark-700 dark:hover:border-primary-600'">
+  <article class="account-card flex min-w-0 flex-col gap-2 rounded-xl border px-3.5 pb-2 pt-3 text-gray-900 shadow-sm transition-colors dark:text-gray-100"
+    :class="[
+      active ? 'border-emerald-500 bg-emerald-50/50 dark:border-emerald-400 dark:bg-emerald-950/30'
+        : 'border-gray-200 bg-white hover:border-primary-300 dark:border-dark-700 dark:bg-dark-800 dark:hover:border-primary-600',
+      selected && 'ring-2 ring-blue-500 ring-offset-1 dark:ring-offset-dark-900'
+    ]">
     <div class="flex items-center gap-2">
       <input type="checkbox" :checked="selected" :aria-label="(zh ? '选择 ' : 'Select ') + account.name"
         class="h-4 w-4 shrink-0 cursor-pointer rounded border-gray-300 accent-primary-600" @change="emit('select')" />
@@ -21,9 +25,13 @@
         :title="t('admin.accounts.trainingSharing') + ' · ' + t(trainingStatusKey(account.extra?.privacy_mode))">
         {{ t(trainingStatusKey(account.extra?.privacy_mode)) }}
       </span>
-      <span class="ml-auto shrink-0 tabular-nums" :title="t('admin.accounts.columns.capacity')">
-        <template v-if="account.extra?.concurrency_mode === 'fixed'">{{ zh ? '固定' : 'Fixed' }} {{ account.current_concurrency ?? 0 }}/{{ account.concurrency }}</template>
-        <template v-else>{{ zh ? '自动并发' : 'Auto' }} {{ account.current_concurrency ?? 0 }}</template>
+      <span class="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 tabular-nums"
+        :class="{ 'bg-emerald-100 font-semibold text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200': active }"
+        :title="t('admin.accounts.columns.capacity')" data-testid="concurrency">
+        <span v-if="active" class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
+        <span v-if="active">{{ zh ? '请求中' : 'In flight' }}</span>
+        <span v-else>{{ fixed ? (zh ? '固定' : 'Fixed') : (zh ? '自动并发' : 'Auto') }}</span>
+        <span>{{ concurrency ?? '—' }}<template v-if="fixed">/{{ account.concurrency }}</template></span>
       </span>
     </div>
     <AccessSnapshot v-if="snapshot" :snapshot="snapshot" />
@@ -79,33 +87,32 @@
           </template>
           <template v-else>{{ t(hasReading ? 'admin.accounts.usageWindow.quotaRefreshFailedCached' : 'admin.accounts.usageWindow.quotaRefreshFailedUnknown') }}</template>
         </div>
-        <OpenAIQuotaResetCell :account="account" @quota-checked="emit('quota-checked')" @account-updated="emit('updated', $event)" @reset="emit('query')">
-          <template #pre-actions>
-            <button type="button" data-testid="query-usage" class="inline-flex items-center gap-0.5 text-primary-600 hover:bg-primary-50 dark:text-primary-400 dark:hover:bg-primary-900/30"
-              :disabled="usageLoading" @click="emit('query')">
-              <Icon name="refresh" class="!h-2.5 !w-2.5" :stroke-width="2" :class="{ 'animate-spin': usageLoading }" />
-              {{ t('admin.accounts.usageWindow.activeQuery') }}
-            </button>
-          </template>
-        </OpenAIQuotaResetCell>
-      </div>
-      <div class="mt-auto flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400">
-        <span>{{ t('admin.accounts.columns.priority') }}</span>
-        <AccountPriorityCell :account="account" @updated="emit('updated', $event)" @error="emit('error', $event)" />
-        <button class="card-action ml-auto gap-1 !text-primary-600 dark:!text-primary-400" data-testid="card-stats" @click="emit('stats')">
-          <Icon name="chartBar" size="sm" />{{ zh ? '统计' : 'Stats' }}
-        </button>
+        <OpenAIQuotaResetCell :account="account" @quota-checked="emit('quota-checked')" @account-updated="emit('updated', $event)" @reset="emit('query')" />
       </div>
     </template>
-    <div :class="{ 'mt-auto': compact }" class="flex items-center gap-0.5 border-t border-gray-100 pt-1.5 dark:border-dark-700">
-      <button class="mr-auto min-w-0 truncate text-xs text-gray-500 hover:text-primary-600 dark:text-gray-400" @click="emit('stats')">
-        {{ zh ? '今日 ' : 'Today ' }}{{ stats ? stats.requests.toLocaleString() : '—' }}{{ zh ? ' 次' : ' req' }}
-        <span v-if="stats?.cost"> · &#36;{{ stats.cost.toFixed(2) }}</span>
+    <div class="mt-auto space-y-1 border-t border-gray-100 pt-2 dark:border-dark-700">
+      <button class="flex w-full flex-wrap items-center justify-between gap-x-1 gap-y-0.5 text-xs tabular-nums text-gray-600 hover:text-primary-600 dark:text-gray-300"
+        data-testid="today-stats" @click="emit('stats')">
+        <span>{{ zh ? '今日 ' : 'Today ' }}{{ stats ? stats.requests.toLocaleString() : '—' }}{{ zh ? ' 次' : ' req' }}</span>
+        <span v-if="stats" :title="stats.tokens.toLocaleString() + ' Token'">{{ formatCompactNumber(stats.tokens) }} Token</span>
+        <span v-if="stats?.cost" class="font-medium text-gray-800 dark:text-gray-100">&#36;{{ stats.cost.toFixed(2) }}</span>
       </button>
-      <button class="card-action" :title="zh ? '详情' : 'Details'" @click="snapshot ? emit('review') : emit('details')">{{ zh ? '详情' : 'Details' }}</button>
-      <button v-if="!snapshot" class="card-action" :aria-label="t('common.edit')" :title="t('common.edit')" @click="emit('edit')"><Icon name="edit" size="sm" /></button>
-      <button class="card-action hover:!text-red-500" :aria-label="t('common.delete')" :title="t('common.delete')" @click="emit('delete')"><Icon name="trash" size="sm" /></button>
-      <button v-if="!overview?.deletion" class="card-action" :aria-label="t('common.more')" :title="t('common.more')" @click="emit('more', $event)"><Icon name="more" size="sm" /></button>
+      <div class="-mx-1 flex flex-wrap items-center justify-between gap-x-0.5" data-testid="card-actions">
+        <button class="card-action" :title="zh ? '详情' : 'Details'" @click="snapshot ? emit('review') : emit('details')">{{ zh ? '详情' : 'Details' }}</button>
+        <template v-if="!overview?.deletion">
+          <button v-if="canRefresh" class="card-action" data-testid="query-usage"
+            :title="zh ? '刷新此账号的额度和 401 状态' : 'Check quota and authorization'" :disabled="usageLoading || refreshing"
+            @click="emit('query')">{{ usageLoading ? (zh ? '刷新中' : 'Checking') : (zh ? '刷新' : 'Refresh') }}</button>
+          <button class="card-action" :title="t('admin.accounts.testConnection')" @click="emit('test')">{{ zh ? '测试' : 'Test' }}</button>
+          <button v-if="canReauth" class="card-action" :title="t('admin.accounts.reAuthorize')" @click="emit('reauth')">{{ zh ? '重授权' : 'Reauth' }}</button>
+          <button v-if="canDuplicate" class="card-action" :title="t('admin.accounts.duplicateAccount')" @click="emit('duplicate')">{{ zh ? '复制' : 'Copy' }}</button>
+          <button v-if="canRecover" class="card-action" :title="t('admin.accounts.recoverState')" @click="emit('recover')">{{ zh ? '恢复' : 'Recover' }}</button>
+          <button v-if="canResetQuota" class="card-action" @click="emit('reset-quota')">{{ t('admin.accounts.resetQuota') }}</button>
+        </template>
+        <button class="card-action" data-testid="card-stats" @click="emit('stats')">{{ zh ? '统计' : 'Stats' }}</button>
+        <button v-if="!snapshot" class="card-action" :aria-label="t('common.edit')" :title="t('common.edit')" @click="emit('edit')"><Icon name="edit" size="sm" /></button>
+        <button class="card-action hover:!text-red-600" :aria-label="t('common.delete')" :title="t('common.delete')" @click="emit('delete')"><Icon name="trash" size="sm" /></button>
+      </div>
     </div>
   </article>
 </template>
@@ -114,12 +121,12 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AccessSnapshot from './AccessSnapshot.vue'
-import AccountPriorityCell from './AccountPriorityCell.vue'
+import { supportsAccountQuota } from '@/utils/accountQuota'
 import OpenAIQuotaResetCell from './OpenAIQuotaResetCell.vue'
 import Icon from '@/components/icons/Icon.vue'
 import type { Account, AccountListItem, AccountUsageInfo, UsageProgress, WindowStats } from '@/types'
 import { canSetTraining, trainingStatusKey } from '@/utils/trainingSharing'
-import { formatDateTime } from '@/utils/format'
+import { formatCompactNumber, formatDateTime } from '@/utils/format'
 import type { AccountOverview } from '@/api/admin/accountAudio'
 
 const props = defineProps<{
@@ -133,17 +140,40 @@ const props = defineProps<{
   usage?: AccountUsageInfo | null
   usageError?: string | null
   usageLoading: boolean
+  refreshing?: boolean
+  liveCount?: number | null
   now: number
 }>()
 const emit = defineEmits<{
   audio: []
   review: []
   'quota-checked': []
-  query: []; updated: [account: Account]; error: [message: string]
-  select: []; schedule: []; details: []; stats: []; edit: []; delete: []; more: [event: MouseEvent]
+  query: []; updated: [account: Account]
+  select: []; schedule: []; details: []; stats: []; edit: []; delete: []
+  test: []; reauth: []; duplicate: []; recover: []; 'reset-quota': []
 }>()
 const { t, locale } = useI18n()
 const zh = computed(() => locale.value.startsWith('zh'))
+const concurrency = computed(() => props.liveCount === undefined ? props.account.current_concurrency ?? 0 : props.liveCount)
+const active = computed(() => (concurrency.value ?? 0) > 0)
+const fixed = computed(() => props.account.extra?.concurrency_mode === 'fixed')
+const canRefresh = computed(() => props.overview?.refreshable ?? (
+  props.account.platform === 'openai' && props.account.type === 'oauth' &&
+  props.account.parent_account_id == null && !props.account.extra?.synthetic_ui_test
+))
+const canReauth = computed(() => !props.account.parent_account_id && ['oauth', 'setup-token'].includes(props.account.type))
+const canDuplicate = computed(() => !props.account.parent_account_id && ['apikey', 'upstream', 'bedrock', 'service_account'].includes(props.account.type))
+const canResetQuota = computed(() => {
+  const a = props.account
+  return supportsAccountQuota(a.type) && [a.quota_limit, a.quota_daily_limit, a.quota_weekly_limit].some(n => (n ?? 0) > 0)
+})
+const canRecover = computed(() => {
+  const a = props.account
+  const future = (at?: string | null) => !!at && Date.parse(at) > props.now
+  const limits = a.extra?.model_rate_limits as Record<string, { rate_limit_reset_at?: string }> | undefined
+  return a.status === 'error' || future(a.rate_limit_reset_at) || future(a.overload_until) ||
+    future(a.temp_unschedulable_until) || Object.values(limits ?? {}).some(limit => future(limit?.rate_limit_reset_at))
+})
 const shortDate = (value: string) => formatDateTime(value).replace(/^\d{4}[/-]/, '')
 const quotaErrors:Record<string,string>={network:'网络或代理异常',no_data:'缺少额度读数',throttled:'请求受限',forbidden:'没有访问权限','401':'401 认证失败'}
 const audioLabel = computed(() => {
@@ -264,6 +294,6 @@ const usageText = computed(() => {
 
 <style scoped>
 .card-action {
-  @apply inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md px-1 text-xs text-gray-500 hover:bg-gray-100 hover:text-primary-600 dark:text-gray-400 dark:hover:bg-dark-700;
+  @apply inline-flex h-7 min-w-6 shrink-0 items-center justify-center rounded-md px-1 text-xs font-medium text-gray-600 hover:bg-primary-50 hover:text-primary-700 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-dark-700;
 }
 </style>

@@ -58,6 +58,33 @@
         </p>
       </div>
       <div class="card p-5 sm:p-6">
+        <h2 class="font-semibold text-gray-900 dark:text-white">{{ zh ? '训练数据共享' : 'Training data sharing' }}</h2>
+        <form v-if="training" class="mt-4 space-y-4 text-sm dark:text-gray-200" @submit.prevent="saveTraining">
+          <label class="flex cursor-pointer items-start gap-2">
+            <input v-model="trainingEnabled" data-testid="training-enabled" type="checkbox" class="mt-1 h-4 w-4 shrink-0 accent-primary-600" :disabled="savingTraining" />
+            <span>
+              <span class="font-medium">{{ zh ? '开启训练数据共享' : 'Enable training data sharing' }}</span>
+              <span class="mt-1 block text-xs leading-5 text-gray-500 dark:text-gray-400">
+                {{ zh ? '开启后，允许上游将对话数据用于模型训练。也许能有效减少降智率，实际效果尚未验证。保存后统一应用于现有和新增的 OpenAI OAuth 账号，API Key 和影子账号不单独设置。' : 'Allows the provider to use conversation data for training. Any effect on degradation rates is unverified. Applies to all current and future OpenAI OAuth accounts. API keys and shadow accounts have no separate setting.' }}
+              </span>
+            </span>
+          </label>
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <span role="status" class="text-xs tabular-nums text-gray-500 dark:text-gray-400">
+              {{ zh ? '已确认' : 'Confirmed' }} {{ training.confirmed }} · {{ zh ? '待同步' : 'Pending' }} {{ training.pending }}
+              <span v-if="training.failed" class="text-amber-700 dark:text-amber-300">
+                · {{ zh ? '未确认' : 'Unconfirmed' }} {{ training.failed }}{{ zh ? '，再次保存可重试' : '. Save to retry.' }}
+              </span>
+            </span>
+            <button type="submit" class="btn btn-primary" data-testid="save-training" :disabled="savingTraining">{{ t('common.save') }}</button>
+          </div>
+        </form>
+        <p v-else-if="trainingFailed" role="alert" class="mt-3 text-sm text-red-600">
+          {{ zh ? '未能加载训练数据共享设置' : 'Could not load training settings' }}
+          <button class="underline" @click="loadTraining()">{{ zh ? '重试' : 'Retry' }}</button>
+        </p>
+      </div>
+      <div class="card p-5 sm:p-6">
         <h2 class="font-semibold text-gray-900 dark:text-white">{{ zh ? '行情采集间隔' : 'Market sampling interval' }}</h2>
         <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
           {{ zh ? '后台自动记录账号和接码的报价、库存。关闭页面后仍会采集，手动刷新也会记录。' : 'Prices and stock are recorded in the background, even when the page is closed. Manual refreshes also save a sample.' }}
@@ -120,17 +147,60 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { useStorage } from '@vueuse/core'
+import { useIntervalFn, useStorage } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { workspaceAPI } from '@/api/workspace'
-import { accountAudio, type AccountAutomationSettings, type AudioSettings } from '@/api/admin/accountAudio'
+import { accountAudio, type AccountAutomationSettings, type AudioSettings, type TrainingSettings } from '@/api/admin/accountAudio'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import { getOverloadCooldownSettings, getRateLimit429CooldownSettings, updateOverloadCooldownSettings, updateRateLimit429CooldownSettings } from '@/api/admin/settings'
 
 const { t, locale } = useI18n()
 const zh = computed(() => locale.value.startsWith('zh'))
 const app = useAppStore()
+
+const training = ref<TrainingSettings>()
+const trainingEnabled = ref(false)
+const trainingFailed = ref(false)
+const savingTraining = ref(false)
+let checkingTraining = false
+let trainingVersion = 0
+
+async function loadTraining() {
+  if (checkingTraining || savingTraining.value) return
+  const version = trainingVersion
+  checkingTraining = true
+  try {
+    const saved = await accountAudio.trainingSettings()
+    if (version !== trainingVersion) return
+    if (!training.value || trainingEnabled.value === training.value.enabled) trainingEnabled.value = saved.enabled
+    training.value = saved
+    trainingFailed.value = false
+  } catch {
+    trainingFailed.value = true
+  } finally {
+    checkingTraining = false
+  }
+}
+
+async function saveTraining() {
+  if (savingTraining.value || !training.value) return
+  savingTraining.value = true
+  trainingVersion++
+  try {
+    training.value = await accountAudio.saveTrainingSettings(trainingEnabled.value)
+    trainingEnabled.value = training.value.enabled
+    app.showSuccess(zh.value ? '训练数据共享设置已保存' : 'Training settings saved')
+  } catch {
+    app.showError(zh.value ? '未能保存训练数据共享设置' : 'Could not save training settings')
+  } finally {
+    savingTraining.value = false
+  }
+}
+onMounted(loadTraining)
+useIntervalFn(() => {
+  if (!document.hidden && training.value?.pending) void loadTraining()
+}, 5000)
 
 const automation = ref<AccountAutomationSettings>()
 let savedAutomation: AccountAutomationSettings

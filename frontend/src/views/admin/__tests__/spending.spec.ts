@@ -69,7 +69,7 @@ describe('消费清单', () => {
     expect(first.text().match(/demo1@example.invalid/g)).toHaveLength(1)
     expect(first.text()).toContain('已登录')
     expect(first.text()).toContain('¥4.70')
-    expect(first.get('a').attributes('href')).toBe('/usage?view=activity&job=10')
+    expect(first.get('a').attributes('href')).toBe('/operations?job=10')
     expect(w.text()).not.toMatch(/关联账号|登录任务|补发|待入库|已作废|已过期/)
     expect(w.text()).toContain('独立授权')
     await first.get('td:nth-child(2) button').trigger('click')

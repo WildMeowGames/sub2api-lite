@@ -175,6 +175,8 @@ type AudioScan struct {
 }
 
 type AccountAudioRepository interface {
+	TrainingSettings(context.Context) (TrainingSettings, error)
+	SetTrainingSettings(context.Context, bool) (TrainingSettings, error)
 	AutomationSettings(context.Context) (AccountAutomationSettings, error)
 	SetAutomationSettings(context.Context, AccountAutomationSettings) (AccountAutomationSettings, error)
 	AudioSettings(context.Context) (AudioSettings, error)

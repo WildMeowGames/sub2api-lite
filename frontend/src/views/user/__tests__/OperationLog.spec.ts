@@ -3,6 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import OperationLog from '../OperationLog.vue'
 import { diagnosticRow, displayValue, summary, type OperationEntry } from '../operationLog'
 const get = vi.hoisted(() => vi.fn())
+vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<main><slot /></main>' } }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@/api/client', () => ({ apiClient: { get } }))
 const row: OperationEntry = {
