@@ -1,5 +1,6 @@
 import type { Books, Order, Stock } from '@/api/purchaseBook'
 import type { OverviewRows } from '@/api/admin/accountAudio'
+import { inventoryJobs, inventoryStatus } from './inventory'
 import { nameMatcher } from '@/utils/nameSearch'
 
 const day7 = (at: string) => Date.parse(at) + 7 * 86400000
@@ -15,17 +16,18 @@ function group<T, K>(values: T[], by: (v: T) => K) {
   return map
 }
 
-export function sourceCounts(b: Books, units: Stock[]) {
+export function sourceCounts(b: Books, units: Stock[], jobs = inventoryJobs(b).byUnit) {
   const degraded = new Set<number>(), removed = new Set<number>(), upstream = new Set<number>()
   for (const s of units) {
-    if (s.product !== 'account' || !s.account_id) continue
+    if (s.product !== 'account') continue
+    if (inventoryStatus(s, jobs.get(s.id)?.[0]) === 'banned') upstream.add(s.account_id || -s.id)
+    if (!s.account_id) continue
     const history = b.source_history?.[s.id]
     if (history?.degraded_at) degraded.add(s.account_id)
     if (history?.removed_at) removed.add(s.account_id)
     if (history?.upstream_at) upstream.add(s.account_id)
   }
-  const deletedUnits = new Set(b.jobs.filter(j => j.unit_id && j.reason === 'account_deleted').map(j => j.unit_id))
-  return { degraded: degraded.size, removed: removed.size, upstream: upstream.size + units.filter(s => !s.account_id && deletedUnits.has(s.id)).length }
+  return { degraded: degraded.size, removed: removed.size, upstream: upstream.size }
 }
 
 export function phoneCosts(b: Books) {
@@ -50,42 +52,26 @@ export function phoneCosts(b: Books) {
 }
 
 export function merchantQuality(b: Books, search: string, live?: OverviewRows, now = Date.now(), phone = phoneCosts(b).allocated) {
-  const orders = b.orders.filter(o => (o.paid_at || o.status === 'recorded') && o.paid != null && o.status !== 'cancelled')
+  const orders = b.orders.filter(o => o.product === 'account' && (o.paid_at || o.status === 'recorded') && o.paid != null && o.status !== 'cancelled')
   const byOrder = new Map(orders.map(o => [o.id, o]))
   const accountUnits = b.stock.filter(s => s.product === 'account' && byOrder.has(s.order_id))
   const stocks = group(accountUnits, key)
   const owners = new Map(b.accounts.map(a => [a.id, a]))
   const match = nameMatcher(search)
-  const replacement = new Map(accountUnits.filter(s => s.replacement_for).map(s => [s.replacement_for, s]))
-  // A replacement made before first use inherits the original paid share.
-  // Once a paid share has been used, later free replacements add no cost.
-  const shares = new Map<number, number>()
-  for (const s of accountUnits) {
-    if (s.replacement_for) continue
-    let target = s
-    while (!target.used_at && replacement.has(target.id)) target = replacement.get(target.id)!
-    shares.set(target.id, s.cost)
-  }
+  const jobs = inventoryJobs(b).byUnit
   return [...group(orders, key)].filter(([, batches]) => batches.some(o => match(o.shop))).map(([k, batches]) => {
     const base = batches[0]
     const units = stocks.get(k) ?? []
-    const history = sourceCounts(b, units)
+    const history = sourceCounts(b, units, jobs)
     const ids = new Set(units.flatMap(s => s.account_id ? [s.account_id] : []))
     const accounts = [...ids].flatMap(id => owners.get(id) ?? [])
-    const accountBatches = batches.filter(o => o.product === 'account')
     const paid = batches.reduce((sum, o) => sum + (o.paid ?? 0), 0)
-    const accountUnits = accountBatches.reduce((sum, o) => sum + o.quantity, 0)
-    const phoneUnits = batches.filter(o => o.product === 'phone').reduce((sum, o) => sum + o.quantity, 0)
-    const cost = accountBatches.reduce((sum, o) => sum + (o.paid ?? 0), 0)
-      + units.reduce((sum, s) => sum + (phone.get(s.id) ?? 0), 0)
-    const mature = units.filter(s => !s.replacement_for && day7(s.paid_at) <= now)
+    const accountUnits = batches.reduce((sum, o) => sum + o.quantity, 0)
+    const cost = paid + units.reduce((sum, s) => sum + (phone.get(s.id) ?? 0), 0)
+    const mature = units.filter(s => day7(s.paid_at) <= now)
     let activated = 0, stored = 0, undelivered = 0, inactive = 0
-    for (const s of mature) {
-      const cutoff = day7(s.paid_at)
-      let item = s
-      while (replacement.has(item.id) && Date.parse(replacement.get(item.id)!.delivered_at) <= cutoff && !(at(item) <= cutoff)) {
-        item = replacement.get(item.id)!
-      }
+    for (const item of mature) {
+      const cutoff = day7(item.paid_at)
       if (at(item) <= cutoff) activated++
       else if (Date.parse(item.void_at) <= cutoff || Date.parse(item.expires_at) <= cutoff) inactive++
       else if (Date.parse(item.delivered_at) <= cutoff) stored++
@@ -95,28 +81,24 @@ export function merchantQuality(b: Books, search: string, live?: OverviewRows, n
     const week = [...group(enabled, s => s.account_id!)].filter(([, items]) => day7(items[0].used_at) <= now)
       .map(([id, items]) => {
         const s = items[0]
-        const paid = items.reduce((sum, item) => sum + (shares.get(item.id) ?? 0), 0)
+        const paid = items.reduce((sum, item) => sum + item.cost, 0)
         const service = items.reduce((sum, item) => sum + (phone.get(item.id) ?? 0), 0)
         return { id, owner: owners.get(id), unit: s, paid, service, cost: paid + service,
           verdict: b.week[s.id] ?? 'pending', evidence: b.week_details?.[s.id] }
       })
     return {
-      key: k, id: base.merchant_id, currency: base.currency, shop: base.shop, cost, week, paid, accountUnits, phoneUnits, orders: batches.length,
+      key: k, id: base.merchant_id, currency: base.currency, shop: base.shop, cost, week, paid, accountUnits, orders: batches.length,
       weekCost: week.reduce((n, s) => n + s.cost, 0),
       healthy: week.filter(s => s.verdict === 'healthy').length,
       abnormal: week.filter(s => s.verdict === 'abnormal').length,
       pending: week.filter(s => s.verdict === 'pending').length,
       mature: mature.length, activated, stored, undelivered, inactive,
-      counts: [
-        ['已购', accountUnits],
-        ['未启用库存', units.filter(s => ['ready', 'reserved'].includes(s.state)).length],
-        ['当前可用', live ? accounts.filter(a => live[a.id]?.category === 'available' &&
-          enabled.some(s => s.account_id === a.id && !s.void_at)).length : '—'],
-        ['曾降智', history.degraded],
-        ['本地移除', history.removed],
-        ['上游删除', history.upstream],
-        ['免费补发', units.filter(s => s.replacement_for).length]
-      ] as const
+      storedNow: units.filter(s => ['ready', 'reserved'].includes(s.state)).length,
+      available: live ? accounts.filter(a => live[a.id]?.category === 'available' &&
+        enabled.some(s => s.account_id === a.id && !s.void_at)).length : '—',
+      degraded: history.degraded, removed: history.removed, banned: history.upstream,
+      verification: units.filter(s => !s.void_at &&
+        inventoryStatus(s, jobs.get(s.id)?.[0], !!owners.get(s.account_id ?? 0)?.upstream_at) === 'verification').length
     }
   })
 }

@@ -12,33 +12,27 @@
       </div>
     </div>
     <div class="flex flex-wrap items-center gap-3">
-      <div v-if="section === 'stock'" class="flex gap-1 rounded-lg bg-gray-100 p-1 dark:bg-dark-800">
-        <button v-for="tab in stockTabs" :key="tab.key" class="btn px-3 py-1.5 text-xs"
-          :class="panel === tab.key ? 'bg-white shadow-sm dark:bg-dark-700' : 'text-gray-500'"
-          :aria-pressed="panel === tab.key" @click="switchPanel(tab.key)">{{ tab.label }} {{ tab.count }}</button>
-      </div>
       <input v-model.trim="search" class="input !w-64" type="search"
         :placeholder="section === 'orders' ? '商家或订单号' : section === 'quality' ? '商家名称' : '商家、账号名或邮箱'" />
       <input v-if="section === 'orders' && !inTrash" v-model="month" type="month" aria-label="购入月份" class="input !w-auto" />
-      <select v-if="!inTrash && (panel === 'orders' || panel === 'stock')" v-model="kind" class="input !w-auto" aria-label="商品类别">
+      <select v-if="!inTrash && (section === 'orders' || (section === 'stock' && showProducts))" v-model="kind" class="input !w-auto" aria-label="商品类别">
         <option value="">全部商品</option><option value="account">账号</option><option value="phone">接码</option>
       </select>
-      <select v-if="filters.length" v-model="status" class="input !w-auto" aria-label="状态">
-        <option value="">全部状态</option>
-        <option v-for="f in filters" :key="f" :value="f">{{ f === 'pending' ? '待交付' : f === 'ready' ? '待登录 / 可用' : names[f] }}</option>
-      </select>
+      <div v-if="section === 'stock' && filters.length > 1" role="group" aria-label="库存状态"
+        class="flex flex-wrap gap-1 rounded-lg bg-gray-100 p-1 dark:bg-dark-800">
+        <button v-for="f in filters" :key="f.key" class="btn px-2.5 py-1.5 text-xs"
+          :class="status === f.key ? 'bg-white text-primary-700 shadow-sm dark:bg-dark-700 dark:text-primary-300' : 'text-gray-500 dark:text-gray-400'"
+          :aria-pressed="status === f.key" @click="status = f.key">{{ f.label }} <span class="ml-1 tabular-nums">{{ f.count }}</span></button>
+      </div>
       <button v-if="filterOrder || merchant" class="btn btn-secondary" @click="go(section)">
         清除{{ filterOrder ? '批次 #' + filterOrder : '商家' }}筛选 ×
       </button>
-      <span v-if="panel === 'stock' && books" class="text-xs text-gray-500">待登录 {{ awaitingLogin }} 个</span>
-      <button v-if="panel === 'stock'" class="btn btn-secondary" @click="materialsOpen = true">补充登录资料</button>
-      <button v-if="panel === 'stock' && eligible.length" class="btn btn-primary"
-        :disabled="busy || startingLogin !== undefined || !chosen.length" @click="startSelected">
-        批量登录{{ chosen.length ? '（' + chosen.length + '）' : '' }}
-      </button>
-      <button v-if="panel === 'jobs' && pendingJobs.length" class="btn btn-primary" :disabled="busy || startingLogin !== undefined" @click="openQueue(pendingJobs)">
-        继续批量登录（{{ pendingJobs.length }}）
-      </button>
+      <template v-if="section === 'stock' && eligible.length">
+        <button v-if="missingMaterials" class="btn btn-secondary" @click="materialsOpen = true">补充登录资料</button>
+        <button class="btn btn-primary" :disabled="busy || startingLogin !== undefined || !chosen.length" @click="startSelected">
+          批量登录{{ chosen.length ? '（' + chosen.length + '）' : '' }}
+        </button>
+      </template>
       <button class="btn btn-secondary ml-auto" :disabled="busy" @click="load()">刷新</button>
       <button v-if="section === 'orders'" class="btn btn-secondary" :disabled="deleting" @click="toggleTrash">
         {{ inTrash ? '返回我的采购' : '已删除（' + (books?.deleted_orders?.length ?? 0) + '）' }}
@@ -100,7 +94,7 @@
                 </td>
                 <td class="space-x-3 text-right">
                   <button v-if="paymentByOrder.has(o.id)" @click="edit = { action: 'correct', order: o, cash: paymentByOrder.get(o.id) }">更正</button>
-                  <button v-if="o.product === 'account' && ready(o.id)" @click="edit = { action: 'reserve', order: o }">登录任务</button>
+                  <button v-if="o.product === 'account' && ready(o.id)" @click="go('stock', o.id)">去登录</button>
                   <button v-if="['paid', 'partial'].includes(o.status)" @click="edit = { action: 'deliver', order: o }">入库</button>
                   <button class="delete-purchase" :disabled="busy || deleting" @click="changePurchase('delete_purchase', o)">删除</button>
                 </td>
@@ -109,175 +103,140 @@
           </table>
         </div>
       </template>
-      <template v-else-if="panel === 'stock'">
-        <div class="card overflow-auto">
+      <template v-else-if="section === 'stock'">
+        <div v-if="stock.length" class="card overflow-auto">
           <table>
             <thead>
               <tr>
-                <th class="w-8">
-                  <input type="checkbox" aria-label="全选当前筛选中的待登录账号" :disabled="!eligible.length || startingLogin !== undefined"
-                    :checked="eligible.length > 0 && chosen.length === eligible.length"
-                    :indeterminate="chosen.length > 0 && chosen.length < eligible.length"
+                <th v-if="eligible.length" class="w-8">
+                  <input type="checkbox" aria-label="全选当前筛选中的待登录账号" :disabled="startingLogin !== undefined"
+                    :checked="chosen.length === eligible.length" :indeterminate="chosen.length > 0 && chosen.length < eligible.length"
                     @change="selectVisible(($event.target as HTMLInputElement).checked)" />
                 </th>
-                <th>批次 / 序号</th>
-                <th>商家</th>
-                <th>账号 / 接码</th>
+                <th>{{ stockHeading }}</th>
+                <th>商家 / 批次</th>
                 <th>状态</th>
                 <th>入库时间</th>
-                <th>成本</th>
-                <th>关联账号</th>
-                <th>操作</th>
+                <th class="text-right">成本</th>
+                <th class="text-right">操作</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="s in stock" :key="s.id" :class="{ 'bg-primary-50 dark:bg-primary-950/30': chosen.includes(s.id) }">
-                <td><input v-if="canLogin(s)" v-model="selected" type="checkbox" :value="s.id"
-                  :disabled="startingLogin !== undefined" :aria-label="'选择 ' + (s.suggested_name || s.label || s.id)" /></td>
-                <td>
-                  <button @click="go('orders', s.order_id)">#{{ s.order_id }} - {{ s.ordinal }}</button
-                  ><small v-if="s.replacement_for">补发自库存 #{{ s.replacement_for }}</small
-                  ><small>库存 #{{ s.id }}</small>
-                </td>
-                <td>{{ s.shop }}</td>
-                <td>
-                  {{ s.suggested_name || names[s.product] }}<small v-if="s.label">{{ s.label }}</small>
-                  <button v-if="books.delivery_units?.[s.id]" class="ml-2 text-xs" @click="viewItem(s.id)">查看交付</button>
-                </td>
-                <td>
-                  {{ stockState(s) }}
-                  <small v-if="s.phone_verified">已接码</small>
-                  <small v-if="chargeJobs.has(s.id) && !s.account_id">
-                    {{ chargeJobs.get(s.id)?.status === 'skipped' ? '未关联账号' : '等待原任务完成' }}
-                  </small>
-                </td>
-                <td>{{ dateTime(s.delivered_at) }}</td>
-                <td class="tabular-nums">
-                  <strong>{{ money(s.total_cost ?? s.cost, s.currency) }}</strong>
-                  <small v-if="s.phone_cost">购号 {{ money(s.cost, s.currency) }} ＋ 接码 {{ money(s.phone_cost, s.currency) }}</small>
-                  <button v-for="id in s.phone_orders" :key="id" class="mr-1 text-xs" @click="go('orders', id)">接码单 #{{ id }}</button>
-                </td>
-                <td>
-                  <button v-if="s.account_id" @click="review = owner(s.account_id)">
-                    {{ owner(s.account_id)?.name }}<small>{{ owner(s.account_id)?.email }}</small></button
-                  ><small v-if="s.used_at">{{ dateTime(s.used_at) }}</small>
-                </td>
-                <td class="space-x-3">
-                  <button v-if="s.state === 'used' && !s.void_at && (s.account_id || chargeJobs.get(s.id)?.status === 'skipped')"
-                    @click="edit = { action: 'rebind', stock: s }">
-                    {{ s.account_id ? '更正归属' : '补记归属' }}
-                  </button>
-                  <button v-if="canLogin(s)"
-                    :disabled="busy || startingLogin !== undefined" @click="loginFromStock(s)">
-                    {{ startingLogin === s.id ? '打开中…' : s.state === 'reserved' ? '继续登录' : '登录' }}
-                  </button>
-                  <template v-if="s.state === 'ready'">
-                    <button v-if="s.product === 'account'" @click="edit = { action: 'bind', stock: s }">关联已有</button>
-                    <button v-else @click="edit = { action: 'consume', stock: s }">登记消耗</button>
-                  </template>
-                  <button
-                    v-if="s.product === 'account' && ['ready', 'used'].includes(s.state)"
-                    @click="edit = { action: 'replace', stock: s }"
-                  >
-                    补发
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </template>
-      <template v-else-if="panel === 'jobs'">
-        <p class="text-xs text-gray-500">
-          登录在后台逐个执行，关闭页面后仍会继续。需要短信或真人验证的账号会停止并显示原因。
-        </p>
-        <div class="card overflow-auto">
-          <table>
-            <thead>
-              <tr>
-                <th>任务</th>
-                <th>账号 / 建议名称</th>
-                <th>状态</th>
-                <th>接码权益</th>
-                <th>更新时间</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="j in jobs" :key="j.id">
-                <td><a :href="'/usage?view=activity&job=' + j.id" target="_blank" rel="noopener"
-                  class="text-primary-600 hover:underline">#{{ j.id }} · 操作日志</a><small>{{ j.unit_id ? '库存授权' : j.reason === 'purchase_deleted' ? '接码核对' : '失效恢复' }}</small></td>
-                <td>
-                  {{ owner(j.account_id)?.name || j.proposed_name
-                  }}<small>{{ owner(j.account_id)?.email || unit(j.unit_id)?.label }}</small>
-                </td>
-                <td>
-                  {{ j.reason === 'account_deleted' ? '已删除' : j.unit_id && j.status === 'checking' ? names[j.phase || 'login_start'] || '登录中' : names[j.status] }}
-                  <small v-if="j.reason !== 'account_deleted'">{{ names[j.reason] || j.reason }}</small>
-                  <small v-if="j.retry_at">自动重试 {{ dateTime(j.retry_at) }}</small>
-                </td>
-                <td>
-                  <div v-for="h in holds(j.id)" :key="h.id" class="space-x-2">
-                    <span>#{{ h.unit_id }} · {{ names[h.state] }}</span>
-                    <span v-if="h.state === 'uncertain' && unit(h.unit_id)?.state === 'expired'">权益已过期</span>
-                    <template v-if="h.state === 'reserved' || h.state === 'uncertain'">
-                      <button @click="edit = { action: 'spent_phone', job: j, hold: h }">已消耗</button>
-                      <button @click="edit = { action: 'release_phone', job: j, hold: h }">未扣费</button>
-                      <button
-                        @click="edit = { action: 'uncertain_phone', job: j, hold: h }"
-                      >
-                        {{ h.state === 'reserved' ? '待核对' : '补充核对' }}
-                      </button>
-                    </template>
-                    <template v-else-if="h.state === 'used'">
-                      <button v-if="reviewsByHold.get(h.id)?.[0].delivery !== 'received' || !reviewsByHold.get(h.id)?.[0].service_ref"
-                        @click="edit = { action: 'review_phone', job: j, hold: h }">补记交付</button>
-                    </template>
-                    <details v-if="reviewsByHold.get(h.id)?.length" class="mt-1 text-xs text-gray-500">
-                      <summary class="cursor-pointer">{{ phoneDelivery[reviewsByHold.get(h.id)![0].delivery] }} · {{ reviewsByHold.get(h.id)?.length }} 次核对</summary>
-                      <p v-for="r in reviewsByHold.get(h.id)" :key="r.id" class="mt-1">
-                        {{ dateTime(r.occurred_at) }} · {{ names[r.billing] }} · {{ phoneDelivery[r.delivery] }} · {{ phoneReason[r.reason] }}
-                        <span v-if="r.service_ref" class="break-all"> · {{ r.service_ref }}</span>
-                      </p>
-                    </details>
-                  </div>
-                  <button
-                    v-if="j.unit_id && j.status === 'waiting' && !hasHold(j.id) && !unit(j.unit_id)?.phone_verified"
-                    @click="edit = { action: 'hold_phone', job: j }"
-                  >
-                    预留一份
-                  </button>
-                  <span v-else-if="!holds(j.id).length">{{ unit(j.unit_id)?.phone_verified ? '已接码' : '—' }}</span>
-                </td>
-                <td>{{ dateTime(j.updated_at) }}</td>
-                <td class="space-x-3">
-                  <template v-if="j.status === 'waiting' && j.unit_id">
-                    <button @click="openQueue([j])">登录</button>
-                    <button v-if="batchFor(j).length > 1" @click="openQueue(batchFor(j))">继续本批</button>
-                    <button @click="edit = { action: 'bind', job: j, stock: unit(j.unit_id) }">
-                      关联已有
+              <template v-for="{ item: s, person, name, label, job, state, tasks } in stock" :key="s.id">
+                <tr :class="{ 'bg-primary-50 dark:bg-primary-950/30': chosen.includes(s.id) }">
+                  <td v-if="eligible.length"><input v-if="canLogin(s)" v-model="selected" type="checkbox" :value="s.id"
+                    :disabled="startingLogin !== undefined" :aria-label="'选择 ' + (s.suggested_name || s.label || s.id)" /></td>
+                  <td>
+                    <button v-if="person" class="font-medium" @click="review = person">{{ name }}</button>
+                    <span v-else class="font-medium">{{ name }}</span>
+                    <small v-if="label && label !== name" class="max-w-72 truncate" :title="label">{{ label }}</small>
+                  </td>
+                  <td>{{ s.shop }}<small><button @click="go('orders', s.order_id)">#{{ s.order_id }} · 第 {{ s.ordinal }} 份</button></small></td>
+                  <td>
+                    <span class="inline-flex items-center gap-1.5 font-medium" :class="statusColor(state)"
+                      :title="s.used_at ? '关联于 ' + dateTime(s.used_at) : undefined">
+                      <span class="h-1.5 w-1.5 rounded-full bg-current"></span>{{ inventoryLabels[state] || names[state] }}
+                    </span>
+                    <small v-if="job && state === 'processing'">{{ names[job.phase || job.status] || names[job.status] }}</small>
+                    <small v-else-if="job?.reason && ['failed', 'verification', 'banned', 'reauth'].includes(state)"
+                      class="max-w-52 truncate" :title="names[job.reason] || job.reason">{{ names[job.reason] || job.reason }}</small>
+                    <small v-else-if="s.phone_verified && !s.account_id">已接码</small>
+                    <small v-if="job?.retry_at">自动重试 {{ dateTime(job.retry_at) }}</small>
+                    <small v-if="chargeJobs.has(s.id) && !s.account_id">
+                      {{ chargeJobs.get(s.id)?.status === 'skipped' ? '未关联账号' : '等待原任务完成' }}
+                    </small>
+                  </td>
+                  <td class="tabular-nums">{{ dateTime(s.delivered_at) }}</td>
+                  <td class="text-right tabular-nums">
+                    <strong>{{ money(s.total_cost ?? s.cost, s.currency) }}</strong>
+                    <small v-if="s.phone_cost">购号 {{ money(s.cost, s.currency) }} ＋ 接码 {{ money(s.phone_cost, s.currency) }}</small>
+                  </td>
+                  <td class="space-x-3 text-right">
+                    <button v-if="canLogin(s)" :disabled="busy || startingLogin !== undefined" @click="loginFromStock(s)">
+                      {{ startingLogin === s.id ? '提交中…' : job?.status === 'failed' ? '重试' : job?.status === 'paused' ? '继续' : '登录' }}
                     </button>
-                  </template>
-                  <button v-if="j.status === 'waiting' && j.account_id" @click="reauth(j)">重新授权</button>
-                  <button v-if="j.status === 'failed'" @click="changeJob('retry', j)">重试失败项</button>
-                  <button v-if="j.status === 'paused'" @click="changeJob('resume', j)">继续</button>
-                  <button
-                    v-if="['waiting', 'login', 'renew', 'verify'].includes(j.status)"
-                    @click="changeJob('pause', j)"
-                  >
-                    暂停
-                  </button>
-                  <button
-                    v-if="!['done', 'skipped', 'checking'].includes(j.status)"
-                    @click="changeJob('skip', j)"
-                  >
-                    跳过
-                  </button>
-                </td>
-              </tr>
+                    <button v-if="s.product === 'phone' && s.state === 'ready'" @click="edit = { action: 'consume', stock: s }">登记消耗</button>
+                    <button v-if="job && !job.unit_id && job.status === 'waiting'" @click="reauth(job)">重新授权</button>
+                    <button v-if="job && !job.unit_id && ['failed', 'paused'].includes(job.status)" @click="changeJob(job.status === 'failed' ? 'retry' : 'resume', job)">{{ job.status === 'failed' ? '重试' : '继续' }}</button>
+                    <button v-if="job && ['login', 'renew', 'verify'].includes(job.status)" @click="changeJob('pause', job)">暂停</button>
+                    <button v-if="books.delivery_units?.[s.id]" @click="viewItem(s.id)">查看交付</button>
+                    <a v-if="job" :href="'/usage?view=activity&job=' + job.id" target="_blank" rel="noopener"
+                      class="text-primary-600 hover:underline dark:text-primary-400">日志</a>
+                    <button :aria-expanded="expanded === s.id" @click="expanded = expanded === s.id ? undefined : s.id">{{ expanded === s.id ? '收起' : '更多' }}</button>
+                  </td>
+                </tr>
+                <tr v-if="expanded === s.id" class="bg-gray-50 dark:bg-dark-800">
+                  <td :colspan="eligible.length ? 7 : 6">
+                    <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+                      <span>库存 #{{ s.id }}</span>
+                      <span v-if="s.used_at">{{ s.product === 'account' ? '关联' : '使用' }}时间 {{ dateTime(s.used_at) }}</span>
+                      <button v-for="id in s.phone_orders" :key="id" @click="go('orders', id)">接码单 #{{ id }}</button>
+                      <button v-if="s.state === 'used' && !s.void_at && (s.account_id || chargeJobs.get(s.id)?.status === 'skipped')"
+                        @click="edit = { action: 'rebind', stock: s }">{{ s.account_id ? '更正归属' : '补记归属' }}</button>
+                      <button v-if="s.product === 'account' && (s.state === 'ready' || job?.status === 'waiting' && job.unit_id)"
+                        @click="edit = { action: 'bind', stock: s, job: s.state === 'reserved' ? job : undefined }">关联已有</button>
+                      <button v-if="canLogin(s)" @click="materialsOpen = true">补充登录资料</button>
+                    </div>
+                    <div v-for="j in tasks" :key="j.id" class="mt-2 flex flex-wrap items-center gap-3 text-xs">
+                      <a class="text-primary-600 hover:underline" :href="'/usage?view=activity&job=' + j.id" target="_blank" rel="noopener">
+                        {{ j.unit_id ? '库存登录' : '重新授权' }} #{{ j.id }}</a>
+                      <span>{{ names[j.phase || ''] || names[j.status] }} · {{ dateTime(j.updated_at) }}</span>
+                      <span v-if="j.reason && j.reason !== 'verified'">{{ j.phase === 'inventory_imported' ? '原登录结果 · ' : '' }}{{ names[j.reason] || j.reason }}</span>
+                      <button v-if="j.status === 'waiting'" @click="changeJob('pause', j)">暂停</button>
+                      <button v-if="!['done', 'skipped', 'checking'].includes(j.status)" @click="changeJob('skip', j)">跳过并释放</button>
+                      <div v-for="h in holds(j.id)" :key="h.id" class="space-x-2">
+                        <span>#{{ h.unit_id }} · {{ names[h.state] }}</span>
+                        <span v-if="h.state === 'uncertain' && unit(h.unit_id)?.state === 'expired'">权益已过期</span>
+                        <template v-if="h.state === 'reserved' || h.state === 'uncertain'">
+                          <button @click="edit = { action: 'spent_phone', job: j, hold: h }">已消耗</button>
+                          <button @click="edit = { action: 'release_phone', job: j, hold: h }">未扣费</button>
+                          <button
+                            @click="edit = { action: 'uncertain_phone', job: j, hold: h }"
+                          >
+                            {{ h.state === 'reserved' ? '待核对' : '补充核对' }}
+                          </button>
+                        </template>
+                        <template v-else-if="h.state === 'used'">
+                          <button v-if="reviewsByHold.get(h.id)?.[0].delivery !== 'received' || !reviewsByHold.get(h.id)?.[0].service_ref"
+                            @click="edit = { action: 'review_phone', job: j, hold: h }">补记交付</button>
+                        </template>
+                        <details v-if="reviewsByHold.get(h.id)?.length" class="mt-1 text-xs text-gray-500">
+                          <summary class="cursor-pointer">{{ phoneDelivery[reviewsByHold.get(h.id)![0].delivery] }} · {{ reviewsByHold.get(h.id)?.length }} 次核对</summary>
+                          <p v-for="r in reviewsByHold.get(h.id)" :key="r.id" class="mt-1">
+                            {{ dateTime(r.occurred_at) }} · {{ names[r.billing] }} · {{ phoneDelivery[r.delivery] }} · {{ phoneReason[r.reason] }}
+                            <span v-if="r.service_ref" class="break-all"> · {{ r.service_ref }}</span>
+                          </p>
+                        </details>
+                      </div>
+                      <button
+                        v-if="j.unit_id && j.status === 'waiting' && !hasHold(j.id) && !unit(j.unit_id)?.phone_verified"
+                        @click="edit = { action: 'hold_phone', job: j }"
+                      >
+                        预留一份
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              </template>
             </tbody>
           </table>
         </div>
+        <details v-if="standalone.length" class="card px-4 py-3 text-xs">
+          <summary class="cursor-pointer">未关联库存的授权记录（{{ standalone.length }}）</summary>
+          <div v-for="j in standalone" :key="j.id" class="mt-3 flex items-center gap-4">
+            <button v-if="owner(j.account_id)" @click="review = owner(j.account_id)">{{ owner(j.account_id)?.name }}</button>
+            <span v-else>{{ j.proposed_name || '#' + j.id }}</span>
+            <span>{{ names[jobIssue(j) || j.status] }}</span>
+            <span v-if="j.reason">{{ names[j.reason] || j.reason }}</span>
+            <span>{{ dateTime(j.updated_at) }}</span>
+            <button v-if="j.status === 'waiting' && j.account_id" @click="reauth(j)">重新授权</button>
+            <button v-if="j.status === 'failed'" @click="changeJob('retry', j)">重试</button>
+            <button v-if="j.status === 'paused'" @click="changeJob('resume', j)">继续</button>
+            <button v-if="['waiting', 'renew', 'verify'].includes(j.status)" @click="changeJob('pause', j)">暂停</button>
+            <button v-if="!['done', 'skipped', 'checking'].includes(j.status)" @click="changeJob('skip', j)">跳过</button>
+            <a class="ml-auto text-primary-600 hover:underline" :href="'/usage?view=activity&job=' + j.id" target="_blank" rel="noopener">日志</a>
+          </div>
+        </details>
       </template>
       <MerchantQuality
         v-else-if="section === 'quality'"
@@ -344,7 +303,6 @@ import {
   type Books,
   type DeletedOrder,
   type Edit,
-  type Hold,
   type Job,
   type Order,
   type Stock,
@@ -352,6 +310,8 @@ import {
 } from '@/api/purchaseBook'
 import { adminAPI } from '@/api/admin'
 import type { Account } from '@/types'
+import { inventoryJobs, inventoryLabels, inventoryStatus } from './inventory'
+import { jobIssue } from '@/utils/accountOverview'
 import { nameMatcher } from '@/utils/nameSearch'
 import { useAppStore } from '@/stores/app'
 import BookAction from './BookAction.vue'
@@ -380,20 +340,13 @@ const search = ref(''),
   month = ref('')
 const busy = ref(false),
   error = ref('')
-const panel = computed(() => props.section === 'stock' && route.query.panel === 'jobs' ? 'jobs' : props.section)
-const stockTabs = computed(() => [
-  { key: 'stock', label: '库存', count: books.value?.stock.length ?? 0 },
-  { key: 'jobs', label: '登录任务', count: books.value?.jobs.length ?? 0 }
-] as const)
-const filters = computed(() => {
-  if (panel.value === 'jobs') return ['login', 'waiting', 'account_deleted', 'uncertain', 'phone_pending', 'failed', 'paused', 'renew', 'checking', 'verify', 'done', 'skipped']
-  if (panel.value === 'stock') return ['ready', 'reserved', 'used', 'pending', 'expired', 'void']
-  return []
-})
+const expanded = ref<number>()
+const jobs = computed(() => books.value ? inventoryJobs(books.value) : { byUnit: new Map<number, Job[]>(), standalone: [] as Job[] })
 const filterOrder = computed(() => Number(route.query.order) || 0)
 const merchant = computed(() => Number(route.query.merchant) || 0)
 const match = computed(() => nameMatcher(search.value))
-const owner = (id: number | null) => books.value?.accounts.find((a) => a.id === id)
+const owners = computed(() => new Map(books.value?.accounts.map(a => [a.id, a])))
+const owner = (id: number | null) => id ? owners.value.get(id) : undefined
 const unitById = computed(() => new Map(books.value?.stock.map(s => [s.id, s])))
 const unit = (id: number) => unitById.value.get(id)
 function byId<T>(rows: T[], key: (row: T) => number) {
@@ -410,7 +363,6 @@ const chargeJobs = computed(() => {
   const jobsById = new Map(books.value?.jobs.map(j => [j.id, j]))
   return new Map(books.value?.holds.filter(h => h.state === 'used').map(h => [h.unit_id, jobsById.get(h.job_id)]))
 })
-const pendingDelivery = (h: Hold) => h.state === 'used' && reviewsByHold.value.get(h.id)?.[0].delivery !== 'received'
 const holdsByJob = computed(() => byId(books.value?.holds ?? [], (h) => h.job_id))
 const paymentByOrder = computed(() => new Map(books.value?.cash.map(c => [c.order_id, c])))
 const orderById = computed(() => new Map(books.value?.orders.map(o => [o.id, o])))
@@ -438,64 +390,47 @@ const spendCards = computed(() => {
     { label: '接码消费', count: '接码 ' + all.phones + ' 份', totals: all.phoneTotals }
   ]
 })
-const stock = computed(
-  () =>
-    books.value?.stock.filter(
-      (s) =>
-        linked(s.order_id) &&
-        (!status.value || s.state === status.value) &&
-        (!kind.value || kind.value === s.product) &&
-        match.value(
-          s.shop,
-          s.label,
-          s.suggested_name || '',
-          orderById.value.get(s.order_id)?.merchant_order || '',
-          owner(s.account_id)?.name || '',
-          owner(s.account_id)?.email || '',
-          String(s.order_id)
-        )
-    ) || []
-)
-const jobs = computed(
-  () =>
-    books.value?.jobs.filter(
-      (j) =>
-        (!status.value ||
-          j.status === status.value || j.reason === status.value ||
-          (status.value === 'phone_pending' && holds(j.id).some(pendingDelivery)) ||
-          (status.value === 'uncertain' && holds(j.id).some((h) => h.state === 'uncertain'))) &&
-        match.value(
-          j.proposed_name,
-          unit(j.unit_id)?.shop || '',
-          owner(j.account_id)?.email || '',
-          owner(j.account_id)?.name || '',
-          unit(j.unit_id)?.label || '',
-          String(j.id),
-          ...holds(j.id).flatMap((h) => [String(h.unit_id), reviewsByHold.value.get(h.id)?.[0].service_ref || ''])
-        )
-    ) || []
-)
-const awaitingLogin = computed(() => eligible.value.length)
-const deletedByUnit = computed(() => new Set(books.value?.jobs.filter(j => j.reason === 'account_deleted' && j.unit_id).map(j => j.unit_id)))
-function stockState(s: Stock) {
-  if (s.state === 'pending') return '待交付'
-  if (deletedByUnit.value.has(s.id) || owner(s.account_id)?.upstream_at) return '已删除'
-  if (s.product === 'account') {
-    if (s.state === 'ready') return '待登录'
-    if (s.state === 'reserved') {
-      const job = books.value?.jobs.find(j => j.unit_id === s.id && !['done', 'skipped'].includes(j.status))
-      if (job) return job.status === 'checking' ? names[job.phase || 'login_start'] || '登录中' : names[job.status]
-    }
-    if (s.state === 'used' && s.account_id) return '已关联'
-  }
-  return names[s.state]
-}
-const empty = computed(() => {
-  if (panel.value === 'orders') return !orders.value.length
-  if (panel.value === 'stock') return !stock.value.length
-  if (panel.value === 'jobs') return !jobs.value.length
-  return false
+const showProducts = computed(() => new Set(books.value?.stock.map(s => s.product)).size > 1)
+const matchingStock = computed(() => (books.value?.stock ?? []).filter(s =>
+  linked(s.order_id) && (!kind.value || kind.value === s.product)
+).map(item => {
+  const person = owner(item.account_id)
+  const tasks = jobs.value.byUnit.get(item.id) ?? []
+  const job = tasks[0]
+  const state = inventoryStatus(item, job, !!person?.upstream_at)
+  const name = person?.name || item.suggested_name || job?.proposed_name ||
+    (item.product === 'account' ? '账号' : '接码') + ' #' + item.id
+  const label = person?.email || item.label
+  return { item, person, name, label, tasks, job, state }
+}).filter(({ item, person, job }) => match.value(
+  item.shop, item.label, item.suggested_name || '', orderById.value.get(item.order_id)?.merchant_order || '',
+  person?.name || '', person?.email || '', job?.proposed_name || '', String(item.order_id)
+)))
+const standalone = computed(() => filterOrder.value || merchant.value || kind.value || status.value ? [] :
+  jobs.value.standalone.filter(j => match.value(j.proposed_name, owner(j.account_id)?.name || '', owner(j.account_id)?.email || '', String(j.id))))
+const filters = computed(() => {
+  const counts = new Map<string, number>()
+  for (const { state } of matchingStock.value) counts.set(state, (counts.get(state) ?? 0) + 1)
+  return [{ key: '', label: '全部', count: matchingStock.value.length },
+    ...Object.entries(inventoryLabels).filter(([key]) => counts.has(key))
+      .map(([key, label]) => ({ key, label, count: counts.get(key)! }))]
 })
+watch(filters, list => {
+  if (status.value && !list.some(f => f.key === status.value)) status.value = ''
+})
+const stock = computed(() => matchingStock.value.filter(row => !status.value || row.state === status.value))
+const stockHeading = computed(() => {
+  const products = new Set(stock.value.map(row => row.item.product))
+  return products.size > 1 ? '账号 / 接码' : products.has('phone') ? '接码' : '账号'
+})
+function statusColor(state: string) {
+  if (['banned', 'failed'].includes(state)) return 'text-rose-600 dark:text-rose-400'
+  if (['verification', 'reauth', 'paused'].includes(state)) return 'text-amber-700 dark:text-amber-400'
+  if (['linked', 'ready'].includes(state)) return 'text-emerald-700 dark:text-emerald-400'
+  return state === 'processing' ? 'text-primary-600' : 'text-gray-500'
+}
+const empty = computed(() => props.section === 'orders' ? !orders.value.length :
+  props.section === 'stock' && !stock.value.length && !standalone.value.length)
 const registering = ref(false)
 const delivery = ref<{ id: number; content: string }>()
 const { copyToClipboard } = useClipboard()
@@ -559,8 +494,6 @@ async function changePurchase(action: 'delete_purchase' | 'restore_purchase' | '
   }
 }
 
-const waitingByUnit = computed(() => new Map(books.value?.jobs
-  .filter(job => job.unit_id && ['waiting', 'paused', 'failed'].includes(job.status)).map(job => [job.unit_id, job])))
 const materialsOpen = ref(false), materialsContent = ref(''), savingMaterials = ref(false)
 function closeMaterials() {
   if (savingMaterials.value) return
@@ -583,19 +516,22 @@ async function saveMaterials() {
 }
 const selected = ref<number[]>([])
 const startingLogin = ref<number>()
-const canLogin = (s: Stock) => s.product === 'account' &&
-  (s.state === 'ready' || (s.state === 'reserved' && waitingByUnit.value.has(s.id)))
-const eligible = computed(() => stock.value.filter(canLogin))
+const canLogin = (s: Stock) => {
+  if (s.product !== 'account' || s.account_id) return false
+  const job = jobs.value.byUnit.get(s.id)?.[0]
+  return s.state === 'ready' || (s.state === 'reserved' && !!job && jobIssue(job) !== 'banned' &&
+    ['waiting', 'paused', 'failed'].includes(job.status))
+}
+const eligible = computed(() => stock.value.map(row => row.item).filter(canLogin))
+const missingMaterials = computed(() => eligible.value.some(s => !books.value?.delivery_units?.[s.id]))
 const chosen = computed(() => eligible.value.filter(s => selected.value.includes(s.id)).map(s => s.id))
-const pendingJobs = computed(() => jobs.value.filter(j => ['waiting', 'paused'].includes(j.status) && j.unit_id).sort((a, b) => a.id - b.id))
-const batchFor = (j: Job) => j.batch_id ? pendingJobs.value.filter(item => item.batch_id === j.batch_id) : [j]
-watch([search, status, kind, panel, filterOrder, merchant], () => { selected.value = [] })
+watch([search, status, kind, () => props.section, filterOrder, merchant], () => {
+  selected.value = []
+  expanded.value = undefined
+})
+watch(showProducts, visible => { if (props.section === 'stock' && !visible) kind.value = '' })
 function selectVisible(on: boolean) {
   selected.value = on ? eligible.value.map(s => s.id) : []
-}
-async function openQueue(list: Job[]) {
-  const units = list.flatMap(j => unit(j.unit_id) ?? [])
-  await beginLogins(units)
 }
 function loginFromStock(item: Stock) {
   return beginLogins([item])
@@ -617,7 +553,7 @@ async function beginLogins(items: Stock[]) {
     await bookAPI.save('login', { unit_ids: items.map(s => s.id) })
     selected.value = []
     app.showSuccess('已加入后台登录队列')
-    switchPanel('jobs')
+    status.value = ''
     await load()
   } catch (e) {
     app.showError((e as Error).message || '无法启动登录')
@@ -628,10 +564,6 @@ async function beginLogins(items: Stock[]) {
 }
 function go(view: string, order?: number, merchantId?: number) {
   void router.replace({ query: { view, order, merchant: merchantId } })
-}
-function switchPanel(next: 'stock' | 'jobs') {
-  status.value = search.value = kind.value = ''
-  void router.replace({ query: { view: 'stock', panel: next === 'jobs' ? 'jobs' : undefined } })
 }
 async function load() {
   busy.value = true
@@ -645,24 +577,13 @@ async function load() {
   }
 }
 async function saved() {
-  const action = edit.value?.action
   edit.value = undefined
   app.showSuccess('已保存')
-  if (action === 'reserve') {
-    await load()
-    switchPanel('jobs')
-    return
-  }
-  if (action === 'deliver') status.value = ''
   await load()
 }
 async function changeJob(action: string, j: Job) {
   try {
-    if (j.unit_id && ['resume', 'retry'].includes(action)) {
-      await bookAPI.save('login', { unit_ids: [j.unit_id] })
-    } else {
-      await bookAPI.save(action, { job_id: j.id })
-    }
+    await bookAPI.save(action, { job_id: j.id })
     await load()
   } catch (e) {
     app.showError((e as Error).message)
@@ -680,7 +601,7 @@ async function reauth(j: Job) {
 onMounted(load)
 useIntervalFn(() => {
   if (
-    (panel.value === 'jobs' || panel.value === 'stock' && books.value?.jobs.some(j => j.unit_id && ['login', 'checking'].includes(j.status))) &&
+    props.section === 'stock' && books.value?.jobs.some(j => ['login', 'checking', 'renew', 'verify'].includes(j.status)) &&
     !busy.value &&
     !document.hidden &&
     !edit.value &&

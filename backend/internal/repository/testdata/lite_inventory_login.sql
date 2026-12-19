@@ -41,7 +41,7 @@ BEGIN
  EXCEPTION WHEN raise_exception THEN NULL; END;
  ASSERT (SELECT count(*)=count_before FROM accounts);
  aid:=lite_complete_inventory_login(j,1,gen_random_uuid()::text,creds);
- ASSERT (SELECT name='Demo-1' AND NOT schedulable AND credentials=creds FROM accounts WHERE id=aid);
+ ASSERT (SELECT name='Demo-1' AND schedulable AND credentials=creds FROM accounts WHERE id=aid);
  ASSERT EXISTS(SELECT FROM account_groups WHERE account_id=aid);
  ASSERT (SELECT account_id=aid AND state='used' AND order_id=oid FROM lite_stock WHERE id=u[1]);
  ASSERT (SELECT account_id=aid AND status='done' AND phase='login_complete' FROM lite_authorizations WHERE id=j);
@@ -58,6 +58,12 @@ BEGIN
    RAISE EXCEPTION USING ERRCODE='XX000',MESSAGE='reassigned another inventory source';
  EXCEPTION WHEN raise_exception THEN NULL; END;
  ASSERT (SELECT account_id=aid AND state='used' FROM lite_stock WHERE id=u[1]);
+ -- An existing account with scheduling paused must stay paused.
+ creds:=creds||'{"email":"login-2@example.invalid","chatgpt_account_id":"paused-upstream"}'::jsonb;
+ INSERT INTO accounts(name,platform,type,credentials,status,schedulable)
+   VALUES('Paused','openai','oauth',creds,'active',false) RETURNING id INTO aid;
+ ASSERT lite_complete_inventory_login(j,1,gen_random_uuid()::text,creds)=aid;
+ ASSERT (SELECT NOT schedulable FROM accounts WHERE id=aid);
  ASSERT (SELECT paid=1001 FROM lite_order_summary WHERE id=oid);
  RAISE NOTICE 'Login queue, material matching, pause, identity, atomic account binding and cost preservation passed';
 END;

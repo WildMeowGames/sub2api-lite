@@ -52,7 +52,6 @@ export interface Stock {
   phone_cost?: number
   total_cost?: number
   phone_orders?: number[] | null
-  replacement_for: number | null
 }
 export interface Cash {
   payment_fee?: number | null
@@ -111,7 +110,7 @@ export interface Owner {
   status: string
   removed_at: string
   upstream_at: string
-  deletion?: import('./admin/accountAudio').DeletionSnapshot | null
+  deletion?: import('./admin/accountAudio').AccessSnapshot | null
   ever_degraded: boolean
   created_at: string
 }
@@ -179,13 +178,15 @@ export const names: Record<string, string> = {
   login_credentials_missing: '缺少登录资料，请补充邮箱----密码----2FA', login_runtime: '登录执行器未就绪',
   password_rejected: '密码不正确', totp_rejected: '2FA 验证失败', totp_missing: '缺少 2FA 密钥', invalid_totp: '2FA 密钥格式有误',
   phone_verification_required: '需要短信验证', email_verification_required: '需要邮箱验证码',
-  security_check: '需要真人验证', workspace_required: '需要选择工作区', account_deactivated: '账号已停用',
+  security_check: '需要真人验证', workspace_required: '需要选择工作区', account_deactivated: '上游已停用',
   region_unsupported: '登录出口所在地区不受支持，请检查全局代理',
   proxy_unreachable: '无法连接全局 HTTP 代理，请检查主机和端口', login_forbidden: '授权站点拒绝访问（403）',
   login_rejected: '登录被拒绝', callback_invalid: '登录回调无效', login_exchange_failed: '授权保存失败',
   login_page_changed: '登录页面有变化',
-  account_deleted: '已删除',
+  account_deleted: '上游已删除',
+  banned: '已封禁', verification: '需二验',
   '401': '认证失败（401）',
+  inventory_imported: '已手动关联',
   done: '已完成',
   skipped: '已跳过',
   paused: '已暂停',
@@ -201,15 +202,14 @@ export const names: Record<string, string> = {
   purge_purchase: '彻底删除采购',
   purchase_deleted: '原采购已删除',
   deliver: '确认交付',
-  reserve: '创建登录任务',
+  reserve: '预留账号',
   bind: '关联本人账号',
   rebind: '更正归属',
   unbind: '解除错误归属',
   correct: '更正实付金额',
   consume: '登记实际消耗',
-  replace: '登记免费补发',
   cancel: '取消本地订单',
-  upstream_removed: '上游已删除',
+  upstream_removed: '已封禁',
   pause: '暂停',
   skip: '跳过并释放',
   resume: '继续',

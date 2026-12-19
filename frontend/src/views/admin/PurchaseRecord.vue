@@ -28,9 +28,9 @@
         </p>
       </div>
       <label>实付总额（{{ currency }}）
-        <input v-model.trim="amount" required class="input" inputmode="decimal" placeholder="按账单填写，含手续费" />
+        <input v-model.trim="amount" required class="input" inputmode="decimal" placeholder="含手续费，免费填 0" />
       </label>
-      <div v-if="total && quantity > 0" class="flex justify-between text-xs text-gray-500" aria-live="polite">
+      <div v-if="total != null && quantity > 0" class="flex justify-between text-xs text-gray-500" aria-live="polite">
         <span>共 {{ quantity }} 份 · 实付 {{ money(total, currency) }}</span>
         <span>平均每份 {{ money(Math.round(total / quantity), currency) }}</span>
       </div>
@@ -71,7 +71,7 @@ const items = computed(() => parsed.value.items)
 const invalidLines = computed(() => parsed.value.invalidLines)
 const quantity = computed(() => items.value.length)
 const total = computed(() => {
-  try { return minor(amount.value) } catch { return 0 }
+  try { return minor(amount.value) } catch { return null }
 })
 const problem = ref('')
 const saving = ref(false)
@@ -87,7 +87,6 @@ async function save() {
   problem.value = ''
   try {
     const paid = minor(amount.value)
-    if (paid <= 0) throw new Error('实付总额必须大于零')
     if (!quantity.value) throw new Error('未识别到有效交付内容。' + formatHint.value)
     if (quantity.value > 10000)
       throw new Error('每批请登记 1 至 10000 份')

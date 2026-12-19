@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-const UpstreamDeletedMessage = "上游账号已删除"
+const UpstreamDeletedMessage = "上游账号已封禁"
 
 const (
 	AudioModel    = "gpt-6.3-astra"
@@ -36,6 +36,7 @@ type AudioResult struct {
 
 type AccountOverview struct {
 	five, seven   *UsageProgress
+	Verification  json.RawMessage `json:"verification,omitempty"`
 	Deletion      json.RawMessage `json:"deletion,omitempty"`
 	Category      string          `json:"category"`
 	FiveFull      bool            `json:"five_full"`
@@ -52,7 +53,7 @@ type AccountOverview struct {
 
 func IsOverviewCategory(status string) bool {
 	switch status {
-	case "available", "paused", "restricted", "abnormal", "deleted", "unconfirmed", "exhausted_5h", "exhausted_7d":
+	case "available", "paused", "restricted", "abnormal", "verification", "deleted", "unconfirmed", "exhausted_5h", "exhausted_7d":
 		return true
 	}
 	return false

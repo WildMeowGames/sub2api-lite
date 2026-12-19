@@ -8,7 +8,8 @@ import (
 
 func (r *personalRepository) AccountReview(ctx context.Context, id, event int64) (json.RawMessage, error) {
 	var result json.RawMessage
-	err := r.db.QueryRowContext(ctx, "SELECT lite_account_review($1,$2)||jsonb_build_object('sources',lite_sources($1),'deletion',(SELECT snapshot FROM lite_upstream_deletions WHERE account_id=$1))", id, event).Scan(&result)
+	err := r.db.QueryRowContext(ctx, `SELECT lite_account_review($1,$2)||jsonb_build_object(
+  'sources',lite_sources($1),'access',(SELECT snapshot FROM lite_current_access WHERE account_id=$1))`, id, event).Scan(&result)
 	return result, err
 }
 

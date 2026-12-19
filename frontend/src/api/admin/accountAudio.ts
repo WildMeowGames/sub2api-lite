@@ -17,7 +17,8 @@ export interface AudioCheck {
   automatic: boolean
 }
 
-export interface DeletionSnapshot {
+export interface AccessSnapshot {
+  reason?: 'account_deleted' | 'account_deactivated' | 'email_verification_required' | 'phone_verification_required'
   confirmed_at: string
   source: 'login' | 'renew'
   five_used?: number
@@ -29,8 +30,9 @@ export interface DeletionSnapshot {
 }
 
 export interface AccountOverview {
-  category: 'available' | 'paused' | 'exhausted_5h' | 'exhausted_7d' | 'restricted' | 'abnormal' | 'deleted' | 'unconfirmed'
-  deletion?: DeletionSnapshot
+  category: 'available' | 'paused' | 'exhausted_5h' | 'exhausted_7d' | 'restricted' | 'abnormal' | 'verification' | 'deleted' | 'unconfirmed'
+  deletion?: AccessSnapshot
+  verification?: AccessSnapshot
   five_full: boolean
   seven_full: boolean
   schedulable: boolean
@@ -43,12 +45,20 @@ export interface AccountOverview {
   disable_reason?: 'manual' | 'degraded'
 }
 
-export interface DeletedInventory {
+export interface AccessInventory {
   id: number
   order_id: number
+  job_id: number
   name: string
   email: string
-  confirmed_at: string
+  category: 'deleted' | 'verification'
+  snapshot: AccessSnapshot
+  shop: string
+  paid_at: string | null
+  cost: number
+  phone_cost: number
+  total_cost: number
+  currency: string
 }
 
 export type OverviewRows = Record<number, AccountOverview>
@@ -67,9 +77,9 @@ export const accountAudio = {
   async save(enabled: boolean, interval_minutes: number) {
     return (await apiClient.put<AudioSettings>(base + '/audio-settings', { enabled, interval_minutes })).data
   },
-  async overviewWithDeletedStock(filters: { search?: string }) {
-    return (await apiClient.get<{ rows: OverviewRows; deleted_stock: DeletedInventory[] }>(base + '/overview', {
-      params: { ...filters, include_deleted_stock: 1 }
+  async overviewWithAccessStock(filters: { search?: string }) {
+    return (await apiClient.get<{ rows: OverviewRows; access_stock: AccessInventory[] }>(base + '/overview', {
+      params: { ...filters, include_access_stock: 1 }
     })).data
   },
   async overview(filters: { search?: string }) {

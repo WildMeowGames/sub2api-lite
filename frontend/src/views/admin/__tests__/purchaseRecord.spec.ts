@@ -18,7 +18,7 @@ describe('购后登记', () => {
     const open = vi.spyOn(window, 'open')
     const w = mount(PurchaseRecord, { props: { offer, product: 'openai-phone-verification' } })
     await w.get('textarea').setValue(' first \r\n\r\nsecond\n')
-    await w.get('input[placeholder*="按账单"]').setValue('12.93')
+    await w.get('input[inputmode=decimal]').setValue('12.93')
     expect(w.find('details').exists()).toBe(false)
     await w.get('form').trigger('submit')
     await flushPromises()
@@ -31,6 +31,21 @@ describe('购后登记', () => {
     for (const field of ['merchant_order', 'transaction_no', 'method', 'at', 'operator_name', 'payment_fee', 'project', 'payer']) {
       expect(save.mock.calls[0][1]).not.toHaveProperty(field)
     }
+  })
+  it('明确填零时显示零元并可入库，空白与负数均不提交', async () => {
+    const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(12)
+    const w = mount(PurchaseRecord, { props: { offer } })
+    await w.get('textarea').setValue('a----b----c')
+    for (const value of ['', '-1']) {
+      await w.get('input[inputmode=decimal]').setValue(value)
+      await w.get('form').trigger('submit')
+      expect(save).not.toHaveBeenCalled()
+    }
+    await w.get('input[inputmode=decimal]').setValue('0')
+    expect(w.text()).toContain('实付 ¥0.00')
+    expect(w.text()).toContain('平均每份 ¥0.00')
+    await w.get('form').trigger('submit')
+    expect(save).toHaveBeenCalledWith('record_purchase', expect.objectContaining({ amount: 0, quantity: 1 }), expect.any(String))
   })
   it('更正历史实付只提交原金额和新金额，不显示虚构的入库进度', async () => {
     const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(5)
@@ -52,7 +67,7 @@ describe('购后登记', () => {
     await w.get('textarea').setValue('a----b----c\na----b----c')
     await w.get('form').trigger('submit')
     expect(save).not.toHaveBeenCalled()
-    await w.get('input[placeholder*="按账单"]').setValue('1')
+    await w.get('input[inputmode=decimal]').setValue('1')
     await w.get('form').trigger('submit')
     expect(w.text()).toContain('内容重复')
     expect(save).not.toHaveBeenCalled()

@@ -54,15 +54,13 @@ BEGIN
    PERFORM lite_run_command(gen_random_uuid(),'deliver',m||'{"expected_delivered":4}','inventory');
    RAISE EXCEPTION USING ERRCODE='XX000',MESSAGE='stale receipt in manual form';
  EXCEPTION WHEN raise_exception THEN NULL; END;
- PERFORM lite_run_command(gen_random_uuid(),'replace',jsonb_build_object('order_id',o,'target',
-    (SELECT min(id) FROM lite_stock WHERE order_id=o AND state='ready')),'inventory');
  receipt:=receipt||jsonb_build_object('previous',rid,'delivered',6);
  PERFORM lite_run_command(gen_random_uuid(),'receipt',receipt,'purchase');
  IF (SELECT delivered FROM lite_order_summary WHERE id=o)<>6
     OR (SELECT count(*) FROM lite_stock WHERE order_id=o AND state='ready')<>6
     OR (SELECT sum(added) FROM lite_delivery_checks WHERE order_id=o)<>5
     OR (SELECT count(*) FROM lite_activity WHERE order_id=o AND step='delivery_check' AND info->>'after'='applied')<>3
-    THEN RAISE EXCEPTION 'replacement counted as original or missing audit'; END IF;
+    THEN RAISE EXCEPTION 'incorrect delivery count or missing audit'; END IF;
 
  -- Saving a paid page by itself never authorizes delivery. A later edit
  -- invalidates an earlier confirmation. An old dialog cannot reinstate it.
@@ -110,7 +108,7 @@ BEGIN
  EXCEPTION WHEN raise_exception THEN NULL; END;
  PERFORM lite_run_command(gen_random_uuid(),'receipt',receipt,'purchase');
  IF (SELECT delivered FROM lite_order_summary WHERE id=o)<>2 THEN RAISE EXCEPTION 'receipt after payment'; END IF;
- RAISE NOTICE 'confirmed 2 -> 4 -> 6, payment first/last, approvals, withdrawal, replay, manual units, replacement, stale forms, cancellation and refund passed';
+ RAISE NOTICE 'confirmed 2 -> 4 -> 6, payment first/last, approvals, withdrawal, replay, manual units, stale forms, cancellation and refund passed';
 END;
 $$;
 ROLLBACK;

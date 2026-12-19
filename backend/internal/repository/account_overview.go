@@ -118,22 +118,30 @@ func (r *accountRepository) overviewRows(ctx context.Context, q *dbent.AccountQu
 	if len(data) == 0 {
 		return data, nil
 	}
-	deleted, err := r.sql.QueryContext(ctx, `SELECT account_id,snapshot FROM lite_upstream_deletions`)
+	issues, err := r.sql.QueryContext(ctx, `SELECT account_id,category,snapshot
+ FROM lite_current_access WHERE account_id IS NOT NULL`)
 	if err != nil {
 		return nil, err
 	}
-	defer deleted.Close()
-	for deleted.Next() {
+	defer issues.Close()
+	for issues.Next() {
 		var id int64
+		var category string
 		var snapshot []byte
-		if err := deleted.Scan(&id, &snapshot); err != nil {
+		if err := issues.Scan(&id, &category, &snapshot); err != nil {
 			return nil, err
 		}
 		if _, ok := data[id]; ok {
-			data[id] = service.AccountOverview{Category: "deleted", Deletion: json.RawMessage(snapshot)}
+			entry := service.AccountOverview{Category: category, Schedulable: data[id].Schedulable}
+			if category == "verification" {
+				entry.Verification = json.RawMessage(snapshot)
+			} else {
+				entry.Deletion = json.RawMessage(snapshot)
+			}
+			data[id] = entry
 		}
 	}
-	return data, deleted.Err()
+	return data, issues.Err()
 }
 
 func (r *accountRepository) AccountOverview(ctx context.Context, kind, search, privacy string) (map[int64]service.AccountOverview, error) {
@@ -184,19 +192,21 @@ func (r *accountRepository) addAudioInfo(ctx context.Context, data map[int64]ser
 	return data, rows.Err()
 }
 
-// A deletion at first sign-in has no gateway account to return from the list.
-// Keep these read-only entries outside account IDs and all bulk operations.
-func (r *accountRepository) DeletedInventory(ctx context.Context) (json.RawMessage, error) {
+// First sign-in can require verification or report a ban before an account
+// exists. These inventory records have no account IDs or gateway actions.
+func (r *accountRepository) AccessInventory(ctx context.Context) (json.RawMessage, error) {
 	db, err := r.audioDatabase()
 	if err != nil {
 		return nil, err
 	}
 	var result json.RawMessage
 	err = db.QueryRowContext(ctx, `SELECT coalesce(jsonb_agg(jsonb_build_object(
-	  'id',u.id,'order_id',u.order_id,'name',j.proposed_name,'email',u.label,
-	  'confirmed_at',j.updated_at) ORDER BY j.updated_at DESC),'[]')
-	  FROM lite_authorizations j JOIN lite_units u ON u.id=j.unit_id JOIN lite_orders o ON o.id=u.order_id
-	  WHERE j.reason='account_deleted' AND j.status='skipped' AND j.account_id IS NULL
-	    AND u.account_id IS NULL AND u.void_at IS NOT NULL AND o.product='account' `).Scan(&result)
+	  'id',u.id,'order_id',u.order_id,'job_id',j.job_id,'name',j.proposed_name,'email',u.label,
+	  'category',j.category,'snapshot',j.snapshot,'shop',u.shop,'paid_at',u.paid_at,
+	  'cost',u.cost,'phone_cost',u.phone_cost,'total_cost',u.total_cost,'currency',u.currency)
+	  ORDER BY (j.snapshot->>'confirmed_at')::timestamptz DESC,j.job_id DESC),'[]')
+	  FROM lite_current_access j JOIN lite_priced_stock u ON u.id=j.unit_id
+	  WHERE j.account_id IS NULL AND u.account_id IS NULL AND u.product='account'
+	    AND (u.state='reserved' OR (j.category='deleted' AND u.void_at IS NOT NULL))`).Scan(&result)
 	return result, err
 }

@@ -35,13 +35,23 @@ func TestPurchaseManual(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, p["fingerprints"], retry["fingerprints"])
 	require.NotEqual(t, p["sealed"], retry["sealed"])
-	for k, v := range map[string]any{"quantity": 3, "amount": 0, "items": []string{line, " " + line + " "}, "url": "https://invalid.invalid"} {
+	for k, v := range map[string]any{"quantity": 3, "amount": -1, "items": []string{line, " " + line + " "}, "url": "https://invalid.invalid"} {
 		prev := data[k]
 		data[k] = v
 		_, err = h.preparePurchase(data)
 		require.Error(t, err, k)
 		data[k] = prev
 	}
+	delete(data, "amount")
+	_, err = h.preparePurchase(data)
+	require.ErrorContains(t, err, "总额")
+	data["amount"] = nil
+	_, err = h.preparePurchase(data)
+	require.ErrorContains(t, err, "总额")
+	data["amount"] = 0
+	free, err := h.preparePurchase(data)
+	require.NoError(t, err)
+	require.Equal(t, int64(0), free["amount"])
 	for _, kind := range []string{"account", "phone"} {
 		_, err = h.preparePurchase(map[string]any{"shop": "测试", "product": kind, "quantity": 3, "amount": 100})
 		require.ErrorContains(t, err, "交付")

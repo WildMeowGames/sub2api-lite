@@ -14,7 +14,7 @@
           <span class="truncate">{{ a.email }}</span>
           <button class="shrink-0 text-primary-600" @click="review = a">来源与记录</button>
         </div>
-        <DeletionSnapshot v-if="a.deletion" :snapshot="a.deletion" />
+        <AccessSnapshot v-if="a.deletion" :snapshot="a.deletion" />
       </article>
     </div>
   </BaseDialog>
@@ -26,7 +26,7 @@ import { bookAPI, dateTime, type Owner } from '@/api/purchaseBook'
 import { nameMatcher } from '@/utils/nameSearch'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import AccountReview from './AccountReview.vue'
-import DeletionSnapshot from './DeletionSnapshot.vue'
+import AccessSnapshot from './AccessSnapshot.vue'
 
 defineEmits<{ close: [] }>()
 const list = ref<Owner[]>()

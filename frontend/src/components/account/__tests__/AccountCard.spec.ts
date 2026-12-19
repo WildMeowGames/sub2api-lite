@@ -19,7 +19,7 @@ function mountCard() {
 }
 
 describe('personal account card', () => {
-  it('保留删除时最后读数，过了重置时间也不清零，不显示操作开关', async () => {
+  it('保留封禁时最后读数，过了重置时间也不清零，不显示操作开关', async () => {
     const card = mountCard()
     const confirmed = '2026-01-10T01:02:03Z'
     await card.setProps({ overview: {
@@ -28,12 +28,31 @@ describe('personal account card', () => {
     }, now: Date.parse('2026-02-01T12:00:00Z') })
     for (const compact of [true, false]) {
       await card.setProps({ compact })
-      expect(card.text()).toContain('已删除')
-      const snap = card.get('[data-testid="deletion-snapshot"]')
+      expect(card.text()).toContain('已封禁')
+      const snap = card.get('[data-testid="access-snapshot"]')
       expect(snap.text()).toContain(confirmed)
       expect(snap.text()).toContain('5h 已用0%')
       expect(snap.text()).toContain('7d 已用93%')
       expect(card.find('[role=switch], [data-testid=query-usage], .quota-recovery').exists()).toBe(false)
+    }
+  })
+
+  it('需二验保留首次验证类型、时间和最后额度，缺失值不会显示为零', async () => {
+    const card = mountCard()
+    const at = '2026-12-18T12:34:56Z'
+    await card.setProps({ overview: {
+      category: 'verification', testable: false, refreshable: false, schedulable: false, five_full: false, seven_full: false,
+      verification: { confirmed_at: at, source: 'renew', reason: 'email_verification_required', five_used: 11 }
+    } })
+    for (const compact of [true, false]) {
+      await card.setProps({ compact })
+      expect(card.text()).toContain('需二验')
+      expect(card.text()).toContain('邮箱验证')
+      expect(card.text()).toContain(at)
+      expect(card.text()).toContain('5h 已用11%')
+      expect(card.text()).toContain('7d 已用暂无数据')
+      expect(card.find('[data-testid=query-usage]').exists()).toBe(false)
+      expect(card.get('[role=switch]').attributes('aria-checked')).toBe('false')
     }
   })
 

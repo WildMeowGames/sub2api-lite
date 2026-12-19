@@ -17,7 +17,7 @@
       <p v-if="error" role="alert" class="text-rose-600">回看读取失败，请重试。</p>
       <p v-else-if="busy" class="text-gray-500">读取记录中…</p>
       <template v-else-if="data">
-        <DeletionSnapshot v-if="data.deletion" :snapshot="data.deletion" />
+        <AccessSnapshot v-if="data.access" :snapshot="data.access" />
         <div class="space-y-1 text-xs">
           <div v-if="!data.sources?.length" class="text-gray-500">未关联采购来源 · 成本未记录</div>
           <div v-for="s in data.sources" :key="s.id" class="flex flex-wrap items-center gap-3">
@@ -179,7 +179,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch, onUnmounted } from 'vue'
-import DeletionSnapshot from './DeletionSnapshot.vue'
+import AccessSnapshot from './AccessSnapshot.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { apiClient } from '@/api/client'
 import { money, names, dateTime, type Stock } from '@/api/purchaseBook'
@@ -217,7 +217,7 @@ type Sample = {
   seven_reset: string
 }
 interface Review {
-  deletion?: import('@/api/admin/accountAudio').DeletionSnapshot
+  access?: import('@/api/admin/accountAudio').AccessSnapshot
   sources: (Stock & { merchant_order: string })[]
   id: number | null
   prior: string | null
@@ -298,7 +298,7 @@ const labels: Record<string, string> = {
   bind: '关联来源',
   consume: '接码消耗',
   reauth: '重新授权',
-  upstream_removed: '上游确认删除',
+  upstream_removed: '已封禁',
   audio_unsupported: '拒绝音频输入'
 }
 const label = (v: string) => labels[v] || names[v] || v

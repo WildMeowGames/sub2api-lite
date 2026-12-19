@@ -53,7 +53,7 @@ func (h *WorkspaceHandler) preparePurchase(data map[string]any) (map[string]any,
 		Currency string   `json:"currency"`
 		Unit     *int64   `json:"unit_price"`
 		Quantity int      `json:"quantity"`
-		Amount   int64    `json:"amount"`
+		Amount   *int64   `json:"amount"`
 		Items    []string `json:"items"`
 	}
 	raw, err := json.Marshal(data)
@@ -89,7 +89,7 @@ func (h *WorkspaceHandler) preparePurchase(data map[string]any) (map[string]any,
 	if p.Currency == "" {
 		p.Currency = "CNY"
 	}
-	if p.Amount <= 0 || p.Amount > 999999999999 || p.Unit != nil && (*p.Unit < 0 || *p.Unit > 999999999999) {
+	if p.Amount == nil || *p.Amount < 0 || *p.Amount > 999999999999 || p.Unit != nil && (*p.Unit < 0 || *p.Unit > 999999999999) {
 		return nil, errors.New("请填写实际支付的整单总额")
 	}
 	if len(p.Items) == 0 {
@@ -99,7 +99,7 @@ func (h *WorkspaceHandler) preparePurchase(data map[string]any) (map[string]any,
 		return nil, errors.New("请核对交付内容和份数")
 	}
 	out := map[string]any{"shop": p.Shop, "source_id": p.Source, "product": p.Product, "title": p.Title, "url": p.URL,
-		"platform": platform, "unit_price": p.Unit, "quantity": p.Quantity, "amount": p.Amount, "currency": p.Currency}
+		"platform": platform, "unit_price": p.Unit, "quantity": p.Quantity, "amount": *p.Amount, "currency": p.Currency}
 	seen := make(map[[32]byte]int)
 	sealed := make([]string, len(p.Items))
 	fingerprints := make([]string, len(p.Items))

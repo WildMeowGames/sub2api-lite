@@ -1,3 +1,4 @@
+import type { Job } from '@/api/purchaseBook'
 import type { AccountOverview, OverviewRows } from '@/api/admin/accountAudio'
 
 export const overviewCategories = [
@@ -8,7 +9,8 @@ export const overviewCategories = [
   ['restricted', '其他受限', 'Other limits'],
   ['paused', '暂停', 'Paused'],
   ['abnormal', '异常', 'Error'],
-  ['deleted', '已删除', 'Deleted'],
+  ['verification', '需二验', 'Verification required'],
+  ['deleted', '已封禁', 'Banned'],
   ['unconfirmed', '待确认', 'Unknown']
 ] as const
 
@@ -25,4 +27,11 @@ export function categoryCounts(rows: OverviewRows) {
     counts[key] = entries.reduce((total, row) => matchesCategory(row, key) ? total + 1 : total, 0)
   }
   return counts
+}
+
+export function jobIssue(j: Job) {
+  if (j.status === 'done' && j.phase !== 'inventory_imported') return ''
+  if (j.reason === 'account_deleted' || j.reason === 'account_deactivated') return 'banned'
+  if (j.status !== 'skipped' && (j.reason === 'email_verification_required' || j.reason === 'phone_verification_required')) return 'verification'
+  return ''
 }

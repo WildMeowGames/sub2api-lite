@@ -5,7 +5,7 @@
       <input type="checkbox" :checked="selected" :aria-label="(zh ? '选择 ' : 'Select ') + account.name"
         class="h-4 w-4 shrink-0 cursor-pointer rounded border-gray-300 accent-primary-600" @change="emit('select')" />
       <button class="min-w-0 flex-1 truncate text-left text-sm font-semibold hover:text-primary-600" :title="account.name" @click="emit('details')">{{ account.name }}</button>
-      <button v-if="!overview?.deletion" role="switch" :aria-checked="account.schedulable" :disabled="pending"
+      <button v-if="!overview?.deletion || account.schedulable" role="switch" :aria-checked="account.schedulable" :disabled="pending"
         :title="toggleLabel" :aria-label="toggleLabel + ' ' + account.name"
         :class="account.schedulable ? 'bg-primary-500 hover:bg-primary-600' : 'bg-gray-300 dark:bg-dark-500'"
         class="relative h-[18px] w-8 shrink-0 rounded-full transition-colors disabled:opacity-50" @click="emit('schedule')">
@@ -26,7 +26,7 @@
         <template v-else>{{ zh ? '自动并发' : 'Auto' }} {{ account.current_concurrency ?? 0 }}</template>
       </span>
     </div>
-    <DeletionSnapshot v-if="overview?.deletion" :snapshot="overview.deletion" />
+    <AccessSnapshot v-if="snapshot" :snapshot="snapshot" />
     <button v-else class="flex min-h-9 flex-col justify-center gap-1 rounded text-left text-[11px] leading-4 tabular-nums" @click="emit('details')">
       <span v-for="meter in meters" :key="meter.label" class="flex w-full items-center gap-1.5" :title="meter.hint">
         <span class="w-5 shrink-0 font-medium text-gray-500 dark:text-gray-400">{{ meter.label }}</span>
@@ -50,23 +50,23 @@
       </span>
       <span v-if="!meters.length" class="text-xs text-gray-500 dark:text-gray-400">{{ usageText }}</span>
     </button>
-    <button v-if="!overview?.deletion && overview?.quota_error" class="truncate text-left text-[11px] text-amber-700 dark:text-amber-400" @click="emit('review')">额度查询 · {{ quotaErrors[overview.quota_error] || '上游异常' }}</button>
+    <button v-if="!snapshot && overview?.quota_error" class="truncate text-left text-[11px] text-amber-700 dark:text-amber-400" @click="emit('review')">额度查询 · {{ quotaErrors[overview.quota_error] || '上游异常' }}</button>
     <div v-if="account.type !== 'apikey' && !account.parent_account_id" class="flex min-w-0 items-center gap-2 text-[11px] tabular-nums text-gray-500 dark:text-gray-400" data-testid="audio-check">
-      <button v-if="!overview?.deletion" type="button" class="shrink-0 rounded bg-primary-50 px-2 py-1 font-medium text-primary-700 hover:bg-primary-100 disabled:opacity-50 dark:bg-primary-900/30 dark:text-primary-300"
+      <button v-if="!snapshot" type="button" class="shrink-0 rounded bg-primary-50 px-2 py-1 font-medium text-primary-700 hover:bg-primary-100 disabled:opacity-50 dark:bg-primary-900/30 dark:text-primary-300"
         :disabled="audioBusy || !overview?.testable" :title="zh ? '检测当前账号是否降智' : 'Check this account for degradation'" @click="emit('audio')">
         {{ audioBusy ? (zh ? '检测中' : 'Checking') : (zh ? '降智检测' : 'Check for degradation') }}
       </button>
       <button class="shrink-0 font-medium underline decoration-dotted underline-offset-4" :class="audioColor" :title="[audioHint, zh ? '打开账号回看' : 'View history'].filter(Boolean).join(' · ')" @click="emit('review')">{{ audioLabel }}</button>
       <time v-if="overview?.audio" :datetime="overview.audio.checked_at" :title="formatDateTime(overview.audio.checked_at)" class="ml-auto truncate">{{ shortDate(overview.audio.checked_at) }}</time>
     </div>
-    <div v-if="!overview?.deletion && !account.schedulable && overview?.disable_reason" class="flex items-center justify-between gap-1 text-[11px] tabular-nums text-gray-500 dark:text-gray-400" data-testid="disable-info">
+    <div v-if="!snapshot && !account.schedulable && overview?.disable_reason" class="flex items-center justify-between gap-1 text-[11px] tabular-nums text-gray-500 dark:text-gray-400" data-testid="disable-info">
       <span :class="{ 'text-rose-600 dark:text-rose-400': overview.disable_reason === 'degraded' }">
         {{ overview.disable_reason === 'degraded' ? (zh ? '降智禁用' : 'Paused for degradation') : (zh ? '主动禁用' : 'Manually disabled') }}
       </span>
       <time v-if="overview.disabled_at" :datetime="overview.disabled_at" :title="formatDateTime(overview.disabled_at)">{{ shortDate(overview.disabled_at) }}</time>
       <span v-else>—</span>
     </div>
-    <template v-if="!compact && !overview?.deletion">
+    <template v-if="!compact && !snapshot">
       <div v-if="account.platform === 'openai' && account.type === 'oauth'" class="space-y-1.5">
         <div class="flex flex-wrap items-center justify-between gap-x-1 text-[11px] tabular-nums text-gray-500 dark:text-gray-400">
           <span>{{ t('admin.accounts.usageWindow.quotaObservedAt') }}</span>
@@ -102,8 +102,8 @@
         {{ zh ? '今日 ' : 'Today ' }}{{ stats ? stats.requests.toLocaleString() : '—' }}{{ zh ? ' 次' : ' req' }}
         <span v-if="stats?.cost"> · &#36;{{ stats.cost.toFixed(2) }}</span>
       </button>
-      <button class="card-action" :title="zh ? '详情' : 'Details'" @click="overview?.deletion ? emit('review') : emit('details')">{{ zh ? '详情' : 'Details' }}</button>
-      <button v-if="!overview?.deletion" class="card-action" :aria-label="t('common.edit')" :title="t('common.edit')" @click="emit('edit')"><Icon name="edit" size="sm" /></button>
+      <button class="card-action" :title="zh ? '详情' : 'Details'" @click="snapshot ? emit('review') : emit('details')">{{ zh ? '详情' : 'Details' }}</button>
+      <button v-if="!snapshot" class="card-action" :aria-label="t('common.edit')" :title="t('common.edit')" @click="emit('edit')"><Icon name="edit" size="sm" /></button>
       <button class="card-action hover:!text-red-500" :aria-label="t('common.delete')" :title="t('common.delete')" @click="emit('delete')"><Icon name="trash" size="sm" /></button>
       <button v-if="!overview?.deletion" class="card-action" :aria-label="t('common.more')" :title="t('common.more')" @click="emit('more', $event)"><Icon name="more" size="sm" /></button>
     </div>
@@ -113,7 +113,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import DeletionSnapshot from './DeletionSnapshot.vue'
+import AccessSnapshot from './AccessSnapshot.vue'
 import AccountPriorityCell from './AccountPriorityCell.vue'
 import OpenAIQuotaResetCell from './OpenAIQuotaResetCell.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -179,12 +179,14 @@ const plan = computed(() => {
 })
 const authFailed = computed(() => props.usage?.error_code === 'unauthenticated' ||
   (props.account.status === 'error' && /\b401\b/.test(props.account.error_message || '')))
+const snapshot = computed(() => props.overview?.verification ?? props.overview?.deletion)
 const status = computed(() => {
   const a = props.account
   const future = (value?: string | null) => !!value && Date.parse(value) > props.now
   const bad = 'text-rose-600 dark:text-rose-400'
   const warn = 'text-amber-600 dark:text-amber-400'
-  if (props.overview?.category === 'deleted') return { text: zh.value ? '已删除' : 'Deleted', color: bad }
+  if (props.overview?.category === 'verification') return { text: zh.value ? '需二验' : 'Verification required', color: warn }
+  if (props.overview?.category === 'deleted') return { text: zh.value ? '已封禁' : 'Banned', color: bad }
   if (authFailed.value) return { text: zh.value ? '异常 401' : 'Error 401', color: bad }
   if (a.status === 'error') return { text: t('admin.accounts.status.error'), color: bad }
   if (a.expires_at && a.expires_at * 1000 <= props.now) return { text: t('admin.accounts.expired'), color: bad }

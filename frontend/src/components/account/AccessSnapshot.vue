@@ -1,7 +1,8 @@
 <template>
-  <div class="space-y-1 text-xs tabular-nums text-gray-600 dark:text-gray-300" data-testid="deletion-snapshot">
+  <div class="space-y-1 text-xs tabular-nums text-gray-600 dark:text-gray-300" data-testid="access-snapshot">
     <div class="flex items-center justify-between gap-2">
-      <span class="font-medium text-rose-600 dark:text-rose-400">删除确认时间</span>
+      <span class="font-medium" :class="verification ? 'text-amber-700 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400'"
+        :title="snapshot.reason">{{ verification ? '首次需二验' : '首次确认封禁' }} · {{ reasonText }}</span>
       <time :datetime="snapshot.confirmed_at" :title="snapshot.source === 'login' ? '登录时确认' : '401 后重新授权时确认'">{{ formatDateTime(snapshot.confirmed_at) }}</time>
     </div>
     <div v-for="w in readings" :key="w.name" class="flex items-center gap-2">
@@ -16,9 +17,18 @@
 </template>
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { DeletionSnapshot } from '@/api/admin/accountAudio'
+import type { AccessSnapshot } from '@/api/admin/accountAudio'
 import { formatDateTime } from '@/utils/format'
-const props = defineProps<{ snapshot: DeletionSnapshot }>()
+const props = defineProps<{ snapshot: AccessSnapshot }>()
+const verification = computed(() => ['email_verification_required', 'phone_verification_required'].includes(props.snapshot.reason || ''))
+const reasonText = computed(() => {
+  switch (props.snapshot.reason) {
+    case 'email_verification_required': return '邮箱验证'
+    case 'phone_verification_required': return '手机验证'
+    case 'account_deactivated': return '上游停用'
+    default: return '上游删除'
+  }
+})
 const readings = computed(() => [
   { name: '5h', used: props.snapshot.five_used, at: props.snapshot.five_at, reset: props.snapshot.five_reset },
   { name: '7d', used: props.snapshot.seven_used, at: props.snapshot.seven_at, reset: props.snapshot.seven_reset }

@@ -6,7 +6,7 @@
         <p v-if="order" class="mt-1 break-words text-xs text-gray-500">{{ title }}</p>
         <p v-if="order" class="mt-1"><template v-if="order.status !== 'recorded'">已入库 {{ order.delivered }}/{{ order.quantity }} · </template>实付 {{ money(order.paid, currency) }}</p>
       </div>
-      <label v-if="action === 'deliver' || action === 'reserve'">数量
+      <label v-if="action === 'deliver'">数量
         <input v-model.number="quantity" class="input" required type="number" min="1" :max="maximum" />
       </label>
       <label v-if="action === 'correct'">
@@ -76,15 +76,6 @@
         <p v-if="action === 'spent_phone' && ['missing', 'expired'].includes(deliveryResult)"
           class="col-span-2 text-xs text-amber-600">将登记已扣费，交付异常单独保留，便于向服务方核对。</p>
       </template>
-      <label v-if="action === 'replace'" class="col-span-2"
-        >补发账号邮箱或编号<input v-model.trim="label" class="input" required
-      /></label>
-      <label v-if="action === 'reserve'"
-        >命名前缀<input v-model.trim="prefix" class="input" :placeholder="shop"
-      /></label>
-      <p v-if="action === 'reserve'" class="col-span-2 text-xs text-gray-500">
-        留空优先沿用库存名称，否则按商家、批次和序号命名。可在登录任务中继续本批。
-      </p>
       <label v-if="action === 'bind' || action === 'consume' || action === 'rebind'" class="col-span-2"
         >关联账号<select v-model="accountId" class="input" required>
           <option value="">选择已授权账号</option>
@@ -131,11 +122,9 @@ const title = order?.title || ''
 const product = order?.product ?? stock?.product ?? 'account'
 const currency = order?.currency || 'CNY'
 const quantity = ref(action === 'deliver' && order ? order.quantity - order.delivered : 1)
-const maximum = action === 'deliver' && order ? order.quantity - order.delivered : action === 'reserve' ? props.books?.stock.filter(s => s.order_id === order?.id && s.state === 'ready').length : 1
+const maximum = action === 'deliver' && order ? order.quantity - order.delivered : 1
 const amount = ref(action === 'correct' && cash ? (cash.amount / 100).toFixed(2) : '')
-const prefix = ref(''),
-  labels = ref(''),
-  label = ref('')
+const labels = ref('')
 const accountId = ref<number | ''>('')
 const problem = ref(''),
   saving = ref(false)
@@ -166,8 +155,6 @@ async function submit() {
     })
     if (action === 'correct') Object.assign(data, { amount: minor(amount.value), previous: cash?.amount })
     if (action === 'rebind') data.previous = stock?.account_id
-    if (action === 'replace') Object.assign(data, { target: stock?.id, label: label.value })
-    if (action === 'reserve') Object.assign(data, { quantity: quantity.value, prefix: prefix.value })
     if (action === 'deliver')
       Object.assign(data, {
         quantity: quantity.value,

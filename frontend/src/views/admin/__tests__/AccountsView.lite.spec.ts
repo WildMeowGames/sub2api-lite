@@ -6,7 +6,7 @@ import AccountsView from '../AccountsView.vue'
 import AccountCard from '@/components/account/AccountCard.vue'
 import AccountTableFilters from '@/components/admin/account/AccountTableFilters.vue'
 
-const audioApi = vi.hoisted(() => ({ overview: vi.fn(), check: vi.fn(), refreshSettings: vi.fn(), saveRefreshSettings: vi.fn() }))
+const audioApi = vi.hoisted(() => ({ overview: vi.fn(), overviewWithAccessStock: vi.fn(), check: vi.fn(), refreshSettings: vi.fn(), saveRefreshSettings: vi.fn() }))
 vi.mock('@/api/admin/accountAudio', () => ({ accountAudio: audioApi }))
 
 const {
@@ -136,6 +136,9 @@ describe('Lite account cards', () => {
     audioApi.refreshSettings.mockReset().mockResolvedValue({ enabled: true, interval_minutes: 2 })
     audioApi.saveRefreshSettings.mockReset().mockImplementation(async (enabled, interval_minutes) => ({ enabled, interval_minutes }))
     audioApi.overview.mockReset().mockResolvedValue({})
+    audioApi.overviewWithAccessStock.mockReset().mockImplementation(async filters => ({
+      rows: await audioApi.overview(filters), access_stock: []
+    }))
     audioApi.check.mockReset().mockResolvedValue({ checked_at: '2026-12-18T10:09:08Z', verdict: 'healthy', automatic: false })
     listAccounts.mockReset().mockResolvedValue({ items: [listRow], total: 1, page: 1, page_size: 20, pages: 1 })
     listWithEtag.mockReset().mockResolvedValue({ notModified: true, etag: 'compact-etag', data: null })
@@ -212,7 +215,7 @@ describe('Lite account cards', () => {
     await flushPromises()
     const categories = () => view.findAll('[data-testid^="category-"]').map(b => b.attributes('data-testid'))
     expect(categories()).toEqual(['category-all', 'category-available', 'category-exhausted_5h',
-      'category-exhausted_7d', 'category-paused', 'category-abnormal', 'category-unconfirmed'])
+      'category-exhausted_7d', 'category-paused', 'category-abnormal', 'category-verification', 'category-deleted', 'category-unconfirmed'])
     expect(view.get('[data-testid="category-exhausted_5h"]').text()).toMatch(/5h 用尽\s*1/)
     expect(view.get('[data-testid="category-exhausted_7d"]').text()).toMatch(/7d 用尽\s*2/)
     expect(view.get('[data-testid="audio-batch"]').text()).toBe('一键降智检测')
@@ -221,7 +224,7 @@ describe('Lite account cards', () => {
     audioApi.overview.mockResolvedValue({ 42: quota, 43: both, 44: { category: 'restricted', schedulable: true } })
     await vi.advanceTimersByTimeAsync(10001)
     expect(view.get('[data-testid="category-restricted"]').text()).toMatch(/其他受限\s*1/)
-    expect(categories().slice(-4)).toEqual(['category-restricted', 'category-paused', 'category-abnormal', 'category-unconfirmed'])
+    expect(categories().slice(-6)).toEqual(['category-restricted', 'category-paused', 'category-abnormal', 'category-verification', 'category-deleted', 'category-unconfirmed'])
   })
 
   it('offers quota and diagnostic sorts and keeps the selected order across tabs', async () => {

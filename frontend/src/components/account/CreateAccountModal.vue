@@ -2639,7 +2639,7 @@ const handleOpenAIExchange = async (authCode: string) => {
       }
     }
     oauthClient.error.value = uncertain
-      ? '未确认保存结果，请先回到登录任务核对进度。任务已完成时无需再次授权。'
+      ? '未确认保存结果，请先回到库存核对进度。任务已完成时无需再次授权。'
       : error.message || error.response?.data?.detail || t('admin.accounts.oauth.authFailed')
     appStore.showError(oauthClient.error.value)
   } finally {

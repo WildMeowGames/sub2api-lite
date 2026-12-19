@@ -8,40 +8,45 @@ vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () =>
 vi.mock('@/api/client', () => ({ apiClient: {} }))
 vi.mock('@/api/admin', () => ({ adminAPI: {} }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({}) }))
-vi.mock('@/components/account/AccountReview.vue', () => ({ default: {} }))
-vi.mock('@/components/account/CreateAccountModal.vue', () => ({ __esModule: true, default: {
-  props: ['queuePosition', 'queueTotal', 'initialName', 'inventoryEmail'],
-  emits: ['created', 'later', 'close'],
-  template: '<div data-testid="login">{{ queuePosition }}/{{ queueTotal }} {{ initialName }} {{ inventoryEmail }}<button @click="$emit(\'later\')">稍后处理</button></div>'
-} }))
+vi.mock('@/components/account/AccountReview.vue', () => ({ default: { props: ['account'], template: '<div data-testid="review">{{ account.id }}</div>' } }))
 vi.mock('../MerchantQuality.vue', () => ({ default: {} }))
 vi.mock('@/components/common/BaseDialog.vue', () => ({ default: { template: '<div><slot/></div>' } }))
 afterEach(() => vi.restoreAllMocks())
 
 describe('消费清单', () => {
-  it('跨订单多选已接码库存，按队列本人授权，稍后处理保留原任务', async () => {
-    const stock = [1, 2].map(id => ({ id, order_id: id, product: 'account', label: 'demo' + id + '@example.invalid',
-      suggested_name: 'demo' + id, state: 'ready', phone_verified: true, currency: 'CNY', cost: 400, phone_cost: 70, total_cost: 470 }))
-    const books = { stock, jobs: [], orders: [], holds: [], cash: [], accounts: [], receipts: [] } as unknown as Books
-    vi.spyOn(bookAPI, 'read').mockResolvedValue(books)
-    const save = vi.spyOn(bookAPI, 'save').mockImplementation(async () => {
-      books.jobs = stock.map(s => ({ id: 10 + s.id, unit_id: s.id, status: 'waiting', proposed_name: s.suggested_name })) as Books['jobs']
-      books.stock.forEach(s => { s.state = 'reserved' })
-      return 2
-    })
+  it('库存合并登录进度，每行只显示一次名称和邮箱，隐藏空分类', async () => {
+    const stock = [1, 2, 3].map(id => ({ id, order_id: id, product: 'account', label: 'demo' + id + '@example.invalid',
+      suggested_name: '名字' + id, state: id === 3 ? 'reserved' : 'used', account_id: id === 3 ? null : id,
+      phone_verified: true, currency: 'CNY', cost: 400, phone_cost: 70, total_cost: 470 }))
+    const accounts = stock.slice(0, 2).map(s => ({ id: s.id, name: s.suggested_name, email: s.label }))
+    const jobs = [
+      { id: 10, unit_id: 1, account_id: 1, status: 'done', phase: 'inventory_imported', reason: 'timeout' },
+      { id: 11, unit_id: 2, account_id: 2, status: 'done', phase: 'inventory_imported', reason: 'account_deactivated' },
+      { id: 12, unit_id: 3, status: 'failed', reason: 'email_verification_required' },
+      { id: 13, account_id: 10, proposed_name: '独立授权', status: 'waiting' }
+    ]
+    vi.spyOn(bookAPI, 'read').mockResolvedValue({ stock, jobs, orders: [], holds: [], cash: [], accounts, receipts: [] } as unknown as Books)
     const w = mount(PurchaseBooks, { props: { section: 'stock' } })
     await flushPromises()
-    expect(w.text()).toContain('¥4.70')
-    expect(w.text()).toContain('已接码')
-    await w.get('thead input').setValue(true)
-    await w.findAll('button').find(b => b.text().includes('批量登录'))!.trigger('click')
-    await vi.waitFor(() => expect(w.get('[data-testid=login]').text()).toContain('1/2 demo1 demo1@example.invalid'))
-    expect(save).toHaveBeenCalledWith('reserve', { unit_ids: [1, 2], quantity: 2 })
-    await w.get('[data-testid=login] button').trigger('click')
-    await flushPromises()
-    expect(w.get('[data-testid=login]').text()).toContain('2/2 demo2 demo2@example.invalid')
-    expect(save).toHaveBeenCalledTimes(1)
-    expect(w.text()).not.toMatch(/标记已删除|撤回标记/)
+    expect(w.findAll('tbody tr')).toHaveLength(3)
+    const first = w.get('tbody tr')
+    expect(first.text().match(/名字1/g)).toHaveLength(1)
+    expect(first.text().match(/demo1@example.invalid/g)).toHaveLength(1)
+    expect(first.text()).toContain('已关联')
+    expect(first.text()).toContain('¥4.70')
+    expect(first.get('a').attributes('href')).toBe('/usage?view=activity&job=10')
+    expect(w.text()).not.toMatch(/关联账号|登录任务|补发|待入库|已作废|已过期/)
+    expect(w.text()).toContain('独立授权')
+    await first.get('td:nth-child(2) button').trigger('click')
+    expect(w.get('[data-testid=review]').text()).toBe('1')
+    await first.get('button[aria-expanded]').trigger('click')
+    expect(w.text()).toContain('原登录结果 · 连接超时')
+    const filters = w.get('[aria-label="库存状态"]').findAll('button')
+    expect(filters.map(b => b.text().replace(/\s/g, ''))).toEqual(['全部3', '已关联1', '需二验1', '已封禁1'])
+    await filters[2].trigger('click')
+    expect(w.findAll('tbody tr')).toHaveLength(1)
+    expect(w.get('tbody tr').text()).toContain('需要邮箱验证码')
+    expect(w.get('tbody tr').text()).toContain('重试')
     w.unmount()
   })
 
