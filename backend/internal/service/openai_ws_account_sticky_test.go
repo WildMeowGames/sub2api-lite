@@ -292,6 +292,7 @@ func TestOpenAIGatewayService_SelectAccountByPreviousResponseID_BusyKeepsSticky(
 			Concurrency: 1,
 			Priority:    0,
 			Extra: map[string]any{
+				ConcurrencyModeKey: "fixed",
 				"openai_apikey_responses_websockets_v2_enabled": true,
 			},
 		},

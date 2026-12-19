@@ -412,17 +412,17 @@ func TestOpenAIUpstreamCostFactorsEqualProbeAndFallbackRatesAreNeutral(t *testin
 func TestOpenAIUpstreamCostFactorsIncludeAccountFallbacksInCoverage(t *testing.T) {
 	now := time.Date(2026, 7, 13, 12, 0, 0, 0, time.UTC)
 	accounts := []*Account{
-		upstreamCostTestAccount(1, "ok", 0.03, now.Add(-time.Minute), 30*time.Minute),
+		upstreamCostTestOAuthAccount(1),
 		upstreamCostTestAccount(2, "ok", 0.8, now.Add(-time.Minute), 30*time.Minute),
 	}
 	for id := int64(3); id <= 10; id++ {
 		accounts = append(accounts, &Account{ID: id, Platform: PlatformOpenAI, Type: AccountTypeAPIKey})
 	}
 
-	factors := openAIUpstreamCostFactors(accounts, now, floatPtr(defaultOpenAIOAuthSchedulingRateMultiplier))
-	// Eight unprobed accounts default to 1x, so the median is 1 and coverage is complete.
+	factors := openAIUpstreamCostFactors(accounts, now, floatPtr(0.03))
+	// One OAuth reference and nine Lite API keys at 1x, including the legacy probe.
 	require.InDelta(t, 1/(1+0.03), factors[1], 1e-12)
-	require.InDelta(t, 1/(1+0.8), factors[2], 1e-12)
+	require.Equal(t, openAIUpstreamCostNeutralFactor, factors[2])
 	require.Equal(t, openAIUpstreamCostNeutralFactor, factors[3])
 }
 
@@ -431,13 +431,13 @@ func TestOpenAIUpstreamCostFactorsUseMedianAgainstOutlier(t *testing.T) {
 	accounts := []*Account{
 		upstreamCostTestAccount(1, "ok", 0.1, now.Add(-time.Minute), 30*time.Minute),
 		upstreamCostTestAccount(2, "ok", 0.2, now.Add(-time.Minute), 30*time.Minute),
-		upstreamCostTestAccount(3, "ok", 100, now.Add(-time.Minute), 30*time.Minute),
+		upstreamCostTestOAuthAccount(3),
 	}
 
-	factors := openAIUpstreamCostFactors(accounts, now, floatPtr(defaultOpenAIOAuthSchedulingRateMultiplier))
-	require.InDelta(t, 2.0/3.0, factors[1], 1e-12)
+	factors := openAIUpstreamCostFactors(accounts, now, floatPtr(100))
+	require.InDelta(t, 0.5, factors[1], 1e-12)
 	require.InDelta(t, 0.5, factors[2], 1e-12)
-	require.InDelta(t, 1/(1+100/0.2), factors[3], 1e-12)
+	require.InDelta(t, 1.0/101, factors[3], 1e-12)
 }
 
 func TestOpenAILegacyUpstreamRateOrderRequiresComparableRates(t *testing.T) {
@@ -445,24 +445,25 @@ func TestOpenAILegacyUpstreamRateOrderRequiresComparableRates(t *testing.T) {
 	oneKnown := newOpenAILegacyUpstreamRateOrder([]*Account{
 		upstreamCostTestAccount(1, "ok", 0.03, now.Add(-time.Minute), 30*time.Minute),
 		{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeAPIKey},
-	}, now, floatPtr(defaultOpenAIOAuthSchedulingRateMultiplier))
-	require.True(t, oneKnown.enabled)
+	}, now, floatPtr(0.03))
+	require.False(t, oneKnown.enabled)
+	require.Equal(t, 1.0, oneKnown.rates[1])
 	require.Equal(t, 1.0, oneKnown.rates[2])
 
 	allEqual := newOpenAILegacyUpstreamRateOrder([]*Account{
 		upstreamCostTestAccount(1, "ok", 0.3, now.Add(-time.Minute), 30*time.Minute),
 		upstreamCostTestAccount(2, "ok", 0.3, now.Add(-time.Minute), 30*time.Minute),
-	}, now, floatPtr(defaultOpenAIOAuthSchedulingRateMultiplier))
+	}, now, floatPtr(0.03))
 	require.False(t, allEqual.enabled)
 
 	distinct := newOpenAILegacyUpstreamRateOrder([]*Account{
-		upstreamCostTestAccount(1, "ok", 0.03, now.Add(-time.Minute), 30*time.Minute),
+		upstreamCostTestOAuthAccount(1),
 		upstreamCostTestAccount(2, "ok", 0.8, now.Add(-time.Minute), 30*time.Minute),
 		{ID: 3, Platform: PlatformOpenAI, Type: AccountTypeAPIKey},
-	}, now, floatPtr(defaultOpenAIOAuthSchedulingRateMultiplier))
+	}, now, floatPtr(0.03))
 	require.True(t, distinct.enabled)
 	require.Negative(t, distinct.compare(&Account{ID: 1}, &Account{ID: 2}))
-	require.Negative(t, distinct.compare(&Account{ID: 2}, &Account{ID: 3}))
+	require.Zero(t, distinct.compare(&Account{ID: 2}, &Account{ID: 3}))
 }
 
 // 探测资格已放宽到全部 API-key 平台，但调度侧的信任面没有跟着扩大：
@@ -480,21 +481,21 @@ func TestOpenAILegacyUpstreamRateOrderIgnoresNonOpenAIPlatforms(t *testing.T) {
 	grokCheap := nonOpenAI(1, PlatformGrok, 0.01)
 	anthropicExpensive := nonOpenAI(2, PlatformAnthropic, 0.9)
 
-	order := newOpenAILegacyUpstreamRateOrder([]*Account{grokCheap, anthropicExpensive, nil}, now, floatPtr(defaultOpenAIOAuthSchedulingRateMultiplier))
+	order := newOpenAILegacyUpstreamRateOrder([]*Account{grokCheap, anthropicExpensive, nil}, now, floatPtr(0.02))
 	require.False(t, order.enabled)
 	require.Empty(t, order.rates)
 	require.Zero(t, order.compare(grokCheap, anthropicExpensive))
 
-	factors := openAIUpstreamCostFactors([]*Account{grokCheap, anthropicExpensive}, now, floatPtr(defaultOpenAIOAuthSchedulingRateMultiplier))
+	factors := openAIUpstreamCostFactors([]*Account{grokCheap, anthropicExpensive}, now, floatPtr(0.02))
 	require.Equal(t, openAIUpstreamCostNeutralFactor, factors[grokCheap.ID])
 	require.Equal(t, openAIUpstreamCostNeutralFactor, factors[anthropicExpensive.ID])
 
 	// 混合候选集里，非 OpenAI 账号既不进 rates 也不影响 OpenAI 账号之间的排序。
-	openAICheap := upstreamCostTestAccount(3, "ok", 0.02, now.Add(-time.Minute), 30*time.Minute)
+	openAICheap := upstreamCostTestOAuthAccount(3)
 	openAIExpensive := upstreamCostTestAccount(4, "ok", 0.12, now.Add(-time.Minute), 30*time.Minute)
 	mixed := newOpenAILegacyUpstreamRateOrder(
 		[]*Account{grokCheap, openAICheap, anthropicExpensive, openAIExpensive},
-		now, floatPtr(defaultOpenAIOAuthSchedulingRateMultiplier),
+		now, floatPtr(0.02),
 	)
 	require.True(t, mixed.enabled)
 	require.Len(t, mixed.rates, 2)
@@ -513,11 +514,11 @@ func TestOpenAISchedulingRatePlacesOAuthAtConfiguredReference(t *testing.T) {
 
 	order := newOpenAILegacyUpstreamRateOrder([]*Account{cheap, oauth, expensive}, now, floatPtr(0.05))
 	require.True(t, order.enabled)
-	require.Negative(t, order.compare(cheap, oauth))
+	require.Positive(t, order.compare(cheap, oauth))
 	require.Negative(t, order.compare(oauth, expensive))
 
 	factors := openAIUpstreamCostFactors([]*Account{cheap, oauth, expensive}, now, floatPtr(0.05))
-	require.Greater(t, factors[cheap.ID], factors[oauth.ID])
+	require.Equal(t, factors[cheap.ID], factors[expensive.ID])
 	require.Greater(t, factors[oauth.ID], factors[expensive.ID])
 }
 
@@ -552,11 +553,11 @@ func TestOpenAIGatewayServiceLegacyLowRatePriorityUsesConfiguredOAuthReference(t
 
 	first, _, err := svc.SelectAccountWithScheduler(context.Background(), &groupID, "", "", "gpt-test", nil, OpenAIUpstreamTransportAny, false)
 	require.NoError(t, err)
-	require.Equal(t, cheap.ID, first.Account.ID)
+	require.Equal(t, oauth.ID, first.Account.ID)
 
-	second, _, err := svc.SelectAccountWithScheduler(context.Background(), &groupID, "", "", "gpt-test", map[int64]struct{}{cheap.ID: {}}, OpenAIUpstreamTransportAny, false)
+	second, _, err := svc.SelectAccountWithScheduler(context.Background(), &groupID, "", "", "gpt-test", map[int64]struct{}{oauth.ID: {}}, OpenAIUpstreamTransportAny, false)
 	require.NoError(t, err)
-	require.Equal(t, oauth.ID, second.Account.ID)
+	require.Equal(t, expensive.ID, second.Account.ID, "equally priced API keys use priority")
 }
 
 func TestOpenAIModelsSelectionIgnoresTokenCostSignal(t *testing.T) {
@@ -588,7 +589,7 @@ func TestOpenAIModelsSelectionIgnoresTokenCostSignal(t *testing.T) {
 	require.Equal(t, expensive.ID, account.ID)
 }
 
-func TestOpenAIGatewayServiceLegacyLowRatePriorityIsIndependentFromAdvancedScheduler(t *testing.T) {
+func TestOpenAIGatewayServiceLegacySchedulerIgnoresRetiredProbeRates(t *testing.T) {
 	now := time.Now()
 	cheap := upstreamCostTestAccount(1, "ok", 0.03, now.Add(-time.Minute), 30*time.Minute)
 	cheap.Status, cheap.Schedulable, cheap.Concurrency, cheap.Priority = StatusActive, true, 1, 10
@@ -605,9 +606,9 @@ func TestOpenAIGatewayServiceLegacyLowRatePriorityIsIndependentFromAdvancedSched
 		wantID    int64
 	}{
 		{name: "switch off keeps priority first", loadBatch: true, wantID: 2},
-		{name: "load batch", enabled: true, loadBatch: true, wantID: 1},
-		{name: "load batch disabled", enabled: true, wantID: 1},
-		{name: "load lookup failure", enabled: true, loadBatch: true, loadErr: errors.New("load unavailable"), wantID: 1},
+		{name: "load batch", enabled: true, loadBatch: true, wantID: 2},
+		{name: "load batch disabled", enabled: true, wantID: 2},
+		{name: "load lookup failure", enabled: true, loadBatch: true, loadErr: errors.New("load unavailable"), wantID: 2},
 	}
 
 	for _, tt := range tests {
@@ -765,7 +766,7 @@ func TestBuildOpenAIAccountLoadPlanUsesCostOnlyForTokenScope(t *testing.T) {
 	}
 
 	tokenPlan := scheduler.buildOpenAIAccountLoadPlan(context.Background(), OpenAIAccountScheduleRequest{UseUpstreamTokenCost: true}, accounts, loadMap)
-	require.Greater(t, tokenPlan.candidates[0].score, tokenPlan.candidates[1].score)
+	require.Equal(t, tokenPlan.candidates[0].score, tokenPlan.candidates[2].score)
 	require.Greater(t, tokenPlan.candidates[1].score, tokenPlan.candidates[2].score)
 	require.True(t, tokenPlan.includeOverflowFallback)
 
@@ -795,11 +796,11 @@ func TestBuildOpenAIAccountSchedulerScoreSnapshotUpstreamCostIsExactNoOpWithoutS
 func TestBuildOpenAIAccountSchedulerScoreSnapshotUsesUpstreamCostSignal(t *testing.T) {
 	now := time.Now()
 	accounts := []*Account{
-		upstreamCostTestAccount(1, "ok", 0.03, now.Add(-time.Minute), 30*time.Minute),
+		upstreamCostTestOAuthAccount(1),
 		upstreamCostTestAccount(2, "ok", 0.8, now.Add(-time.Minute), 30*time.Minute),
 	}
 	weights := GatewayOpenAIWSSchedulerScoreWeightsView{UpstreamCost: 1.5}
-	scores := buildOpenAIAccountSchedulerScoreSnapshot(accounts, nil, weights, false, floatPtr(defaultOpenAIOAuthSchedulingRateMultiplier))
+	scores := buildOpenAIAccountSchedulerScoreSnapshot(accounts, nil, weights, false, floatPtr(0.03))
 
 	require.Greater(t, scores[1].BaseScore, scores[2].BaseScore)
 }

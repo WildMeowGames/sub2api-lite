@@ -1,8 +1,15 @@
 package service
 
 import (
+	"context"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func TestLiteAudioVerdicts(t *testing.T) {
@@ -98,4 +105,63 @@ func TestLiteDegradedPauseCategory(t *testing.T) {
 	if resumed.Matches(AudioDegraded) || resumed.Matches("paused") {
 		t.Fatal("historical result overrode a manual resume")
 	}
+}
+
+type liteAudioProbeRepo struct {
+	AccountRepository
+	AccountAudioRepository
+	row *Account
+}
+
+func (r *liteAudioProbeRepo) GetByID(context.Context, int64) (*Account, error) {
+	return r.row, nil
+}
+
+func (*liteAudioProbeRepo) AudioScanCurrent(context.Context, AudioScan) (bool, error) {
+	return true, nil
+}
+
+func (*liteAudioProbeRepo) SaveAudioResult(context.Context, *Account, AudioResult, *AudioScan, string) (bool, error) {
+	return true, nil
+}
+
+func TestLiteAudioFreshSessionAndIndependentSlot(t *testing.T) {
+	repo := &liteAudioProbeRepo{row: &Account{
+		ID: 12, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true,
+		Concurrency: 1, Extra: map[string]any{ConcurrencyModeKey: "fixed"},
+		Credentials: map[string]any{"access_token": "test-only"},
+	}}
+	// The only business slot is full. Any attempt to acquire it is counted and rejected.
+	slots := &upstreamCostTrackingConcurrencyCache{rejectAcquire: true}
+	upstream := &httpUpstreamRecorder{}
+	svc := &AccountTestService{
+		accountRepo: repo, httpUpstream: upstream,
+		openaiGatewayService: &OpenAIGatewayService{concurrencyService: NewConcurrencyService(slots)},
+	}
+	for _, scan := range []*AudioScan{nil, {IntervalMinutes: 2}} {
+		upstream.resp = &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"))}
+		result, err := svc.CheckAudio(t.Context(), repo.row.ID, scan)
+		require.NoError(t, err)
+		require.Equal(t, AudioHealthy, result.Verdict)
+		require.Equal(t, scan != nil, result.Automatic)
+		body := gjson.ParseBytes(upstream.lastBody)
+		require.False(t, body.Get("previous_response_id").Exists())
+		require.False(t, body.Get("conversation").Exists())
+		require.Equal(t, gjson.False, body.Get("store").Type)
+		require.Len(t, body.Get("input").Array(), 1)
+		require.Equal(t, "user", body.Get("input.0.role").String())
+		require.Equal(t, "input_audio", body.Get("input.0.content.1.type").String())
+	}
+	require.Zero(t, slots.totalAcquires())
+	require.Len(t, upstream.requests, 2)
+	for _, header := range []string{"session_id", "X-Codex-Window-ID"} {
+		first, second := upstream.requests[0].Header.Get(header), upstream.requests[1].Header.Get(header)
+		require.NotEmpty(t, first)
+		require.NotEmpty(t, second)
+		require.NotEqual(t, first, second)
+	}
+	svc.audioChecks.Store(repo.row.ID, true)
+	_, err := svc.CheckAudio(t.Context(), repo.row.ID, nil)
+	require.ErrorContains(t, err, "AUDIO_BUSY")
+	require.Len(t, upstream.requests, 2)
 }

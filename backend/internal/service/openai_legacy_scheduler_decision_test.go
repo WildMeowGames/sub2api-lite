@@ -17,13 +17,13 @@ func newLegacySchedulerDecisionTestAccounts(groupID int64, secondWSEnabled bool)
 			ID: 38101, Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
 			Status: StatusActive, Schedulable: true, Concurrency: 1, Priority: 0,
 			GroupIDs: []int64{groupID},
-			Extra:    map[string]any{"openai_apikey_responses_websockets_v2_enabled": true},
+			Extra:    map[string]any{ConcurrencyModeKey: "fixed", "openai_apikey_responses_websockets_v2_enabled": true},
 		},
 		{
 			ID: 38102, Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
 			Status: StatusActive, Schedulable: true, Concurrency: 1, Priority: 5,
 			GroupIDs: []int64{groupID},
-			Extra:    map[string]any{"openai_apikey_responses_websockets_v2_enabled": secondWSEnabled},
+			Extra:    map[string]any{ConcurrencyModeKey: "fixed", "openai_apikey_responses_websockets_v2_enabled": secondWSEnabled},
 		},
 	}
 }

@@ -321,3 +321,47 @@ func TestLiteAutoConcurrencySessionPriorityAndRetry(t *testing.T) {
 	require.EqualValues(t, 1, id)
 	h.counts(t, 1, 1)
 }
+
+func TestLiteAutoConcurrencyLiveCardsAndContinuation(t *testing.T) {
+	ctx := t.Context()
+	a, b := liteAccount(1, 0), liteAccount(2, 0)
+	b.Priority = a.Priority
+	now := time.Now()
+	a.Extra = map[string]any{"codex_7d_reset_at": now.Add(time.Hour).Format(time.RFC3339)}
+	b.Extra = map[string]any{"codex_7d_reset_at": now.Add(2 * time.Hour).Format(time.RFC3339)}
+	h := newLiteConcurrencyTest(t, a, b)
+	check := func(first, second int) {
+		t.Helper()
+		live, err := h.cache.GetAccountConcurrencyBatch(ctx, []int64{1, 2})
+		require.NoError(t, err)
+		require.Equal(t, map[int64]int{1: first, 2: second}, live)
+	}
+	bind := func(session, prev string, expected int64) *service.AccountSelectionResult {
+		t.Helper()
+		sel := h.take(t, session, prev)
+		require.Equal(t, expected, sel.Account.ID)
+		require.NoError(t, h.gateway.BindSelectedSession(ctx, nil, session, sel))
+		return sel
+	}
+	check(0, 0)
+	first := bind("thread", "", 1)
+	fresh := bind("new", "", 2)
+	check(1, 1)
+	fresh.ReleaseFunc()
+	second := bind("thread", "", 1)
+	spill := bind("thread", "", 2)
+	check(2, 1)
+	require.NoError(t, service.NewOpenAIWSStateStore(h.bindings).BindResponseAccount(ctx, 0, "resp_live", 2, time.Hour))
+	spill.ReleaseFunc()
+	second.ReleaseFunc()
+	first.ReleaseFunc()
+	check(0, 0)
+	continuation := bind("thread", "resp_live", 2)
+	check(0, 1)
+	continuation.ReleaseFunc()
+	// Following the response owner must not permanently move the conversation.
+	next := bind("thread", "", 1)
+	check(1, 0)
+	next.ReleaseFunc()
+	check(0, 0)
+}

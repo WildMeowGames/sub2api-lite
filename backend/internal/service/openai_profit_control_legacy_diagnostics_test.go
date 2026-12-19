@@ -43,7 +43,7 @@ func TestSelectAccountWithScheduler_LegacyProfitDiagnostics(t *testing.T) {
 		require.Contains(t, err.Error(), "pool=1, filtered: profit_threshold=1")
 	})
 
-	t.Run("missing account rate reports invalid rate", func(t *testing.T) {
+	t.Run("missing account rate uses the Lite base rate", func(t *testing.T) {
 		account := upstreamCostTestOAuthAccount(53132)
 		account.Status = StatusActive
 		account.Schedulable = true
@@ -53,7 +53,8 @@ func TestSelectAccountWithScheduler_LegacyProfitDiagnostics(t *testing.T) {
 		selection, _, err := svc.SelectAccountWithScheduler(ctx, &groupID, "", "", "gpt-test", nil, OpenAIUpstreamTransportAny, false)
 		require.Nil(t, selection)
 		require.ErrorIs(t, err, ErrNoAvailableAccounts)
-		require.Contains(t, err.Error(), "profit_invalid_account_rate=1")
+		require.Contains(t, err.Error(), "profit_threshold=1")
+		require.NotContains(t, err.Error(), openAIProfitFilterReasonInvalidAccountRate)
 	})
 
 	t.Run("model support gate does not report profit reasons", func(t *testing.T) {
@@ -71,6 +72,7 @@ func TestSelectAccountWithScheduler_LegacyProfitDiagnostics(t *testing.T) {
 	})
 
 	t.Run("compact preserves compact sentinel", func(t *testing.T) {
+		ctx := profitControlTestCtx(profitControlTestGroup(groupID, 0, 0))
 		account := legacyProfitDiagnosticAccount(53134)
 		account.Extra = map[string]any{"openai_compact_supported": false}
 		profitControlTestAccountWithRate(account, 0.4)

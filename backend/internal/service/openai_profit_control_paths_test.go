@@ -48,16 +48,20 @@ func TestProfitControl_PreviousResponseStickyVetoKeepsBinding(t *testing.T) {
 
 	selection, err := svc.SelectAccountByPreviousResponseID(ctx, &groupID, "resp_profit", "gpt-5.1", nil, false)
 	require.NoError(t, err)
-	require.Nil(t, selection, "上游倍率 0.8 超过阈值 0.5 的账号不应继续命中 previous_response_id 粘连")
+	require.Nil(t, selection, "Lite 固定倍率 1 超过阈值 0.5 的账号不应继续命中 previous_response_id 粘连")
 
 	// 利润不合格与 quota auto-pause 同为暂时状态：绑定必须保留。
 	boundAccountID, getErr := store.GetResponseAccount(ctx, groupID, "resp_profit")
 	require.NoError(t, getErr)
 	require.Equal(t, expensive.ID, boundAccountID)
 
-	// 上游倍率回落（探测刷新）后同一绑定重新可用。
+	// 旧探测数据不影响 Lite 固定倍率。准入阈值恢复后原绑定可用。
 	recovered := profitControlWSAccount(31, 0.3, time.Now())
 	svc.accountRepo = stubOpenAIAccountRepo{accounts: []Account{recovered}}
+	selection, err = svc.SelectAccountByPreviousResponseID(ctx, &groupID, "resp_profit", "gpt-5.1", nil, false)
+	require.NoError(t, err)
+	require.Nil(t, selection)
+	ctx = profitControlTestCtx(profitControlTestGroup(groupID, 0, 0))
 	selection, err = svc.SelectAccountByPreviousResponseID(ctx, &groupID, "resp_profit", "gpt-5.1", nil, false)
 	require.NoError(t, err)
 	require.NotNil(t, selection)
@@ -350,8 +354,8 @@ func TestProfitControl_LegacyEngineDefersStickyBindingUnderGate(t *testing.T) {
 
 	t.Run("gated selection defers binding to terminal admission", func(t *testing.T) {
 		svc, cache := newSvc(map[string]int64{})
-		ctx := profitControlTestCtx(profitControlTestGroup(groupID, 0.5, 0))
-		selection, _, err := svc.SelectAccountWithScheduler(ctx, &groupID, "", sessionHash, "gpt-test", nil, OpenAIUpstreamTransportAny, false)
+		ctx := profitControlTestCtx(profitControlTestGroup(groupID, 0, 0))
+		selection, _, err := svc.SelectAccountWithScheduler(ctx, &groupID, "", sessionHash, "gpt-test", map[int64]struct{}{expensive.ID: {}}, OpenAIUpstreamTransportAny, false)
 		require.NoError(t, err)
 		require.NotNil(t, selection)
 		require.Equal(t, cheap.ID, selection.Account.ID)

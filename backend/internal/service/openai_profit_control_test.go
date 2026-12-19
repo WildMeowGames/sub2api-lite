@@ -117,67 +117,35 @@ func TestOpenAIProfitControlVetoReason(t *testing.T) {
 		require.Empty(t, reason)
 	})
 
-	t.Run("fresh rate below threshold admits", func(t *testing.T) {
-		account := profitControlTestAccountWithRate(upstreamCostTestAccount(1, "ok", 99, now.Add(-time.Minute), 30*time.Minute), 0.5)
-		vetoed, _ := openAIProfitControlVetoReason(gateCtx(0.7), account)
-		require.False(t, vetoed)
-	})
-
-	t.Run("rate exactly at threshold admits via epsilon", func(t *testing.T) {
-		account := profitControlTestAccountWithRate(upstreamCostTestAccount(1, "ok", 99, now.Add(-time.Minute), 30*time.Minute), 0.7)
-		vetoed, _ := openAIProfitControlVetoReason(gateCtx(0.7), account)
-		require.False(t, vetoed)
-	})
-
-	t.Run("rate within float noise above threshold admits", func(t *testing.T) {
-		account := profitControlTestAccountWithRate(upstreamCostTestAccount(1, "ok", 99, now.Add(-time.Minute), 30*time.Minute), 0.7+1e-12)
-		vetoed, _ := openAIProfitControlVetoReason(gateCtx(0.7), account)
-		require.False(t, vetoed)
-	})
-
-	t.Run("rate above threshold is vetoed", func(t *testing.T) {
-		account := profitControlTestAccountWithRate(upstreamCostTestAccount(1, "ok", 0.1, now.Add(-time.Minute), 30*time.Minute), 0.8)
-		vetoed, reason := openAIProfitControlVetoReason(gateCtx(0.7), account)
-		require.True(t, vetoed)
-		require.Equal(t, openAIProfitFilterReasonThreshold, reason)
-	})
-
-	t.Run("zero threshold only admits free upstream", func(t *testing.T) {
-		free := profitControlTestAccountWithRate(upstreamCostTestAccount(1, "ok", 99, now.Add(-time.Minute), 30*time.Minute), 0)
-		vetoed, _ := openAIProfitControlVetoReason(gateCtx(0), free)
-		require.False(t, vetoed)
-		paid := profitControlTestAccountWithRate(upstreamCostTestAccount(2, "ok", 0, now.Add(-time.Minute), 30*time.Minute), 0.01)
-		vetoed, reason := openAIProfitControlVetoReason(gateCtx(0), paid)
-		require.True(t, vetoed)
-		require.Equal(t, openAIProfitFilterReasonThreshold, reason)
-	})
-
-	t.Run("missing account rate is invalid", func(t *testing.T) {
-		vetoed, reason := openAIProfitControlVetoReason(gateCtx(0.7), upstreamCostTestOAuthAccount(1))
-		require.True(t, vetoed)
-		require.Equal(t, openAIProfitFilterReasonInvalidAccountRate, reason)
-	})
-
-	t.Run("oauth account with manual rate is priceable", func(t *testing.T) {
-		account := profitControlTestAccountWithRate(upstreamCostTestOAuthAccount(1), 0.2)
-		vetoed, _ := openAIProfitControlVetoReason(gateCtx(0.7), account)
-		require.False(t, vetoed)
-	})
-
-	t.Run("stale probe does not affect manual account rate", func(t *testing.T) {
-		account := profitControlTestAccountWithRate(upstreamCostTestAccount(1, "ok", 99, now.Add(-3*time.Hour), 30*time.Minute), 0.1)
-		vetoed, _ := openAIProfitControlVetoReason(gateCtx(0.7), account)
-		require.False(t, vetoed)
-	})
-
-	t.Run("negative and non-finite rates are invalid", func(t *testing.T) {
-		for _, rate := range []float64{-1, math.NaN(), math.Inf(1)} {
-			account := profitControlTestAccountWithRate(upstreamCostTestOAuthAccount(1), rate)
-			vetoed, reason := openAIProfitControlVetoReason(gateCtx(0.7), account)
-			require.True(t, vetoed)
-			require.Equal(t, openAIProfitFilterReasonInvalidAccountRate, reason)
-		}
-	})
+	// Lite removed probe-based pricing and ignores imported account multipliers.
+	// Exercise both sides of the threshold, even for malformed legacy values.
+	for _, tc := range []struct {
+		name    string
+		account *Account
+	}{
+		{"fresh probe", upstreamCostTestAccount(1, "ok", 0.03, now.Add(-time.Minute), 30*time.Minute)},
+		{"stale probe", upstreamCostTestAccount(1, "ok", 99, now.Add(-3*time.Hour), 30*time.Minute)},
+		{"missing rate", upstreamCostTestOAuthAccount(1)},
+		{"manual oauth rate", profitControlTestAccountWithRate(upstreamCostTestOAuthAccount(1), 0.2)},
+		{"free legacy account", profitControlTestAccountWithRate(upstreamCostTestOAuthAccount(1), 0)},
+		{"negative", profitControlTestAccountWithRate(upstreamCostTestOAuthAccount(1), -1)},
+		{"non-finite", profitControlTestAccountWithRate(upstreamCostTestOAuthAccount(1), math.NaN())},
+		{"infinite", profitControlTestAccountWithRate(upstreamCostTestOAuthAccount(1), math.Inf(1))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, 1.0, tc.account.BillingRateMultiplier())
+			for _, threshold := range []float64{1.2, 1, 1 - 1e-12} {
+				vetoed, reason := openAIProfitControlVetoReason(gateCtx(threshold), tc.account)
+				require.False(t, vetoed)
+				require.Empty(t, reason)
+			}
+			for _, threshold := range []float64{0, 0.7} {
+				vetoed, reason := openAIProfitControlVetoReason(gateCtx(threshold), tc.account)
+				require.True(t, vetoed)
+				require.Equal(t, openAIProfitFilterReasonThreshold, reason)
+			}
+		})
+	}
 }
 
 func TestProfitControlSchedulerFiltersCandidates(t *testing.T) {
@@ -209,42 +177,29 @@ func TestProfitControlSchedulerFiltersCandidates(t *testing.T) {
 	}
 	groupID := int64(7)
 
-	t.Run("unprofitable and invalid-rate accounts never win", func(t *testing.T) {
-		// margin 0.5 → 阈值 0.5：expensive(0.8) 超阈值、oauth 倍率缺失，仅 cheap 可选。
-		ctx := profitControlTestCtx(profitControlTestGroup(groupID, 0.5, 0))
-		for i := 0; i < 5; i++ {
-			selection, _, err := svc.SelectAccountWithScheduler(ctx, &groupID, "", "", "gpt-test", nil, OpenAIUpstreamTransportAny, false)
+	t.Run("base rate at threshold admits each account", func(t *testing.T) {
+		ctx := profitControlTestCtx(profitControlTestGroup(groupID, 0, 0))
+		for _, candidate := range []*Account{cheap, expensive, oauth} {
+			excluded := map[int64]struct{}{cheap.ID: {}, expensive.ID: {}, oauth.ID: {}}
+			delete(excluded, candidate.ID)
+			selection, _, err := svc.SelectAccountWithScheduler(ctx, &groupID, "", "", "gpt-test", excluded, OpenAIUpstreamTransportAny, false)
 			require.NoError(t, err)
 			require.NotNil(t, selection)
-			require.Equal(t, cheap.ID, selection.Account.ID)
+			require.Equal(t, candidate.ID, selection.Account.ID)
 			if selection.ReleaseFunc != nil {
 				selection.ReleaseFunc()
 			}
 		}
 	})
 
-	t.Run("all excluded surfaces standard no-available error with profit reasons", func(t *testing.T) {
-		// margin+buffer 0.8 → 阈值 0.2：cheap/expensive 超阈值，oauth 倍率非法。
-		ctx := profitControlTestCtx(profitControlTestGroup(groupID, 0.7, 0.1))
-		selection, _, err := svc.SelectAccountWithScheduler(ctx, &groupID, "", "", "gpt-test", nil, OpenAIUpstreamTransportAny, false)
-		require.Nil(t, selection)
-		require.Error(t, err)
-		require.True(t, errors.Is(err, ErrNoAvailableAccounts))
-		require.Contains(t, err.Error(), openAIProfitFilterReasonThreshold+"=2")
-		require.Contains(t, err.Error(), openAIProfitFilterReasonInvalidAccountRate+"=1")
-	})
-
-	t.Run("manually rated oauth account is admitted", func(t *testing.T) {
-		// 阈值 0.2 排除两个 API Key；OAuth 手工倍率 0.1 可参与调度。
-		profitControlTestAccountWithRate(oauth, 0.1)
-		svc.accountRepo = schedulerTestOpenAIAccountRepo{accounts: []Account{*cheap, *expensive, *oauth}}
-		ctx := profitControlTestCtx(profitControlTestGroup(groupID, 0.7, 0.1))
-		selection, _, err := svc.SelectAccountWithScheduler(ctx, &groupID, "", "", "gpt-test", nil, OpenAIUpstreamTransportAny, false)
-		require.NoError(t, err)
-		require.NotNil(t, selection)
-		require.Equal(t, oauth.ID, selection.Account.ID)
-		if selection.ReleaseFunc != nil {
-			selection.ReleaseFunc()
+	t.Run("manual account rates cannot bypass the Lite base rate", func(t *testing.T) {
+		for _, margin := range []float64{0.5, 0.7} {
+			ctx := profitControlTestCtx(profitControlTestGroup(groupID, margin, 0.1))
+			selection, _, err := svc.SelectAccountWithScheduler(ctx, &groupID, "", "", "gpt-test", nil, OpenAIUpstreamTransportAny, false)
+			require.Nil(t, selection)
+			require.True(t, errors.Is(err, ErrNoAvailableAccounts))
+			require.Contains(t, err.Error(), openAIProfitFilterReasonThreshold+"=3")
+			require.NotContains(t, err.Error(), openAIProfitFilterReasonInvalidAccountRate)
 		}
 	})
 

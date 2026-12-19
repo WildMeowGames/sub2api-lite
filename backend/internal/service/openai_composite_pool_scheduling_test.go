@@ -534,6 +534,8 @@ func TestOpenAICompositePool_PreviousResponseIDPinStaysWithOwnerAccount(t *testi
 	//    previous_response_id 不得悄悄跨平台带走。pin 层已抢到的槽必须先释放
 	//    （ReleaseFunc），再以池内账号重新出号——槽位/租约不得泄漏。
 	repo = newRepo()
+	// Exercise the fixed-slot path: automatic slots use the separate live counter.
+	repo.accounts[0].Extra = map[string]any{ConcurrencyModeKey: "fixed"}
 	acquiredIDs, releasedIDs := []int64{}, []int64{}
 	svc = newCompositePoolAdvancedTestService(t, repo.accounts, &compositePoolTestCache{})
 	svc.concurrencyService = NewConcurrencyService(schedulerTestConcurrencyCache{

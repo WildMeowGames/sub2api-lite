@@ -56,7 +56,7 @@ func profitSlotTestAccount(id int64, rate float64) *service.Account {
 	}
 }
 
-func profitSlotTestContext(t *testing.T, gw *service.OpenAIGatewayService, groupID int64, suppress bool) context.Context {
+func profitSlotTestContext(t *testing.T, gw *service.OpenAIGatewayService, groupID int64, margin float64, suppress bool) context.Context {
 	t.Helper()
 	group := &service.Group{
 		ID:                   groupID,
@@ -66,7 +66,7 @@ func profitSlotTestContext(t *testing.T, gw *service.OpenAIGatewayService, group
 		RateMultiplier:       1.0,
 		SubscriptionType:     service.SubscriptionTypeStandard,
 		ProfitControlEnabled: true,
-		ProfitMinMargin:      0.5,
+		ProfitMinMargin:      margin,
 	}
 	base := context.WithValue(context.Background(), ctxkey.Group, group)
 	if suppress {
@@ -101,7 +101,7 @@ func TestAcquireResponsesAccountSlotProfitRecheck(t *testing.T) {
 		h := newHandler(cache)
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
-		c.Request = httptest.NewRequest("POST", "/v1/responses", nil).WithContext(profitSlotTestContext(t, gw, groupID, false))
+		c.Request = httptest.NewRequest("POST", "/v1/responses", nil).WithContext(profitSlotTestContext(t, gw, groupID, 0.5, false))
 		streamStarted := false
 
 		release, result := h.acquireResponsesAccountSlot(c, &groupID, "", newSelection(profitSlotTestAccount(1, 0.8)), false, &streamStarted, zap.NewNop())
@@ -116,7 +116,7 @@ func TestAcquireResponsesAccountSlotProfitRecheck(t *testing.T) {
 		h := newHandler(cache)
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
-		c.Request = httptest.NewRequest("POST", "/v1/responses", nil).WithContext(profitSlotTestContext(t, gw, groupID, false))
+		c.Request = httptest.NewRequest("POST", "/v1/responses", nil).WithContext(profitSlotTestContext(t, gw, groupID, 0, false))
 		streamStarted := false
 
 		release, result := h.acquireResponsesAccountSlot(c, &groupID, "", newSelection(profitSlotTestAccount(2, 0.3)), false, &streamStarted, zap.NewNop())
@@ -130,7 +130,7 @@ func TestAcquireResponsesAccountSlotProfitRecheck(t *testing.T) {
 		h := newHandler(cache)
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
-		c.Request = httptest.NewRequest("POST", "/v1/responses", nil).WithContext(profitSlotTestContext(t, gw, groupID, true))
+		c.Request = httptest.NewRequest("POST", "/v1/responses", nil).WithContext(profitSlotTestContext(t, gw, groupID, 0.5, true))
 		streamStarted := false
 
 		release, result := h.acquireResponsesAccountSlot(c, &groupID, "", newSelection(profitSlotTestAccount(3, 0.8)), false, &streamStarted, zap.NewNop())
