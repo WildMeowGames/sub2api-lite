@@ -156,7 +156,8 @@
               :class="params.status === key ? 'bg-white text-primary-700 shadow-sm ring-1 ring-primary-200 dark:bg-dark-700 dark:text-primary-300 dark:ring-primary-800' : 'hover:bg-white/70 dark:hover:bg-dark-700'"
               @click="selectCategory(key)">
               {{ zh ? cn : en }}
-              <span v-if="overviewReady" class="tabular-nums opacity-75">{{ (counts[key] || 0) + stockIssueCount(key) }}</span>
+              <span v-if="overviewReady" class="text-sm font-bold leading-none tabular-nums"
+                :class="params.status !== key && 'text-gray-900 dark:text-gray-100'">{{ (counts[key] || 0) + stockIssueCount(key) }}</span>
             </button>
           </div>
           <div class="ml-auto flex items-center gap-1">
