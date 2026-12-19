@@ -1,11 +1,15 @@
 package handler
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -81,42 +85,109 @@ func TestProcurementOffers(t *testing.T) {
 	require.Equal(t, 3, calls)
 }
 
-func TestProcurementTrend(t *testing.T) {
+type quoteRecorder struct {
+	service.ProcurementPrices
+	saved  []string
+	stocks []*int
+}
+
+func (r *quoteRecorder) RecordQuotes(ctx context.Context, product string, offset int, at time.Time, minutes int, quotes []service.PriceQuote) error {
+	r.saved = append(r.saved, product+":"+quotes[0].URL)
+	r.stocks = append(r.stocks, quotes[0].Stock)
+	return nil
+}
+
+func TestProcurementSnapshots(t *testing.T) {
 	t.Setenv("LITE_PRICEAI_PROXY", "")
-	h := NewWorkspaceHandler(nil, nil, nil)
-	calls := 0
-	h.offers.client.Transport = offerTransport(func(r *http.Request) (*http.Response, error) {
-		calls++
-		require.Equal(t, "https://data.priceai.cc", r.URL.Scheme+"://"+r.URL.Host)
-		require.Contains(t, []string{"/site/card-price-trends/v1/products/chatgpt-plus.json", "/site/card-price-trends/v1/products/openai-phone-verification.json"}, r.URL.Path)
-		require.Empty(t, r.URL.RawQuery)
-		require.Empty(t, r.Header.Get("Cookie"))
-		require.Empty(t, r.Header.Get("Authorization"))
-		body := `{"sampledAt":"2026-12-17T12:00:00Z","dates":["2026-12-16","2026-12-17"],"scopes":{"all":[{"tag":"","lowest":[99,99],"average":[99,99]}],"platform":[{"tag":"","lowest":[0.93,0.96],"average":[0.96,1.04]},{"tag":"account_unverified","lowest":[null,3.69],"average":[null,3.698]}]}}`
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	store := &quoteRecorder{}
+	feed := newProcurementFeed(store)
+	status := http.StatusOK
+	stock := "9"
+	feed.client.Transport = offerTransport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"offers":[{"url":"https://example.com/1","price":3.5,"stockCount":` + stock + `}],"total":1}`))}, nil
 	})
-	get := func(product string) *httptest.ResponseRecorder {
+	ctx := context.Background()
+	feed.refresh(ctx)
+	require.Equal(t, []string{"chatgpt-plus:https://example.com/1", "openai-phone-verification:https://example.com/1"}, store.saved)
+	stock = "0"
+	for _, force := range []bool{false, true} {
+		_, err := feed.load(ctx, "chatgpt-plus", 0, force)
+		require.NoError(t, err)
+	}
+	require.Len(t, store.saved, 3)
+	require.Equal(t, 9, *store.stocks[0])
+	require.Equal(t, 0, *store.stocks[2])
+	stock = "null"
+	_, err := feed.load(ctx, "chatgpt-plus", 0, true)
+	require.NoError(t, err)
+	require.Len(t, store.saved, 4)
+	require.Nil(t, store.stocks[3])
+	status = 503
+	page, err := feed.load(ctx, "chatgpt-plus", 0, true)
+	require.NoError(t, err)
+	require.True(t, page.Degraded)
+	require.Len(t, store.saved, 4)
+}
+
+type procurementSettingsStub struct {
+	service.PersonalRepository
+	minutes int
+}
+
+func (s *procurementSettingsStub) ProcurementInterval(context.Context) (int, error) {
+	return s.minutes, nil
+}
+func (s *procurementSettingsStub) SetProcurementInterval(_ context.Context, minutes int) error {
+	s.minutes = minutes
+	return nil
+}
+
+func TestProcurementIntervalSettings(t *testing.T) {
+	t.Setenv("LITE_PRICEAI_PROXY", "")
+	store := &procurementSettingsStub{minutes: 10}
+	h := NewWorkspaceHandler(nil, store, nil)
+	require.Equal(t, 10*time.Minute, h.offers.interval())
+	save := func(value string) int {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
-		c.Request = httptest.NewRequest("GET", "/procurement/trend?product="+product+"&url=ignored", nil)
-		c.Request.Header.Set("Cookie", "local=true")
-		c.Request.Header.Set("Authorization", "local")
-		h.ProcurementTrend(c)
-		return w
+		c.Request = httptest.NewRequest("PUT", "/procurement/settings", strings.NewReader(`{"interval_minutes":`+value+`}`))
+		h.SetProcurementSettings(c)
+		return w.Code
 	}
-	require.Equal(t, 400, get("unknown").Code)
-	plus := get("chatgpt-plus")
-	require.Equal(t, 200, plus.Code)
-	require.Contains(t, plus.Body.String(), `"average":[null,3.698]`)
-	require.Contains(t, plus.Body.String(), `"lowest":[null,3.69]`)
-	require.Equal(t, plus.Body.String(), get("chatgpt-plus").Body.String())
-	require.Contains(t, get("openai-phone-verification").Body.String(), `"lowest":[0.93,0.96]`)
-	require.Equal(t, 2, calls)
-	for _, body := range []string{`{"scopes":{"platform":[{"tag":""}]}}`, `{"sampledAt":"2026-12-17T12:00:00Z","dates":["2026-12-17"],"scopes":{"platform":[{"tag":"account_unverified","lowest":[1],"average":[]}]}}`} {
-		h.offers.pages.Flush()
-		h.offers.client.Transport = offerTransport(func(*http.Request) (*http.Response, error) {
-			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
-		})
-		require.Equal(t, 502, get("chatgpt-plus").Code)
+	for _, invalid := range []string{"0", "-1", "1441", "1.5", "null"} {
+		require.Equal(t, 400, save(invalid))
+	}
+	require.Equal(t, 10, store.minutes)
+	require.Equal(t, 200, save("15"))
+	require.Equal(t, 15*time.Minute, h.offers.interval())
+	require.Len(t, h.offers.changed, 1)
+	require.Equal(t, 200, save("1"))
+	require.Equal(t, 1, store.minutes)
+	require.Equal(t, time.Minute, h.offers.interval())
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("GET", "/procurement/settings", nil)
+	h.ProcurementSettings(c)
+	require.Contains(t, w.Body.String(), `"interval_minutes":1`)
+}
+
+func TestProcurementSamplingLifecycle(t *testing.T) {
+	t.Setenv("LITE_PRICEAI_PROXY", "")
+	store := &procurementSettingsStub{minutes: 23}
+	h := NewWorkspaceHandler(nil, store, nil)
+	sampled := make(chan string, 2)
+	h.offers.client.Transport = offerTransport(func(req *http.Request) (*http.Response, error) {
+		sampled <- req.URL.Path
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"offers":[],"total":0}`))}, nil
+	})
+	stop := h.StartProcurement()
+	defer stop()
+	require.Equal(t, 23*time.Minute, h.offers.interval())
+	for i := 0; i < 2; i++ {
+		select {
+		case <-sampled:
+		case <-time.After(2 * time.Second):
+			t.Fatal("worker did not collect both products at startup")
+		}
 	}
 }

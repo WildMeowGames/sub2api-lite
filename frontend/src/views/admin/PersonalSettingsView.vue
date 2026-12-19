@@ -28,6 +28,25 @@
         </p>
       </div>
       <div class="card p-5 sm:p-6">
+        <h2 class="font-semibold text-gray-900 dark:text-white">{{ zh ? '行情采集间隔' : 'Market sampling interval' }}</h2>
+        <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
+          {{ zh ? '后台自动记录账号和接码的报价、库存。关闭页面后仍会采集，手动刷新也会记录。' : 'Prices and stock are recorded in the background, even when the page is closed. Manual refreshes also save a sample.' }}
+        </p>
+        <form v-if="marketMinutes != null" class="mt-4 flex items-center gap-3 text-sm dark:text-gray-200" @submit.prevent="saveMarket">
+          <label class="flex items-center gap-2">
+            {{ zh ? '每' : 'Every' }}
+            <input v-model.number="marketMinutes" data-testid="market-interval" type="number" step="1" min="1" max="1440"
+              class="input !w-24" required :disabled="savingMarket" />
+            {{ zh ? '分钟采集一次' : 'minutes' }}
+          </label>
+          <button class="btn btn-primary ml-auto" type="submit" :disabled="savingMarket" data-testid="save-market">{{ t('common.save') }}</button>
+        </form>
+        <p v-else-if="marketFailed" role="alert" class="mt-3 text-sm text-red-600">
+          {{ zh ? '未能加载行情设置' : 'Could not load market settings' }}
+          <button class="underline" @click="loadMarket">{{ zh ? '重试' : 'Retry' }}</button>
+        </p>
+      </div>
+      <div class="card p-5 sm:p-6">
         <h2 class="font-semibold text-gray-900 dark:text-white">{{ zh ? '全局 HTTP 代理' : 'Global HTTP proxy' }}</h2>
         <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
           {{ zh ? '所有账号共用，长期有效。两项留空并保存即可恢复直连。' : 'Shared by all accounts with no expiry. Clear both fields and save to connect directly.' }}
@@ -71,6 +90,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useStorage } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { workspaceAPI } from '@/api/workspace'
@@ -109,6 +129,33 @@ async function saveAudio() {
 }
 
 onMounted(loadAudio)
+
+const marketMinutes = ref<number>()
+const savedMinutes = useStorage('procurement.intervalMinutes', 10)
+const savingMarket = ref(false)
+const marketFailed = ref(false)
+async function loadMarket() {
+  marketFailed.value = false
+  try {
+    marketMinutes.value = (await workspaceAPI.procurementSettings()).interval_minutes
+  } catch {
+    marketFailed.value = true
+  }
+}
+async function saveMarket() {
+  if (marketMinutes.value == null || savingMarket.value) return
+  savingMarket.value = true
+  try {
+    const result = await workspaceAPI.saveProcurementSettings(marketMinutes.value)
+    marketMinutes.value = savedMinutes.value = result.interval_minutes
+    app.showSuccess(zh.value ? '行情采集间隔已保存' : 'Sampling interval saved')
+  } catch {
+    app.showError(zh.value ? '未能保存行情采集间隔' : 'Could not save sampling interval')
+  } finally {
+    savingMarket.value = false
+  }
+}
+onMounted(loadMarket)
 
 type Cooldown = { code: number; enabled: boolean; value: number; saving: boolean }
 const rows = ref<Cooldown[]>([])

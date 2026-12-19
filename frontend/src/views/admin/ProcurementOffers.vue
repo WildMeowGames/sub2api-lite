@@ -19,7 +19,8 @@
       </div>
     </div>
 
-    <ProcurementTrend class="card px-5 py-4" :product="product" :observed-at="observedAt" />
+    <ProcurementTrend v-if="loaded || error" class="card px-5 py-4" :product="product" :observed-at="observedAt" :interval-minutes="intervalMinutes" />
+    <div v-if="historyFailed" role="alert" class="text-sm text-amber-700 dark:text-amber-300">{{ t('procurement.saveHistoryFailed') }}</div>
 
     <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
       <div class="flex items-center gap-3 tabular-nums" aria-live="polite">
@@ -113,6 +114,9 @@
             <time :datetime="offer.sourceUpdatedAt || offer.capturedAt">
               {{ t('procurement.updated', { time: formatTime(offer.sourceUpdatedAt || offer.capturedAt) }) }}
             </time>
+            <button v-if="offer.url" type="button" class="external ml-auto" @click="history = { shop: shop.name, offer }">
+              {{ t('procurement.history') }}
+            </button>
             <span>{{ offer.url.startsWith('https://wzyp.cn/') ? 'wzyp' : offer.url.startsWith('https://www.16688.') ? '16688' : '' }}</span>
           </footer>
         </div>
@@ -131,11 +135,18 @@
         {{ t('procurement.more') }} ({{ offers.length }}/{{ total }})
       </button>
     </div>
-    <p v-else-if="nextOffset > 300 && total > nextOffset" class="text-center text-xs text-gray-500">{{ t('procurement.limitReached') }}</p>  </section>
+    <p v-else-if="nextOffset > 300 && total > nextOffset" class="text-center text-xs text-gray-500">{{ t('procurement.limitReached') }}</p>
+    <BaseDialog v-if="history" show width="wide" :title="history.shop" @close="history = null">
+      <a class="external mb-4 text-sm" :href="history.offer.url" target="_blank" rel="noopener noreferrer">
+        {{ history.offer.sourceTitle }} <Icon name="externalLink" size="xs" />
+      </a>
+      <ProcurementTrend :product="product" :link="history.offer.url" :observed-at="observedAt" :interval-minutes="intervalMinutes" />
+    </BaseDialog>
+  </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useStorage } from '@vueuse/core'
 import { workspaceAPI, type ProcurementOffer, type ProcurementProduct } from '@/api/workspace'
@@ -143,6 +154,7 @@ import Icon from '@/components/icons/Icon.vue'
 import { availability, formatQuote, groupMerchants } from './procurement'
 import { sourceCounts } from './merchantQuality'
 import { bookAPI } from '@/api/purchaseBook'
+import BaseDialog from '@/components/common/BaseDialog.vue'
 import ProcurementTrend from './ProcurementTrend.vue'
 
 const emit = defineEmits<{ register: [offer: ProcurementOffer] }>()
@@ -175,8 +187,11 @@ const nextOffset = ref(0)
 const requestedOffset = ref(0)
 const generatedAt = ref('')
 const observedAt = ref('')
+const historyFailed = ref(false)
+const history = shallowRef<{ shop: string; offer: ProcurementOffer } | null>(null)
 let loadedThrough = 0
 const loading = ref(false)
+const intervalMinutes = useStorage('procurement.intervalMinutes', 10)
 const loaded = ref(false)
 const degraded = ref(false)
 const error = ref('')
@@ -215,7 +230,7 @@ let timer: number | undefined
 function schedule() {
   window.clearTimeout(timer)
   if (!active) return
-  const next = Date.parse(observedAt.value) + 305000 - Date.now()
+  const next = Date.parse(observedAt.value) + intervalMinutes.value * 60000 + 5000 - Date.now()
   const delay = !Number.isFinite(next) || degraded.value || error.value ? 60000 : Math.max(15000, next)
   timer = window.setTimeout(() => load(0), delay)
 }
@@ -229,6 +244,7 @@ async function load(offset: number, manual = false) {
     const byId = new Map((offset ? offers.value : []).map(offer => [offer.id, offer]))
     const lastOffset = offset || Math.max(0, loadedThrough)
     let stale = offset > 0 && degraded.value
+    let missed = offset > 0 && historyFailed.value
     let timestamp = observedAt.value
     let latest = generatedAt.value
     let count = total.value
@@ -239,10 +255,12 @@ async function load(offset: number, manual = false) {
       for (const offer of page.offers) byId.set(offer.id, offer)
       count = page.total
       if (!current) {
+        intervalMinutes.value = page.intervalMinutes
         latest = page.generatedAt
         timestamp = page.observedAt
       }
       stale ||= page.degraded
+      missed ||= !!page.historyFailed
       next = page.offers.length === 30 ? current + page.offers.length : 0
       if (!next || next >= count || next > lastOffset) break
       current = next
@@ -254,6 +272,7 @@ async function load(offset: number, manual = false) {
     generatedAt.value = latest
     observedAt.value = timestamp
     degraded.value = stale
+    historyFailed.value = missed
     loaded.value = true
   } catch (cause) {
     error.value = (cause as { status?: number }).status === 429 ? 'procurement.limited' : 'procurement.failed'
@@ -262,6 +281,8 @@ async function load(offset: number, manual = false) {
     schedule()
   }
 }
+
+watch(intervalMinutes, schedule)
 
 function stop() {
   active = false
@@ -289,7 +310,7 @@ async function refreshSummary(){
 onActivated(() => {
   active = true
   void refreshSummary().catch(()=>{summary.value=new Map()})
-  if (!loaded.value || Date.now() - Date.parse(observedAt.value) >= 300000) load(0)
+  if (!loaded.value || Date.now() - Date.parse(observedAt.value) >= intervalMinutes.value * 60000) load(0)
   else schedule()
 })
 onDeactivated(stop)

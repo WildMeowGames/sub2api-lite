@@ -23,7 +23,9 @@ func RegisterPersonalRoutes(v1 *gin.RouterGroup, h *handler.Handlers, owner midd
 	authenticated.GET("/procurement/analysis", h.Workspace.TrackOperation("analysis", "compare"), h.Workspace.Analysis)
 	authenticated.POST("/procurement/actions/:action", h.Workspace.BookCommand)
 	authenticated.GET("/procurement/offers", h.Workspace.ProcurementOffers)
-	authenticated.GET("/procurement/trend", h.Workspace.ProcurementTrend)
+	authenticated.GET("/procurement/history", h.Workspace.ProcurementHistory)
+	authenticated.GET("/procurement/settings", h.Workspace.ProcurementSettings)
+	authenticated.PUT("/procurement/settings", h.Workspace.SetProcurementSettings)
 	authenticated.GET("/proxy", h.Workspace.GetProxy)
 	authenticated.PUT("/proxy", h.Workspace.SetProxy)
 	// 使用记录（聚合统计属重查询，叠加更严格的按用户限流）

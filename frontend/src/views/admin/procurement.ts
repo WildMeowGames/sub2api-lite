@@ -3,10 +3,11 @@ import { nameMatcher } from '@/utils/nameSearch'
 import { sanitizeUrl } from '@/utils/url'
 
 export function availability(offer: ProcurementOffer) {
-  if (offer.stockCount === 0 || offer.status === 'out_of_stock' || offer.effectiveStatus === 'sold_out') {
+  if (offer.stockCount === 0 || offer.status === 'out_of_stock' || offer.effectiveStatus === 'sold_out' ||
+    (offer.stockCount != null && offer.stockCount > 0 && offer.stockCount < (offer.minOrderQuantity ?? 1))) {
     return 'outOfStock'
   }
-  if (offer.effectiveStatus ? offer.effectiveStatus === 'available' : offer.status === 'in_stock') {
+  if (offer.effectiveStatus ? offer.effectiveStatus === 'available' : ['in_stock', 'low_stock'].includes(offer.status)) {
     return 'inStock'
   }
   return 'unknown'
@@ -45,7 +46,8 @@ export function groupMerchants(offers: ProcurementOffer[], search = '') {
   return [...groups.values()].sort((a, b) => compareOffers(a.offers[0], b.offers[0]))
 }
 
+const quoteFormat = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 3 })
 export function formatQuote(price: number | null | undefined, currency = 'CNY') {
   if (price == null) return '—'
-  return (currency === 'CNY' ? '¥' : currency + ' ') + price.toFixed(2)
+  return (currency === 'CNY' ? '¥' : currency + ' ') + quoteFormat.format(price)
 }

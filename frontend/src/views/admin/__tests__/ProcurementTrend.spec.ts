@@ -2,52 +2,60 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ProcurementTrend from '../ProcurementTrend.vue'
 
-const api = vi.hoisted(() => ({ trend: vi.fn() }))
+const api = vi.hoisted(() => ({ priceHistory: vi.fn(), market: vi.fn() }))
 vi.mock('@/api/workspace', () => ({ workspaceAPI: api }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('vue-chartjs', () => ({ Line: { name: 'TrendLine', props: ['data', 'options'], template: '<div />' } }))
 
-vi.mock('@/utils/format', () => ({ formatDateTime: (value: string) => value }))
-
-describe('PriceAI trend', () => {
-  const props = { product: 'chatgpt-plus' as const, observedAt: '2026-12-17T10:41:56Z' }
-  const feed = {
-    sampledAt: props.observedAt,
-    dates: Array.from({ length: 8 }, (_, i) => '2026-12-' + (10 + i)),
-    lowest: [2, null, null, null, 3.91, 3.91, 3.6, 3.69],
-    average: [3, null, null, null, 4.014, 4.026, 3.768, 3.698]
-  }
-  beforeEach(() => {
-    localStorage.clear()
-    api.trend.mockReset().mockResolvedValue(feed)
-  })
-  const render = () => mount(ProcurementTrend, { props, global: { stubs: { Icon: true } } })
-  it('keeps source dates, missing samples and the exact PriceAI series', async () => {
-    const wrapper = render()
+describe('inventory history', () => {
+  beforeEach(() => localStorage.clear())
+  const at = (i: number) => new Date(1700000000000 + i * 300000).toISOString()
+  const props = { product: 'chatgpt-plus' as const, observedAt: at(2), intervalMinutes: 10 }
+  it('plots unchanged prices with stock changes and gaps, including zero', async () => {
+    api.priceHistory.mockResolvedValue([9, null, 0].map((stock, i) => ({
+      at: at(i), interval_minutes: 10, price: 3.5, currency: 'CNY', stock, available: stock !== 0
+    })))
+    const wrapper = mount(ProcurementTrend, { props: { ...props, link: 'https://example.org/1' } })
     await flushPromises()
-    const chart = () => wrapper.getComponent({ name: 'TrendLine' }).props('data')
-    expect(api.trend).toHaveBeenCalledWith('chatgpt-plus')
-    expect(chart().labels).toEqual(feed.dates.slice(-7).map(d => d.slice(5)))
-    expect(chart().datasets[0].data).toEqual(feed.lowest.slice(-7))
-    expect(chart().datasets[1].data).toEqual(feed.average.slice(-7))
-    expect(chart().datasets[0].spanGaps).toBe(false)
+    const datasets = wrapper.getComponent({ name: 'TrendLine' }).props('data').datasets
+    expect(datasets.map((d: { yAxisID: string }) => d.yAxisID)).toEqual(['y', 'stock'])
+    expect(datasets[1].data.map((p: { y: number | null }) => p.y)).toEqual([9, null, 0])
+    expect(datasets[1].spanGaps).toBe(false)
+    expect(wrapper.text()).toContain('procurement.inventory 0')
+    wrapper.unmount()
+  })
+  it('shows reported totals in the market overview and table', async () => {
+    api.market.mockResolvedValue([null, 52].map((stock, i) => ({
+      at: at(i), interval_minutes: 10, low: 3, median: 5, stock, stock_samples: i, shops: 2, samples: 3, up: 0, down: 0, flat: 0
+    })))
+    const wrapper = mount(ProcurementTrend, { props, global: { stubs: { Icon: true } } })
+    await flushPromises()
+    expect(wrapper.getComponent({ name: 'TrendLine' }).props('data').datasets[2].data[1].y).toBe(52)
+    await wrapper.findAll('button').find(b => b.text() === 'procurement.table')!.trigger('click')
+    expect(wrapper.findAll('tbody tr').map(row => row.findAll('td')[4].text())).toEqual(['52', '—'])
+    wrapper.unmount()
+  })
+  it('uses the original sampling intervals after changes and remembers the range', async () => {
+    api.priceHistory.mockResolvedValue([0, 2, 6].map(i => ({
+      at: at(i), interval_minutes: 10, price: 3.5, stock: 1, currency: 'CNY', available: true
+    })))
+    const item = { ...props, intervalMinutes: 1, link: 'https://example.org/other' }
+    const wrapper = mount(ProcurementTrend, { props: item })
+    await flushPromises()
+    expect(api.priceHistory).toHaveBeenLastCalledWith(props.product, 168, item.link)
+    const dataset = wrapper.getComponent({ name: 'TrendLine' }).props('data').datasets[0]
+    const stroke = (i: number) => dataset.segment.borderColor({
+      p0: { parsed: dataset.data[i] }, p1: { parsed: dataset.data[i + 1] },
+      p0DataIndex: i, p1DataIndex: i + 1
+    })
+    expect(stroke(0)).toBe(dataset.borderColor)
+    expect(stroke(1)).toBe('transparent')
     await wrapper.findAll('button')[1].trigger('click')
-    expect(chart().datasets[1].data).toEqual(feed.average)
-    await wrapper.findAll('button')[2].trigger('click')
-    expect(wrapper.get('tbody tr').text()).toContain('¥3.698')
-    expect(wrapper.findAll('tbody tr')).toHaveLength(8)
-    expect(api.trend).toHaveBeenCalledTimes(1)
-    wrapper.unmount()
-  })
-  it('never displays the previous product when a different feed fails', async () => {
-    const wrapper = render()
     await flushPromises()
-    api.trend.mockRejectedValueOnce(new Error('unavailable'))
-    await wrapper.setProps({ product: 'openai-phone-verification' })
-    await flushPromises()
-    expect(wrapper.find('[role="alert"]').exists()).toBe(true)
-    expect(wrapper.text()).not.toContain('3.698')
-    expect(wrapper.findComponent({ name: 'TrendLine' }).exists()).toBe(false)
     wrapper.unmount()
+    const again = mount(ProcurementTrend, { props: item })
+    await flushPromises()
+    expect(api.priceHistory).toHaveBeenLastCalledWith(props.product, 6, item.link)
+    again.unmount()
   })
 })

@@ -21,7 +21,7 @@ type WorkspaceHandler struct {
 }
 
 func NewWorkspaceHandler(keys *service.APIKeyService, repo service.PersonalRepository, cipher service.SecretEncryptor) *WorkspaceHandler {
-	offers := newProcurementFeed()
+	offers := newProcurementFeed(repo)
 	if offers != nil {
 		offers.journal, _ = repo.(service.LiteActivityWriter)
 	}
