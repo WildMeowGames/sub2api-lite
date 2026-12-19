@@ -1184,7 +1184,7 @@ export default {
       autoConcurrency: 'Automatic',
       fixedConcurrency: 'Fixed',
       concurrencyLimit: 'Request limit',
-      autoConcurrencyHint: 'Use the eligible account with the fewest in-flight requests.',
+      autoConcurrencyHint: 'Choose the least busy eligible account. Break ties by account priority, earliest 7d reset, earliest 5h reset, then least recent use.',
       concurrency: 'Concurrency',
       loadFactor: 'Load Factor',
       loadFactorHint: 'Higher load factor increases scheduling frequency',

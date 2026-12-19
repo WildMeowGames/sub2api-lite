@@ -2,10 +2,33 @@ package service
 
 import (
 	"context"
+	"math"
 	"sort"
 	"strings"
 	"time"
 )
+
+type automaticConcurrencyCandidate struct {
+	*Account
+	reset7d, reset5h time.Duration
+}
+
+// Read both windows once per candidate, relative to the same instant for the
+// entire selection. Expired or missing windows sort after future resets.
+func automaticCandidateAt(a *Account, now time.Time) automaticConcurrencyCandidate {
+	delay := func(window string) time.Duration {
+		if at, ok := openAICodexWindowResetAt(a.Extra, window); ok && at.After(now) {
+			return at.Sub(now)
+		}
+		return math.MaxInt64
+	}
+	return automaticConcurrencyCandidate{Account: a, reset7d: delay("7d"), reset5h: delay("5h")}
+}
+
+func (c automaticConcurrencyCandidate) exhausted() bool {
+	return (c.reset7d != math.MaxInt64 && readOpenAIQuotaUsedPercent(c.Extra, "7d") >= 100) ||
+		(c.reset5h != math.MaxInt64 && readOpenAIQuotaUsedPercent(c.Extra, "5h") >= 100)
+}
 
 // Both scheduler variants enter here before ordinary stickiness or top-K
 // sampling. An entirely fixed pool keeps its original scheduling and wait plans.
@@ -30,7 +53,7 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 		ctx = withOpenAIImageSizeStickyAccount(ctx, req.StickyAccountID)
 	}
 	req.RequirePrivacySet = s.openAIGroupRequiresPrivacySet(ctx, req.GroupID)
-	candidates := make([]*Account, 0, len(accounts))
+	candidates := make([]automaticConcurrencyCandidate, 0, len(accounts))
 	for i := range accounts {
 		a := &accounts[i]
 		if _, excluded := req.ExcludedIDs[a.ID]; excluded {
@@ -44,7 +67,10 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 			continue
 		}
 		handled = handled || a.AutomaticConcurrency()
-		candidates = append(candidates, a)
+		candidate := automaticCandidateAt(a, start)
+		if !candidate.exhausted() {
+			candidates = append(candidates, candidate)
+		}
 	}
 	if !handled {
 		return
@@ -64,10 +90,19 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 	// Redis compares real slot counts first. The order here only breaks ties.
 	sort.SliceStable(candidates, func(i, j int) bool {
 		a, b := candidates[i], candidates[j]
-		if s.isBetterAccount(a, b) {
+		if a.Priority != b.Priority {
+			return a.Priority < b.Priority
+		}
+		if a.reset7d != b.reset7d {
+			return a.reset7d < b.reset7d
+		}
+		if a.reset5h != b.reset5h {
+			return a.reset5h < b.reset5h
+		}
+		if s.isBetterAccount(a.Account, b.Account) {
 			return true
 		}
-		if s.isBetterAccount(b, a) {
+		if s.isBetterAccount(b.Account, a.Account) {
 			return false
 		}
 		return a.ID == req.StickyAccountID && b.ID != req.StickyAccountID
@@ -95,13 +130,14 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 			release()
 			return nil, decision, true, ErrNoAvailableAccounts
 		}
-		fresh := s.resolveFreshSchedulableOpenAIAccount(ctx, candidates[i], req.Platform, req.RequestedModel, req.RequireCompact, req.RequiredCapability)
+		fresh := s.resolveFreshSchedulableOpenAIAccount(ctx, candidates[i].Account, req.Platform, req.RequestedModel, req.RequireCompact, req.RequiredCapability)
 		fresh = s.recheckSelectedOpenAIAccountFromDB(ctx, fresh, req.GroupID, req.Platform, req.RequestedModel, req.RequireCompact, req.RequiredCapability)
 		if ctx.Err() != nil {
 			release()
 			return nil, decision, true, ctx.Err()
 		}
-		if fresh == nil || !scheduler.isAccountTransportCompatible(fresh, req.RequiredTransport) ||
+		if fresh == nil || automaticCandidateAt(fresh, time.Now()).exhausted() ||
+			!scheduler.isAccountTransportCompatible(fresh, req.RequiredTransport) ||
 			!scheduler.isAccountRequestCompatible(ctx, fresh, req) || (req.RequireCompact && openAICompactSupportTier(fresh) == 0) {
 			// The snapshot may lag a manual pause or a new upstream rate limit.
 			release()

@@ -1298,7 +1298,7 @@ export default {
       autoConcurrency: '自动并发',
       fixedConcurrency: '固定并发',
       concurrencyLimit: '并发上限',
-      autoConcurrencyHint: '优先使用在途请求最少的可用账号。',
+      autoConcurrencyHint: '优先选并发最少的可用账号。并发相同，先看账号优先级，再依次选 7d、5h 额度更早重置的账号，最后选最久未使用的账号。',
       concurrency: '并发数',
       loadFactor: '负载因子',
       loadFactorHint: '提高负载因子可以提高对账号的调度频率',
