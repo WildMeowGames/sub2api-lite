@@ -43,7 +43,11 @@ describe('inventory history', () => {
     const wrapper = mount(ProcurementTrend, { props: item })
     await flushPromises()
     expect(api.priceHistory).toHaveBeenLastCalledWith(props.product, 168, item.link)
-    const dataset = wrapper.getComponent({ name: 'TrendLine' }).props('data').datasets[0]
+    const chart = wrapper.getComponent({ name: 'TrendLine' })
+    const tick = chart.props('options').scales.x.ticks.callback
+    const ticks = [0, 20_000].map(value => ({ value }))
+    expect(tick(0, 0, ticks)).not.toBe(tick(20_000, 1, ticks))
+    const dataset = chart.props('data').datasets[0]
     const stroke = (i: number) => dataset.segment.borderColor({
       p0: { parsed: dataset.data[i] }, p1: { parsed: dataset.data[i + 1] },
       p0DataIndex: i, p1DataIndex: i + 1

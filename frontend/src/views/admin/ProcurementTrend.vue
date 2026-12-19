@@ -152,11 +152,11 @@ const stats = computed(() => [
 ])
 const columns = computed(() => props.link ? ['recorded', 'price', 'inventory', 'status'] : ['recorded', 'low', 'median', 'shops', 'knownStock', 'moves'])
 
-function localTime(value: string | number, long = false) {
+function localTime(value: string | number, long = false, seconds = long) {
   const d = new Date(value)
   const pad = (n: number) => String(n).padStart(2, '0')
-  return (long || hours.value > 24 ? pad(d.getMonth() + 1) + '/' + pad(d.getDate()) + ' ' : '') +
-    pad(d.getHours()) + ':' + pad(d.getMinutes()) + (long ? ':' + pad(d.getSeconds()) : '')
+  return (long || (hours.value > 24 && !seconds) ? pad(d.getMonth() + 1) + '/' + pad(d.getDate()) + ' ' : '') +
+    pad(d.getHours()) + ':' + pad(d.getMinutes()) + (seconds ? ':' + pad(d.getSeconds()) : '')
 }
 
 const data = computed(() => ({
@@ -202,7 +202,10 @@ const options: ChartOptions<'line'> = {
     } }
   },
   scales: {
-    x: { type: 'linear', grid: { display: false }, ticks: { callback: value => localTime(Number(value)), maxTicksLimit: 6, maxRotation: 0 } },
+    x: { type: 'linear', grid: { display: false }, ticks: {
+      callback: (value, _index, ticks) => localTime(Number(value), false, ticks.length > 1 && ticks[1].value - ticks[0].value < 60_000),
+      maxTicksLimit: 6, maxRotation: 0
+    } },
     stock: { type: 'linear', position: 'right', display: 'auto', beginAtZero: true, grid: { display: false },
       ticks: { maxTicksLimit: 5, precision: 0, color: colors.stock, callback: value => formatStock(Number(value)) } },
     y: { grace: '10%', grid: { color: 'rgba(148,163,184,0.15)' }, ticks: { maxTicksLimit: 5, callback: value => formatQuote(Number(value), latestQuote.value?.currency) } }

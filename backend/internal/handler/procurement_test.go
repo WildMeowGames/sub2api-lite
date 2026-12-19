@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -175,19 +176,32 @@ func TestProcurementSamplingLifecycle(t *testing.T) {
 	t.Setenv("LITE_PRICEAI_PROXY", "")
 	store := &procurementSettingsStub{minutes: 23}
 	h := NewWorkspaceHandler(nil, store, nil)
-	sampled := make(chan string, 2)
-	h.offers.client.Transport = offerTransport(func(req *http.Request) (*http.Response, error) {
-		sampled <- req.URL.Path
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"offers":[],"total":0}`))}, nil
+	synctest.Test(t, func(t *testing.T) {
+		h.offers.changed = make(chan struct{}, 1)
+		calls := 0
+		h.offers.client.Transport = offerTransport(func(req *http.Request) (*http.Response, error) {
+			calls++
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"offers":[],"total":0}`))}, nil
+		})
+		stop := h.StartProcurement()
+		defer stop()
+		synctest.Wait()
+		require.Equal(t, 23*time.Minute, h.offers.interval())
+		require.Equal(t, 2, calls)
+		time.Sleep(23 * time.Minute)
+		synctest.Wait()
+		require.Equal(t, 4, calls)
+
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest("PUT", "/procurement/settings", strings.NewReader(`{"interval_minutes":1}`))
+		h.SetProcurementSettings(c)
+		require.Equal(t, 200, w.Code)
+		synctest.Wait()
+		time.Sleep(59 * time.Second)
+		require.Equal(t, 4, calls)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.Equal(t, 6, calls)
 	})
-	stop := h.StartProcurement()
-	defer stop()
-	require.Equal(t, 23*time.Minute, h.offers.interval())
-	for i := 0; i < 2; i++ {
-		select {
-		case <-sampled:
-		case <-time.After(2 * time.Second):
-			t.Fatal("worker did not collect both products at startup")
-		}
-	}
 }
