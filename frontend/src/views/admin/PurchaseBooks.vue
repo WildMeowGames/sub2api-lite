@@ -138,7 +138,7 @@
                       <span class="h-1.5 w-1.5 rounded-full bg-current"></span>{{ inventoryLabels[state] || names[state] }}
                     </span>
                     <small v-if="job && state === 'processing'">{{ names[job.phase || job.status] || names[job.status] }}</small>
-                    <small v-else-if="job?.reason && ['failed', 'verification', 'banned', 'reauth'].includes(state)"
+                    <small v-else-if="job?.reason && job.status !== 'done' && ['failed', 'verification', 'banned', 'reauth'].includes(state)"
                       class="max-w-52 truncate" :title="names[job.reason] || job.reason">{{ names[job.reason] || job.reason }}</small>
                     <small v-else-if="s.phone_verified && !s.account_id">已接码</small>
                     <small v-if="job?.retry_at">自动重试 {{ dateTime(job.retry_at) }}</small>
@@ -181,7 +181,7 @@
                       <a class="text-primary-600 hover:underline" :href="'/usage?view=activity&job=' + j.id" target="_blank" rel="noopener">
                         {{ j.unit_id ? '库存登录' : '重新授权' }} #{{ j.id }}</a>
                       <span>{{ names[j.phase || ''] || names[j.status] }} · {{ dateTime(j.updated_at) }}</span>
-                      <span v-if="j.reason && j.reason !== 'verified'">{{ j.phase === 'inventory_imported' ? '原登录结果 · ' : '' }}{{ names[j.reason] || j.reason }}</span>
+                      <span v-if="j.status !== 'done' && j.reason && j.reason !== 'verified'">{{ names[j.reason] || j.reason }}</span>
                       <button v-if="j.status === 'waiting'" @click="changeJob('pause', j)">暂停</button>
                       <button v-if="!['done', 'skipped', 'checking'].includes(j.status)" @click="changeJob('skip', j)">跳过并释放</button>
                       <div v-for="h in holds(j.id)" :key="h.id" class="space-x-2">

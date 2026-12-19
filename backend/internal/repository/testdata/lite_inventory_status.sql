@@ -42,12 +42,20 @@ BEGIN
  INSERT INTO lite_activity(occurred_at,scope,step,outcome,reason,job_id)
   VALUES(confirmed,'authorization','login_failed','failed','email_verification_required',jid);
  UPDATE lite_units SET account_id=aid,used_at=now(),reserved_at=NULL WHERE id=uid;
- UPDATE lite_authorizations SET status='done',phase='inventory_imported',account_id=aid,reason='email_verification_required' WHERE id=jid;
+ UPDATE lite_authorizations SET account_id=aid,reason='email_verification_required' WHERE id=jid;
  SELECT snapshot INTO STRICT row_snapshot FROM lite_current_access WHERE account_id=aid AND category='verification';
  ASSERT (row_snapshot->>'confirmed_at')::timestamptz=confirmed;
  ASSERT row_snapshot->>'five_used'='0' AND row_snapshot->>'seven_used'='80';
  ASSERT (SELECT schedulable AND status='active' FROM accounts WHERE id=aid);
- INSERT INTO lite_authorizations(account_id,status,reason,updated_at) VALUES(aid,'done','verified',now()+interval '1 second');
+ -- Historical login failures remain in the journal and cannot tag imported accounts.
+ UPDATE lite_authorizations SET status='done',phase='inventory_imported' WHERE id=jid;
+ ASSERT NOT EXISTS(SELECT FROM lite_current_access WHERE account_id=aid);
+ UPDATE lite_authorizations SET reason='account_deactivated' WHERE id=jid;
+ ASSERT NOT EXISTS(SELECT FROM lite_current_access WHERE account_id=aid);
+ ASSERT EXISTS(SELECT FROM lite_activity WHERE job_id=jid AND reason='email_verification_required');
+ INSERT INTO lite_authorizations(account_id,status,reason,updated_at) VALUES(aid,'failed','email_verification_required',now()+interval '1 second');
+ ASSERT EXISTS(SELECT FROM lite_current_access WHERE account_id=aid AND category='verification');
+ INSERT INTO lite_authorizations(account_id,status,reason,updated_at) VALUES(aid,'done','verified',now()+interval '2 seconds');
  ASSERT NOT EXISTS(SELECT FROM lite_current_access WHERE account_id=aid);
  RAISE NOTICE 'Zero-cost purchases, amount changes, explicit classification, preserved scheduling and first-response quotas passed';
 END;

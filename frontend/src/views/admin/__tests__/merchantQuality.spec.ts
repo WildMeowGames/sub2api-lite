@@ -74,16 +74,20 @@ describe('商家七日表现', () => {
     expect(row).toMatchObject({ accountUnits: 4, orders: 2, paid: 1000, cost: 1000, weekCost: 667, healthy: 2 })
     expect(row.week.find(s => s.id === 103)?.paid).toBe(0)
   })
-  it('手动关联后保留明确结论，封禁历史不重复计数，新授权成功后解除二验分类', () => {
+  it('导入后忽略旧登录结果，仍统计独立的封禁凭据和新验证要求', () => {
     const { b } = sample()
     b.jobs = [
       { id: 1, unit_id: 1, account_id: 101, status: 'done', phase: 'inventory_imported', reason: 'account_deactivated' },
       { id: 2, unit_id: 2, account_id: 102, status: 'done', phase: 'inventory_imported', reason: 'phone_verification_required' }
     ] as Books['jobs']
     const row = () => merchantQuality(b, '', undefined, now)[0]
-    expect(row()).toMatchObject({ banned: 1, verification: 1 })
-    b.jobs.push({ id: 3, account_id: 102, status: 'done', reason: 'verified' } as Books['jobs'][number])
     expect(row()).toMatchObject({ banned: 1, verification: 0 })
+    b.source_history = {}
+    expect(row()).toMatchObject({ banned: 0, verification: 0 })
+    b.jobs.push({ id: 3, account_id: 102, status: 'failed', reason: 'email_verification_required' } as Books['jobs'][number])
+    expect(row()).toMatchObject({ banned: 0, verification: 1 })
+    b.jobs.push({ id: 4, account_id: 102, status: 'done', reason: 'verified' } as Books['jobs'][number])
+    expect(row()).toMatchObject({ banned: 0, verification: 0 })
   })
   it('已用后再次绑定时，接码按实际消耗时间或对应任务只分配一次，其他币种不混加', () => {
     const { b, stock, order } = sample()

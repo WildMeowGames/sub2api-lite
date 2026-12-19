@@ -30,7 +30,7 @@ export function categoryCounts(rows: OverviewRows) {
 }
 
 export function jobIssue(j: Job) {
-  if (j.status === 'done' && j.phase !== 'inventory_imported') return ''
+  if (j.status === 'done') return ''
   if (j.reason === 'account_deleted' || j.reason === 'account_deactivated') return 'banned'
   if (j.status !== 'skipped' && (j.reason === 'email_verification_required' || j.reason === 'phone_verification_required')) return 'verification'
   return ''
