@@ -46,7 +46,7 @@
             {{ stamp(data.detected) }} {{ label(data.verdict) }}
           </strong>
           <strong v-else-if="data.prior"
-            >可能变化区间　{{ stamp(data.prior) }} 正常 → {{ stamp(data.detected) }} 降智</strong
+            >可能变化区间&emsp;{{ stamp(data.prior) }} 正常 → {{ stamp(data.detected) }} 降智</strong
           >
           <strong v-else>{{ stamp(data.detected) }} 首次观察到降智，缺少先前的正常检测</strong>
           <p class="mt-1 text-xs">

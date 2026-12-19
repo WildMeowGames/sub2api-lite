@@ -207,8 +207,8 @@ describe('API Client', () => {
       expect(adapter.mock.calls[1][0].headers.get('X-User-UI-Request')).toBeFalsy()
     })
 
-    it('管理页调用共享 API 时同时带 Admin 与 User UI 标记', async () => {
-      window.history.replaceState({}, '', '/admin/dashboard')
+    it('账号管理页调用使用记录 API 时同时带 Admin 与 User UI 标记', async () => {
+      window.history.replaceState({}, '', '/admin/accounts')
       const adapter = vi.fn().mockResolvedValue({
         status: 200,
         data: { code: 0, data: {} },
@@ -218,7 +218,7 @@ describe('API Client', () => {
       })
       apiClient.defaults.adapter = adapter
 
-      await apiClient.get('/keys')
+      await apiClient.get('/usage')
 
       const config = adapter.mock.calls[0][0]
       expect(config.headers.get('X-Admin-UI-Request')).toBe('1')

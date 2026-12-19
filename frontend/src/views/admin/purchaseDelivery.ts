@@ -15,6 +15,8 @@ export function parseDelivery(text: string, kind: Product) {
     if (kind === 'account') {
       if (instruction.test(line)) continue
       const columns = line.split('----')
+      // Reject hidden ASCII control characters in the pasted delivery line.
+      // eslint-disable-next-line no-control-regex
       if (columns.length !== 3 || columns.some(value => !value) || /[\s\x00-\x1f]|-{5}/u.test(line)) {
         if (line.includes('--')) invalidLines.push(i + 1)
         continue
