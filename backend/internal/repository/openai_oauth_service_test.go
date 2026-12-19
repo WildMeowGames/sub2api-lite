@@ -364,7 +364,7 @@ func TestLiteDeletedOAuthResponse(t *testing.T) {
 	if got := oauthAccountDeleted(400, `{"error":{"code":"account_deleted","email":"test@example.invalid","chatgpt_account_id":"a"}}`); got == nil || got.Email != "test@example.invalid" || got.AccountID != "a" {
 		t.Fatal("missing provider identity")
 	}
-	for _, raw := range []string{`{"error":{"code":"account_deleted","code":"unverified"}}`, `{"error":{"code":"account_deactivated","message":"Your account has been deleted."}}`, `{"email":"a","error":{"code":"account_deleted","email":"b"}}`} {
+	for _, raw := range []string{`{"error":{"code":"account_deleted","code":"unverified"}}`, `{"code":"account_deleted","error":{"code":"account_deactivated"}}`, `{"email":"a","error":{"code":"account_deleted","email":"b"}}`} {
 		if oauthAccountDeleted(401, raw) != nil {
 			t.Fatal("ambiguous OAuth response")
 		}
@@ -373,7 +373,9 @@ func TestLiteDeletedOAuthResponse(t *testing.T) {
 		`{"error":{"code":"account_deleted"}}`:                   true,
 		`{"error_description":"Your account has been deleted."}`: true,
 		`{"error":"invalid_grant"}`:                              false,
-		`{"error":{"code":"account_deactivated","message":"Your account has been deleted or deactivated."}}`: false,
+		`{"error":{"code":"account_deactivated","message":"Your account has been deleted or deactivated."}}`: true,
+		`{"error":{"code":"account_deactivated","message":"Your account has been deleted."}}`:                true,
+		`{"error":{"message":"Your account has been deleted or deactivated."}}`:                              false,
 		`{"input":{"error":{"code":"account_deleted"}}}`:                                                     false,
 	} {
 		if (oauthAccountDeleted(401, body) != nil) != want || oauthAccountDeleted(502, body) != nil {

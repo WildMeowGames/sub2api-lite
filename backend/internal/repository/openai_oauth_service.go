@@ -151,8 +151,8 @@ func newOpenAINoProxyHintError(cause error) error {
 	).WithCause(cause)
 }
 
-// Match the provider's structured OAuth error only. Revoked grants, disabled
-// workspaces and ambiguous "deleted or deactivated" messages are not proof.
+// Match explicit provider account errors. Revoked grants and messages without
+// an account error code cannot establish a deactivation.
 func oauthAccountDeleted(status int, body string) *service.OAuthDeletion {
 	if status < 400 || status >= 500 || len(body) > 65536 || !gjson.Valid(body) {
 		return nil
@@ -179,28 +179,31 @@ func oauthAccountDeleted(status int, body string) *service.OAuthDeletion {
 	if !unique(root) || (nested.IsObject() && !unique(nested)) {
 		return nil
 	}
-	explicit := false
+	reason := ""
 	for _, path := range []string{"error.code", "code", "error"} {
 		v := root.Get(path)
 		if v.Type != gjson.String {
 			continue
 		}
 		switch v.Str {
-		case "account_deleted":
-			explicit = true
-		case "account_deactivated", "account_retired", "account_disabled":
+		case "account_deleted", "account_deactivated":
+			if reason != "" && reason != v.Str {
+				return nil
+			}
+			reason = v.Str
+		case "account_retired", "account_disabled":
 			return nil
 		}
 	}
 	for _, path := range []string{"error.message", "error_description", "message"} {
-		if root.Get(path).Str == "Your account has been deleted." {
-			explicit = true
+		if reason == "" && root.Get(path).Str == "Your account has been deleted." {
+			reason = "account_deleted"
 		}
 	}
-	if !explicit {
+	if reason == "" {
 		return nil
 	}
-	d := &service.OAuthDeletion{}
+	d := &service.OAuthDeletion{Reason: reason}
 	for key, target := range map[string]*string{"email": &d.Email, "chatgpt_account_id": &d.AccountID} {
 		for _, v := range []gjson.Result{root.Get(key), nested.Get(key)} {
 			if v.Type != gjson.String || v.Str == "" {

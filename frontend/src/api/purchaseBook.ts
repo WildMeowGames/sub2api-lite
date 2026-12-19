@@ -171,6 +171,7 @@ export const names: Record<string, string> = {
   void: '已作废',
   waiting: '待处理',
   login: '排队登录', login_material: '补充登录资料',
+  relogin: '转入自动补登', login_queued: '排队登录', login_retry: '等待自动重试', login_changed: '已跳过过时登录结果', renew_start: '检查授权',
   login_start: '正在打开登录页', login_email: '填写邮箱', login_password: '密码登录', login_totp: '验证 2FA',
   login_consent: '确认授权', login_response: '登录响应', login_exchange: '保存授权', login_complete: '登录完成', login_failed: '登录失败',
   login_use_password: '切换密码登录', login_totp_method: '选择验证器', login_workspace: '选择个人工作区',
@@ -219,7 +220,7 @@ export const names: Record<string, string> = {
   throttled: '请求受限', transport: '网络连接中断', upstream: '上游异常', forbidden: '上游拒绝访问',
   changed: '账号或凭据已变化',
   network: '网络或代理异常',
-  authorization: '需要本人授权',
+  authorization: '转入自动登录',
   identity: '身份不匹配',
   unconfirmed: '需要核对结果'
 }

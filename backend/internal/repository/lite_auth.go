@@ -22,21 +22,26 @@ func (r *accountRepository) ClaimRenewal(ctx context.Context) (j service.LiteRen
 	}
 	err = db.QueryRowContext(ctx, `WITH next AS (
  SELECT id,status,gen_random_uuid()::text AS trace FROM lite_authorizations WHERE unit_id IS NULL AND
- ((status IN ('renew','verify') AND (retry_at IS NULL OR retry_at<=now())) OR (status='checking' AND lease_until<now()))
+ ((status IN ('renew','verify') AND (retry_at IS NULL OR retry_at<=now())) OR
+  (status='checking' AND phase NOT LIKE 'login_%' AND lease_until<now()))
  ORDER BY updated_at,id LIMIT 1 FOR UPDATE SKIP LOCKED
  )
- UPDATE lite_authorizations a SET status='checking',attempts=attempts+1,updated_at=now(),retry_at=NULL,lease_until=now()+interval '3 minutes'
+ UPDATE lite_authorizations a SET status='checking',phase='renew_start',attempts=attempts+1,updated_at=now(),retry_at=NULL,lease_until=now()+interval '3 minutes'
  FROM next n WHERE n.id=a.id AND set_config('lite.trace_id',n.trace,true) IS NOT NULL
  RETURNING a.id,a.account_id,a.attempts,a.retry_count,n.status='renew',n.status='checking',n.trace,
- coalesce((SELECT encode(sha256(convert_to(credentials->>'access_token','UTF8')),'hex') FROM accounts WHERE id=a.account_id),'')`).Scan(&j.ID, &j.AccountID, &j.Attempt, &j.Retries, &j.Renew, &j.Recovered, &j.Trace, &j.Version)
+ coalesce((SELECT encode(sha256(convert_to(coalesce(credentials->>'access_token',''),'UTF8')),'hex') FROM accounts WHERE id=a.account_id),'')`).Scan(&j.ID, &j.AccountID, &j.Attempt, &j.Retries, &j.Renew, &j.Recovered, &j.Trace, &j.Version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return j, nil
 	}
 	return j, err
 }
 func (r *accountRepository) FinishRenewal(ctx context.Context, j service.LiteRenewal, status, reason string) error {
-	if reason == "account_deleted" {
-		_, err := r.sql.ExecContext(ctx, `SELECT lite_confirm_upstream_deletion($1,$2,$3,$4)`, j.ID, j.Attempt, j.Version, j.Trace)
+	if status == "login" {
+		_, err := r.sql.ExecContext(ctx, "SELECT lite_schedule_relogin($1,$2,$3,$4)", j.ID, j.Attempt, j.Version, j.Trace)
+		return err
+	}
+	if reason == "account_deleted" || reason == "account_deactivated" {
+		_, err := r.sql.ExecContext(ctx, `SELECT lite_confirm_upstream_deletion($1,$2,$3,$4,$5)`, j.ID, j.Attempt, j.Version, j.Trace, reason)
 		return err
 	}
 	status, delay := j.NextAttempt(status, reason)

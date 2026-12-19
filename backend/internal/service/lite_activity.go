@@ -131,6 +131,7 @@ func (a *LiteActivity) Failure(err error, fallback string) {
 	var host x509.HostnameError
 	var network net.Error
 	var op *net.OpError
+	var deleted *OAuthDeletion
 	switch {
 	case errors.Is(err, context.Canceled):
 		a.Reason = "interrupted"
@@ -144,8 +145,13 @@ func (a *LiteActivity) Failure(err error, fallback string) {
 		a.Reason = "timeout"
 	case errors.As(err, &op):
 		a.Reason = "transport"
-	case errors.Is(err, errLiteIdentity):
+	case errors.Is(err, ErrLiteIdentity):
 		a.Reason = "identity"
+	case errors.As(err, &deleted):
+		a.Reason = "account_deleted"
+		if deleted.Reason == "account_deactivated" {
+			a.Reason = deleted.Reason
+		}
 	case a.Info.Status == 401:
 		a.Reason = "401"
 	case a.Info.Status == 403:

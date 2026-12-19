@@ -20,8 +20,8 @@ describe('整段交付内容', () => {
       .toEqual(['short', 'other code', 'https://example.invalid/1'])
     expect(parseDelivery('=== 卡密内容 ===\n\n', 'phone').items).toEqual([])
   })
-  it('登记成功打开当前批次的库存', () => {
-    expect(purchaseDestination(8)).toEqual({ view: 'stock', order: 8 })
-    expect(purchaseDestination(5)).toEqual({ view: 'stock', order: 5 })
+  it('登记成功打开独立自动登录页并保留批次筛选', () => {
+    expect(purchaseDestination(8)).toEqual({ path: '/admin/auto-login', query: { order: 8 } })
+    expect(purchaseDestination(5)).toEqual({ path: '/admin/auto-login', query: { order: 5 } })
   })
 })

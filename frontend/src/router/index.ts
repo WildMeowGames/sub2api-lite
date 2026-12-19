@@ -5,6 +5,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/', name: 'AdminDashboard', component: () => import('@/views/admin/DashboardView.vue'), meta: { titleKey: 'nav.dashboard' } },
   { path: '/admin/accounts', name: 'AdminAccounts', component: () => import('@/views/admin/AccountsView.vue'), meta: { titleKey: 'nav.accounts' } },
   { path: '/admin/procurement', name: 'Procurement', component: () => import('@/views/admin/ProcurementView.vue'), meta: { titleKey: 'nav.procurement' } },
+  { path: '/admin/auto-login', name: 'AutoLogin', component: () => import('@/views/admin/AutoLoginView.vue'), meta: { titleKey: 'nav.autoLogin' } },
   { path: '/usage', name: 'Usage', component: () => import('@/views/user/UsageView.vue'), meta: { titleKey: 'nav.usage' } },
   { path: '/admin/usage', redirect: '/usage' },
   { path: '/admin/ops', name: 'AdminOps', component: () => import('@/views/admin/ops/OpsDashboard.vue'), meta: { titleKey: 'nav.ops' } },

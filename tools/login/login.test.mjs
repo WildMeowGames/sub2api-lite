@@ -34,9 +34,10 @@ before(async () => {
     }
     if (url.pathname === '/log-in/password') return res.end(form('/api/accounts/password' + query, '<input type="password" name="password">'))
     if (url.pathname === '/api/accounts/password') {
-      if (['deleted', 'bad_password'].includes(mode)) {
+      if (['deleted', 'deactivated', 'email_code', 'phone_code', 'bad_password'].includes(mode)) {
         res.writeHead(400, { 'Content-Type': 'application/json' })
-        return res.end(JSON.stringify({ error: { code: mode === 'deleted' ? 'account_deleted' : 'incorrect_password' } }))
+        const code = { deleted: 'account_deleted', deactivated: 'account_deactivated', email_code: 'email_verification_required', phone_code: 'phone_verification_required', bad_password: 'incorrect_password' }[mode]
+        return res.end(JSON.stringify({ error: { code } }))
       }
       const next = mode === 'phone' ? '/add-phone' : mode === 'captcha' ? '/challenge' : mode === 'email' ? '/email-verification' : mode === 'methods' ? '/mfa-select' : mode === 'password_only' ? '/oauth/consent' : '/mfa'
       res.writeHead(303, { Location: next + query })
@@ -83,6 +84,8 @@ test('only an explicit provider code identifies a deleted account', () => {
   assert.equal(loginError({ error: { code: 'account_deleted' } }), 'account_deleted')
   assert.equal(loginError({ error: { message: 'account deleted or deactivated' } }), undefined)
   assert.equal(loginError({ error: { code: 'account_deactivated' } }), 'account_deactivated')
+  assert.equal(loginError({ error: { code: 'email_verification_required' } }), 'email_verification_required')
+  assert.equal(loginError({ error: { code: 'phone_verification_required' } }), 'phone_verification_required')
 })
 test('email, password, fresh TOTP and consent finish in the background', async () => {
   const steps = []
@@ -133,7 +136,7 @@ test('an unreachable proxy is identified without submitting credentials', async 
   await assert.rejects(completeLogin({ ...input('proxy'), proxy_url: 'http://127.0.0.1:1' }, () => {}, options), /^Error: proxy_unreachable$/)
   assert.equal(received.filter(event => event.mode === 'proxy').length, 0)
 })
-for (const [mode, reason] of [['phone', 'phone_verification_required'], ['captcha', 'security_check'], ['email', 'email_verification_required'], ['bad_password', 'password_rejected'], ['deleted', 'account_deleted'], ['bad_state', 'callback_invalid']]) {
+for (const [mode, reason] of [['phone', 'phone_verification_required'], ['captcha', 'security_check'], ['email', 'email_verification_required'], ['email_code', 'email_verification_required'], ['phone_code', 'phone_verification_required'], ['bad_password', 'password_rejected'], ['deleted', 'account_deleted'], ['deactivated', 'account_deactivated'], ['bad_state', 'callback_invalid']]) {
   test(`stops once for ${mode}`, async () => {
     await assert.rejects(completeLogin(input(mode), () => {}, options), new RegExp(`^Error: ${reason}$`))
     assert.equal(received.filter(e => e.mode === mode && e.path === '/api/accounts/password').length, 1)

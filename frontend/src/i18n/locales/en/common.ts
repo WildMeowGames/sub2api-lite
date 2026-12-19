@@ -194,6 +194,7 @@ export default {
     subscriptions: 'Subscriptions',
     accounts: 'Accounts',
     procurement: 'Procurement',
+    autoLogin: 'Auto login',
     plugins: 'Plugins',
     proxies: 'Proxies',
     redeemCodes: 'Redeem Codes',

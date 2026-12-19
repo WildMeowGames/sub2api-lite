@@ -15,9 +15,23 @@ import (
 )
 
 type LiteLogin struct {
-	ID, UnitID, OrderID        int64
-	Attempt                    int
-	Trace, Email, Name, Sealed string
+	ID, UnitID, OrderID, AccountID int64
+	Attempt, Retries               int
+	Trace, Email, Name, Sealed     string
+	Version                        string
+}
+
+var ErrLiteLoginChanged = errors.New("login_changed")
+
+func (j LiteLogin) RetryDelay(reason string) int {
+	if j.Retries < 0 || j.Retries >= 3 {
+		return 0
+	}
+	switch reason {
+	case "network", "dns", "timeout", "transport", "tls", "interrupted", "throttled", "proxy", "proxy_unreachable", "upstream", "login_runtime":
+		return [...]int{30, 120, 600}[j.Retries]
+	}
+	return 0
 }
 
 type liteLoginStore interface {
@@ -43,7 +57,7 @@ func ParseLiteLogin(line, expected string) (liteLoginInput, error) {
 	}
 	input := liteLoginInput{Email: strings.TrimSpace(parts[0]), Password: strings.TrimSpace(parts[1]), TOTP: strings.TrimSpace(parts[2])}
 	if expected != "" && !strings.EqualFold(input.Email, strings.TrimSpace(expected)) {
-		return liteLoginInput{}, errLiteIdentity
+		return liteLoginInput{}, ErrLiteIdentity
 	}
 	return input, nil
 }
@@ -134,7 +148,7 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context) bool {
 	defer cancel()
 	started := time.Now()
 	record := func(e liteLoginEvent) {
-		a := LiteActivity{Trace: j.Trace, Scope: "authorization", Step: e.Step, OrderID: j.OrderID, JobID: j.ID,
+		a := LiteActivity{Trace: j.Trace, Scope: "authorization", Step: e.Step, AccountID: j.AccountID, OrderID: j.OrderID, JobID: j.ID,
 			Outcome: "started", Reason: e.Reason, Info: LiteActivityInfo{UnitID: j.UnitID, Attempt: j.Attempt, Status: e.Status,
 				Endpoint: e.Path, ErrorType: e.ErrorType, ErrorCode: e.ErrorCode, DurationMS: time.Since(started).Milliseconds()}}
 		if e.Step == "login_diagnostic" {
@@ -155,10 +169,14 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context) bool {
 		saveCtx, stop := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
 		defer stop()
 		if err := store.FailLogin(saveCtx, j, reason); err != nil {
-			RecordLiteActivity(s.accountRepo, LiteActivity{Trace: j.Trace, Scope: "authorization", Step: "save_login", OrderID: j.OrderID, JobID: j.ID, Outcome: "failed", Reason: "storage"})
+			if errors.Is(err, ErrLiteLoginChanged) {
+				reason = "changed"
+			} else {
+				RecordLiteActivity(s.accountRepo, LiteActivity{Trace: j.Trace, Scope: "authorization", Step: "save_login", AccountID: j.AccountID, OrderID: j.OrderID, JobID: j.ID, Outcome: "failed", Reason: "storage"})
+			}
 		}
-		RecordLiteActivity(s.accountRepo, LiteActivity{Trace: j.Trace, Scope: "authorization", Step: "login_failed", OrderID: j.OrderID, JobID: j.ID,
-			Outcome: "failed", Reason: reason, Info: LiteActivityInfo{UnitID: j.UnitID, Attempt: j.Attempt, DurationMS: time.Since(started).Milliseconds()}})
+		RecordLiteActivity(s.accountRepo, LiteActivity{Trace: j.Trace, Scope: "authorization", Step: "login_failed", AccountID: j.AccountID, OrderID: j.OrderID, JobID: j.ID,
+			Outcome: "failed", Reason: reason, Info: LiteActivityInfo{UnitID: j.UnitID, Attempt: j.Attempt, RetryMS: int64(j.RetryDelay(reason)) * 1000, DurationMS: time.Since(started).Milliseconds()}})
 	}
 	line, err := s.loginCipher.Decrypt(j.Sealed)
 	if err != nil {
@@ -167,7 +185,7 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context) bool {
 	}
 	input, err := ParseLiteLogin(line, j.Email)
 	if err != nil {
-		if errors.Is(err, errLiteIdentity) {
+		if errors.Is(err, ErrLiteIdentity) {
 			fail("identity")
 		} else {
 			fail("login_credentials_missing")
@@ -199,6 +217,11 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context) bool {
 	record(liteLoginEvent{Step: "login_exchange"})
 	token, err := oauth.ExchangeCode(ctx, &OpenAIExchangeCodeInput{SessionID: auth.SessionID, Code: callback.Code, State: callback.State})
 	if err != nil {
+		var deleted *OAuthDeletion
+		if errors.As(err, &deleted) && deleted.Email != "" && !strings.EqualFold(deleted.Email, input.Email) {
+			fail("identity")
+			return true
+		}
 		var a LiteActivity
 		a.Failure(err, "login_exchange_failed")
 		fail(a.Reason)
@@ -215,7 +238,13 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context) bool {
 	defer stop()
 	aid, err := store.CompleteLogin(saveCtx, j, oauth.BuildAccountCredentials(token))
 	if err != nil {
-		fail("storage")
+		if errors.Is(err, ErrLiteLoginChanged) {
+			record(liteLoginEvent{Step: "login_changed", Reason: "changed"})
+		} else if errors.Is(err, ErrLiteIdentity) {
+			fail("identity")
+		} else {
+			fail("storage")
+		}
 		return true
 	}
 	RecordLiteActivity(s.accountRepo, LiteActivity{Trace: j.Trace, Scope: "authorization", Step: "login_complete", AccountID: aid, OrderID: j.OrderID, JobID: j.ID,

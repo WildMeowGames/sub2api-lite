@@ -26,5 +26,5 @@ export function parseDelivery(text: string, kind: Product) {
 }
 
 export function purchaseDestination(id: number) {
-  return { view: 'stock', order: id }
+  return { path: '/admin/auto-login', query: { order: id } }
 }

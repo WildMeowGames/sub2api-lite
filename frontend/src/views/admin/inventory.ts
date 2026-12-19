@@ -1,4 +1,4 @@
-import type { Books, Job, Stock } from '@/api/purchaseBook'
+import type { Books, Job, Stock, Owner } from '@/api/purchaseBook'
 import { jobIssue } from '@/utils/accountOverview'
 
 // Keep the latest attempt on its inventory row. Renewals belong to the
@@ -34,8 +34,7 @@ export function inventoryStatus(s: Stock, job?: Job, banned = false) {
     if (issue) return issue
     if (job.status === 'failed') return 'failed'
     if (['checking', 'login', 'renew', 'verify'].includes(job.status)) return 'processing'
-    if (job.status === 'paused') return 'paused'
-    if (job.status === 'waiting' && !job.unit_id) return 'reauth'
+    if (job.status === 'paused' || job.status === 'waiting') return 'waiting'
   }
   if (s.state === 'ready' || s.state === 'reserved') return 'waiting'
   if (s.state === 'used' && s.account_id) return 'linked'
@@ -43,7 +42,14 @@ export function inventoryStatus(s: Stock, job?: Job, banned = false) {
 }
 
 export const inventoryLabels: Record<string, string> = {
-  waiting: '待登录', processing: '进行中', linked: '已关联', reauth: '待授权',
-  failed: '失败', verification: '需二验', banned: '已封禁', paused: '已暂停',
+  waiting: '待登录', processing: '登录中', linked: '已登录',
+  failed: '登录失败', verification: '需二验', banned: '已封禁',
   ready: '可用', reserved: '已预留', used: '已使用', pending: '待入库', expired: '已过期', void: '已作废'
+}
+
+export function inventoryCanLogin(s: Stock, person?: Owner, job?: Job) {
+  if (s.product !== 'account' || s.void_at || person?.upstream_at || job && jobIssue(job)) return false
+  if (job && ['checking', 'login', 'renew', 'verify'].includes(job.status)) return false
+  if (s.account_id) return person?.status === 'error'
+  return s.state === 'ready' || s.state === 'reserved'
 }

@@ -26,6 +26,7 @@ export function loginError(payload) {
     incorrect_password: 'password_rejected', invalid_password: 'password_rejected',
     invalid_otp: 'totp_rejected', invalid_totp: 'totp_rejected',
     phone_verification_required: 'phone_verification_required',
+    email_verification_required: 'email_verification_required',
     too_many_requests: 'throttled', rate_limit_exceeded: 'throttled',
     unsupported_country_region_territory: 'region_unsupported',
     security_check_required: 'security_check', challenge_required: 'security_check'

@@ -45,11 +45,11 @@ const selected = shallowRef<ProcurementOffer>()
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
-const sections=[['market','市场报价'],['orders','我的采购'],['stock','库存'],['quality','商家表现']] as const
+const sections=[['market','市场报价'],['orders','我的采购'],['quality','商家表现']] as const
 const section=computed(()=>sections.find(s=>s[0]===route.query.view)?.[0]??'market')
 function showOrder(id: number) {
   selected.value = undefined
-  void router.replace({ query: purchaseDestination(id) })
+  void router.replace(purchaseDestination(id))
 }
 watch(() => route.fullPath, () => { selected.value = undefined })
 const products = [

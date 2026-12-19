@@ -47,7 +47,7 @@ func TestLiteRenewalJournal(t *testing.T) {
 		ErrorMessage: OpenAIAuthFailureMessage, Credentials: map[string]any{"access_token": "private-sample"}}}
 	s := &AccountUsageService{accountRepo: repo, openAIQuotaService: &OpenAIQuotaService{}}
 	state, reason := s.handleRenewal(context.Background(), LiteRenewal{ID: 5, AccountID: 4, Renew: true, Attempt: 2, Trace: "test-trace"})
-	if state != "waiting" || reason != "authorization" || len(repo.events) != 2 || repo.events[1].Reason != "manual_authorization" {
+	if state != "login" || reason != "authorization" || len(repo.events) != 2 || repo.events[1].Reason != "relogin" {
 		t.Fatalf("%s %s %+v", state, reason, repo.events)
 	}
 	for _, a := range repo.events {
@@ -71,6 +71,8 @@ func TestLiteFailureClassifiesWrappedErrors(t *testing.T) {
 		{infraerrors.New(502, "OPENAI_OAUTH_PROXY_REQUIRED", "secret-sample"), "proxy"},
 		{infraerrors.New(429, "private details", "secret-sample"), "throttled"},
 		{errors.New("secret-sample"), "fallback"},
+		{infraerrors.New(410, "OPENAI_ACCOUNT_DELETED", "secret-sample").WithCause(&OAuthDeletion{Reason: "account_deactivated"}), "account_deactivated"},
+		{&OAuthDeletion{Reason: "account_deleted"}, "account_deleted"},
 	} {
 		var a LiteActivity
 		a.Failure(tt.err, "fallback")
@@ -94,8 +96,8 @@ func TestLiteRecoveryQueuePolicy(t *testing.T) {
 	if stage, _ := j.NextAttempt("failed", "network"); stage != "verify" {
 		t.Fatal("uncertain rotation must be verified first")
 	}
-	if _, seconds := j.NextAttempt("waiting", "authorization"); seconds != 0 {
-		t.Fatal("manual authorization should not loop")
+	if stage, seconds := j.NextAttempt("login", "authorization"); stage != "login" || seconds != 0 {
+		t.Fatal("password login must use the login queue")
 	}
 	a := &Account{Status: StatusError, Platform: PlatformOpenAI, Type: AccountTypeOAuth, ErrorMessage: UpstreamDeletedMessage}
 	if AccountOverviewAt(a, time.Now()).Category != "abnormal" {

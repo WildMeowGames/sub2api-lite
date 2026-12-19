@@ -194,6 +194,7 @@ export default {
     subscriptions: '订阅管理',
     accounts: '账号管理',
     procurement: '采购管理',
+    autoLogin: '自动登录',
     plugins: '插件管理',
     proxies: 'IP管理',
     redeemCodes: '兑换码',

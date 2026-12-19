@@ -70,6 +70,7 @@ export const labels: Record<string, string> = {
   'openai-phone-verification': '接码报价'
 }
 export const fieldLabels: Record<string, string> = {
+  selected: '所选账号数', skipped: '跳过数',
   time_source: '购入时间来源', action: '相关操作', parser_version: '识别版本', lines: '摘要行数', recognized: '识别到的字段',
   payment_state: '付款状态', page_amount: '页面金额', paid_at: '支付时间', payment_fee: '手续费',
   shop: '商家', merchant_order: '商家订单号', transaction_no: '交易号', account_name: '账号名称',

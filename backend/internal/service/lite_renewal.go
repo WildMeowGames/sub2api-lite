@@ -27,7 +27,7 @@ type liteRenewalStore interface {
 	CaptureWeek(context.Context) error
 }
 
-var errLiteIdentity = errors.New("授权身份与原账号不符")
+var ErrLiteIdentity = errors.New("授权身份与原账号不符")
 
 // A re-authorization may change the token, never the verified account.
 func SameLiteIdentity(a *Account, credentials map[string]any) bool {
@@ -59,7 +59,7 @@ func (r liteForcedRenewal) NeedsRefresh(a *Account, _ time.Duration) bool {
 func (r liteForcedRenewal) Refresh(ctx context.Context, a *Account) (map[string]any, error) {
 	cred, err := r.OAuthRefreshExecutor.Refresh(ctx, a)
 	if err == nil && !SameLiteIdentity(a, cred) {
-		return nil, errLiteIdentity
+		return nil, ErrLiteIdentity
 	}
 	return cred, err
 }
@@ -152,20 +152,25 @@ func (s *AccountUsageService) handleRenewal(parent context.Context, j LiteRenewa
 		}
 		p := s.openAIQuotaService.tokenProvider
 		if strings.TrimSpace(account.GetOpenAIRefreshToken()) == "" || account.GetOpenAIAccessToken() == "" || account.IsOpenAIPersonalAccessToken() {
-			record("renew_identity", "attention", "manual_authorization", nil)
-			return "waiting", "authorization"
+			record("renew_identity", "attention", "relogin", nil)
+			return "login", "authorization"
 		}
 		if p == nil || p.refreshAPI == nil || p.executor == nil {
 			record("renew_identity", "failed", "unavailable", nil)
-			return "waiting", "authorization"
+			return "failed", "login_runtime"
 		}
 		record("renew_identity", "started", "", nil)
 		res, e := p.refreshAPI.RefreshIfNeeded(ctx, account, liteForcedRenewal{p.executor, account.GetOpenAIAccessToken()}, 0)
 		if infraerrors.Reason(e) == "OPENAI_ACCOUNT_DELETED" {
-			record("renew_identity", "attention", "account_deleted", nil)
-			return "skipped", "account_deleted"
+			reason := "account_deleted"
+			var d *OAuthDeletion
+			if errors.As(e, &d) && d.Reason == "account_deactivated" {
+				reason = d.Reason
+			}
+			record("renew_identity", "attention", reason, nil)
+			return "skipped", reason
 		}
-		if errors.Is(e, errLiteIdentity) {
+		if errors.Is(e, ErrLiteIdentity) {
 			record("renew_identity", "failed", "identity", e)
 			return "waiting", "identity"
 		}
@@ -176,13 +181,13 @@ func (s *AccountUsageService) handleRenewal(parent context.Context, j LiteRenewa
 		if e != nil || res == nil || res.Account == nil {
 			a := record("renew_identity", "failed", "authorization", e)
 			if isNonRetryableRefreshError(e) {
-				return "waiting", "authorization"
+				return "login", "authorization"
 			}
 			switch a.Reason {
 			case "network", "dns", "timeout", "transport", "tls", "interrupted", "throttled", "proxy", "upstream":
 				return "failed", a.Reason
 			}
-			return "waiting", "authorization"
+			return "login", "authorization"
 		}
 		account = res.Account
 		if res.Refreshed {
@@ -196,7 +201,7 @@ func (s *AccountUsageService) handleRenewal(parent context.Context, j LiteRenewa
 	if err != nil {
 		a := record("verify_quota", "failed", "unconfirmed", err)
 		if infraerrors.Code(err) == 401 {
-			return "waiting", "authorization"
+			return "login", "authorization"
 		}
 		return "failed", a.Reason
 	}
@@ -218,7 +223,7 @@ func (s *AccountUsageService) handleRenewal(parent context.Context, j LiteRenewa
 	return "done", "verified"
 }
 
-// Keep a bounded retry budget per manual attempt. Only lock contention is
+// Keep a bounded retry budget per queued attempt. Only lock contention is
 // known to precede credential rotation. After an ambiguous network failure,
 // verify the durable credentials before asking the user to sign in again.
 func (j LiteRenewal) NextAttempt(status, reason string) (string, int) {
@@ -231,7 +236,7 @@ func (j LiteRenewal) NextAttempt(status, reason string) (string, int) {
 		if j.Renew {
 			return "renew", delay
 		}
-	case "dns", "timeout", "network", "upstream", "throttled", "transport", "interrupted", "proxy", "no_data", "changed":
+	case "dns", "timeout", "network", "upstream", "throttled", "transport", "interrupted", "proxy", "no_data", "changed", "login_runtime":
 	default:
 		return status, 0
 	}
@@ -241,8 +246,8 @@ func (j LiteRenewal) NextAttempt(status, reason string) (string, int) {
 // OAuthDeletion is constructed only from a structured provider error.
 // No part of an authorization request is accepted as proof of identity.
 type OAuthDeletion struct {
-	Email, AccountID string
-	Started          time.Time
+	Email, AccountID, Reason string
+	Started                  time.Time
 }
 
 func (*OAuthDeletion) Error() string { return UpstreamDeletedMessage }
