@@ -427,7 +427,8 @@ func (s *defaultOpenAIAccountScheduler) attemptPreviousResponseLayer(
 		decision.StickyPreviousHit = true
 		decision.SelectedAccountID = selection.Account.ID
 		decision.SelectedAccountType = selection.Account.Type
-		if req.SessionHash != "" {
+		selection.stickySpillover = req.PreserveStickyBinding && req.StickyAccountID > 0 && req.StickyAccountID != selection.Account.ID
+		if req.SessionHash != "" && !selection.stickySpillover {
 			_ = s.service.bindOpenAIStickySessionDuringSelection(ctx, req.GroupID, req.SessionHash, selection.Account.ID)
 		}
 		return selection, true, nil

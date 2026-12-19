@@ -1184,7 +1184,7 @@ export default {
       autoConcurrency: 'Automatic',
       fixedConcurrency: 'Fixed',
       concurrencyLimit: 'Request limit',
-      autoConcurrencyHint: 'Choose the least busy eligible account. Break ties by account priority, earliest 7d reset, earliest 5h reset, then least recent use.',
+      autoConcurrencyHint: 'Choose the least busy eligible account. Break ties by priority, session affinity, earliest 7d reset, earliest 5h reset, then least recent use. Temporary spillover preserves the original binding.',
       concurrency: 'Concurrency',
       loadFactor: 'Load Factor',
       loadFactorHint: 'Higher load factor increases scheduling frequency',

@@ -54,6 +54,7 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 	}
 	req.RequirePrivacySet = s.openAIGroupRequiresPrivacySet(ctx, req.GroupID)
 	candidates := make([]automaticConcurrencyCandidate, 0, len(accounts))
+	var sticky *Account
 	for i := range accounts {
 		a := &accounts[i]
 		if _, excluded := req.ExcludedIDs[a.ID]; excluded {
@@ -70,6 +71,9 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 		candidate := automaticCandidateAt(a, start)
 		if !candidate.exhausted() {
 			candidates = append(candidates, candidate)
+			if a.ID == req.StickyAccountID {
+				sticky = a
+			}
 		}
 	}
 	if !handled {
@@ -80,6 +84,9 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 	// a less busy account. Use the normal owner checks and fixed-owner wait plan.
 	if !req.PreviousResponseCanMove && strings.TrimSpace(req.PreviousResponseID) != "" &&
 		s.HasPreviousResponseBinding(ctx, req.GroupID, req.PreviousResponseID) {
+		// A response produced during spillover still belongs to its serving
+		// account, independently of the conversation's healthy binding.
+		req.PreserveStickyBinding = req.PreserveStickyBinding || sticky != nil
 		selection, _, err = scheduler.attemptPreviousResponseLayer(ctx, req, &decision)
 		if err == nil && selection == nil {
 			err = ErrNoAvailableAccounts
@@ -93,19 +100,17 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 		if a.Priority != b.Priority {
 			return a.Priority < b.Priority
 		}
+		aSticky, bSticky := a.ID == req.StickyAccountID, b.ID == req.StickyAccountID
+		if aSticky != bSticky {
+			return aSticky
+		}
 		if a.reset7d != b.reset7d {
 			return a.reset7d < b.reset7d
 		}
 		if a.reset5h != b.reset5h {
 			return a.reset5h < b.reset5h
 		}
-		if s.isBetterAccount(a.Account, b.Account) {
-			return true
-		}
-		if s.isBetterAccount(b.Account, a.Account) {
-			return false
-		}
-		return a.ID == req.StickyAccountID && b.ID != req.StickyAccountID
+		return s.isBetterAccount(a.Account, b.Account)
 	})
 	decision.Layer = openAIAccountScheduleLayerLoadBalance
 	decision.CandidateCount = len(candidates)
@@ -141,6 +146,9 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 			!scheduler.isAccountRequestCompatible(ctx, fresh, req) || (req.RequireCompact && openAICompactSupportTier(fresh) == 0) {
 			// The snapshot may lag a manual pause or a new upstream rate limit.
 			release()
+			if id == req.StickyAccountID {
+				sticky = nil
+			}
 			limits = append(limits[:i], limits[i+1:]...)
 			candidates = append(candidates[:i], candidates[i+1:]...)
 			continue
@@ -150,7 +158,10 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 			limits[i].MaxConcurrency = limit
 			continue
 		}
-		if req.SessionHash != "" && !req.PreserveStickyBinding {
+		// An eligible owner with equal or better priority could only lose on
+		// live load or capacity. Keep its binding for the next turn.
+		spillover := sticky != nil && id != sticky.ID && sticky.Priority <= fresh.Priority
+		if req.SessionHash != "" && !req.PreserveStickyBinding && !spillover {
 			_ = s.bindOpenAIStickySessionDuringSelection(ctx, req.GroupID, req.SessionHash, id)
 		}
 		decision.SelectedAccountID, decision.SelectedAccountType = fresh.ID, fresh.Type
@@ -158,6 +169,7 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 		// The DB recheck has already returned the full, current account.
 		selection = attachSelectionProfitGate(ctx, &AccountSelectionResult{
 			Account: fresh, Acquired: true, ReleaseFunc: release,
+			stickySpillover: spillover,
 		})
 		return
 	}

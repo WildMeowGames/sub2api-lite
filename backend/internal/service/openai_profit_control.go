@@ -341,6 +341,15 @@ func (s *OpenAIGatewayService) bindOpenAIStickySessionDuringSelection(ctx contex
 	return s.BindStickySession(ctx, groupID, sessionHash, accountID)
 }
 
+// BindSelectedSession keeps the selector's spillover decision at every HTTP
+// and WebSocket admission point, including a slot obtained after waiting.
+func (s *OpenAIGatewayService) BindSelectedSession(ctx context.Context, groupID *int64, sessionHash string, selection *AccountSelectionResult) error {
+	if selection == nil || selection.Account == nil || selection.stickySpillover {
+		return nil
+	}
+	return s.BindStickySessionAfterProfitAdmission(ctx, groupID, sessionHash, selection.Account.ID)
+}
+
 // BindStickySessionAfterProfitAdmission records the terminally admitted
 // account. Without a profit gate it preserves the pre-existing eager binding
 // behavior at the handler bind points. With a gate it never overwrites a
