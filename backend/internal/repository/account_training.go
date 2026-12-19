@@ -42,7 +42,7 @@ func (r *accountRepository) SetTrainingSettings(ctx context.Context, enabled boo
 	if err != nil {
 		return s, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	if _, err = tx.ExecContext(ctx, "UPDATE account_automation_config SET training_enabled=$1 WHERE id=1", enabled); err != nil {
 		return s, err
 	}
@@ -70,7 +70,7 @@ func (r *accountRepository) PendingTrainingIDs(ctx context.Context) ([]int64, er
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ids []int64
 	for rows.Next() {
 		var id int64

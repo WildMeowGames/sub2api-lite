@@ -217,7 +217,8 @@ func TestLiteAutoConcurrencyLiveExpiryAndRetry(t *testing.T) {
 	ctx := t.Context()
 	require.NoError(t, h.db.ZAdd(ctx, liveAccountSlotKey(1), redis.Z{Score: float64(time.Now().Unix()), Member: "live"}).Err())
 	require.NoError(t, h.db.ZAdd(ctx, accountSlotKey(2), redis.Z{Score: 1, Member: "expired"}).Err())
-	cache := h.cache.(service.LeastBusyAccountCache)
+	cache, ok := h.cache.(service.LeastBusyAccountCache)
+	require.True(t, ok)
 	for range 2 {
 		id, err := cache.AcquireLeastBusyAccount(ctx, []service.AccountWithConcurrency{{ID: 1}, {ID: 2}}, "retry")
 		require.NoError(t, err)
@@ -306,7 +307,8 @@ func TestLiteAutoConcurrencySessionTolerance(t *testing.T) {
 
 func TestLiteAutoConcurrencySessionPriorityAndRetry(t *testing.T) {
 	h := newLiteConcurrencyTest(t, liteAccount(1, 0), liteAccount(2, 0))
-	cache := h.cache.(service.LeastBusyAccountCache)
+	cache, ok := h.cache.(service.LeastBusyAccountCache)
+	require.True(t, ok)
 	ctx := t.Context()
 	// The bound account is busier and ranks behind the manual priority.
 	candidates := []service.AccountWithConcurrency{{ID: 1}, {ID: 2, SessionOwner: true}}
