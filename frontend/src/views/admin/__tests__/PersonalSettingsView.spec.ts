@@ -45,7 +45,7 @@ describe('Automatic account actions', () => {
       Object.assign(mocks.saved, settings)
       return { ...mocks.saved }
     })
-    mocks.saveAudio.mockReset()
+    mocks.saveAudio.mockReset().mockImplementation(async (enabled, interval_minutes) => ({ enabled, interval_minutes }))
   })
 
   it('persists independent switches without enabling automatic checks', async () => {
@@ -57,8 +57,13 @@ describe('Automatic account actions', () => {
     await view.get('[data-testid="auto-relogin-enabled"]').setValue(false)
     await view.get('form').trigger('submit')
     await flushPromises()
-    expect(mocks.saveSettings).toHaveBeenLastCalledWith({ pause_on_degraded: false, auto_relogin_enabled: false })
+    expect(mocks.saveSettings).toHaveBeenLastCalledWith({ pause_on_degraded: true, auto_relogin_enabled: false })
     expect(mocks.saveAudio).not.toHaveBeenCalled()
+    expect((view.get('[data-testid="pause-on-degraded"]').element as HTMLInputElement).checked).toBe(false)
+    await view.findAll('form')[1]!.trigger('submit')
+    await flushPromises()
+    expect(mocks.saveSettings).toHaveBeenLastCalledWith({ pause_on_degraded: false, auto_relogin_enabled: false })
+    expect(mocks.saveAudio).toHaveBeenLastCalledWith(false, 2)
     view.unmount()
     const reopened = mount(PersonalSettingsView)
     await flushPromises()
