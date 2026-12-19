@@ -30,7 +30,7 @@ export interface AccessSnapshot {
 }
 
 export interface AccountOverview {
-  category: 'available' | 'paused' | 'exhausted_5h' | 'exhausted_7d' | 'restricted' | 'abnormal' | 'verification' | 'deleted' | 'unconfirmed'
+  category: 'available' | 'paused' | 'degraded' | 'exhausted_5h' | 'exhausted_7d' | 'restricted' | 'abnormal' | 'verification' | 'deleted' | 'unconfirmed'
   deletion?: AccessSnapshot
   verification?: AccessSnapshot
   five_full: boolean

@@ -128,7 +128,8 @@ func (r *accountRepository) SaveAudioResult(ctx context.Context, a *service.Acco
 		token = a.GetOpenAIAccessToken()
 	}
 	fingerprint := sha256.Sum256([]byte(token))
-	pause := scan != nil && result.Verdict == service.AudioDegraded && result.Reason == "audio_unsupported"
+	// Manual checks (including batches) and automatic scans share the same pause policy.
+	pause := result.Verdict == service.AudioDegraded && result.Reason == "audio_unsupported"
 	res, err := tx.ExecContext(ctx, `UPDATE accounts SET audio_check=$2::jsonb,
  schedulable=CASE WHEN $3 THEN false ELSE schedulable END,
  updated_at=CASE WHEN $3 THEN now() ELSE updated_at END

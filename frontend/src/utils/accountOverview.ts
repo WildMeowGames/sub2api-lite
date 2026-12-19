@@ -8,6 +8,7 @@ export const overviewCategories = [
   ['exhausted_7d', '7d 用尽', '7d exhausted'],
   ['restricted', '其他受限', 'Other limits'],
   ['paused', '暂停', 'Paused'],
+  ['degraded', '降智', 'Degraded'],
   ['abnormal', '异常', 'Error'],
   ['verification', '需二验', 'Verification required'],
   ['deleted', '已封禁', 'Banned'],

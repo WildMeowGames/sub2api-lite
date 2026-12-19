@@ -36,7 +36,7 @@ func (r *accountRepository) accountOverviewQuery(ctx context.Context, platform, 
 	if err != nil {
 		return nil, nil, err
 	}
-	if params.SortBy == "audio_checked_at" || params.SortBy == "disabled_at" {
+	if category == "paused" || category == service.AudioDegraded || params.SortBy == "audio_checked_at" || params.SortBy == "disabled_at" {
 		if _, err := r.addAudioInfo(ctx, items); err != nil {
 			return nil, nil, err
 		}
@@ -185,8 +185,7 @@ func (r *accountRepository) addAudioInfo(ctx context.Context, data map[int64]ser
 			}
 		}
 		entry.QuotaError = quotaError
-		entry.DisabledAt = at
-		entry.DisableReason = reason
+		entry.SetDisableInfo(at, reason)
 		data[id] = entry
 	}
 	return data, rows.Err()

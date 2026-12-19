@@ -68,3 +68,34 @@ func TestLiteAccountOverview(t *testing.T) {
 	a.Status = StatusError
 	expect("abnormal", false)
 }
+
+func TestLiteDegradedPauseCategory(t *testing.T) {
+	now := time.Now()
+	if !IsOverviewCategory(AudioDegraded) {
+		t.Fatal("degraded must be a list filter")
+	}
+	a := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive}
+	row := AccountOverviewAt(a, now)
+	row.SetDisableInfo(&now, "manual")
+	if !row.Matches("paused") || row.Matches(AudioDegraded) {
+		t.Fatal("manual pause was classified as degraded")
+	}
+	row.SetDisableInfo(&now, AudioDegraded)
+	if !row.Matches(AudioDegraded) || row.Matches("paused") || row.Schedulable || !row.Testable || row.DisabledAt != &now {
+		t.Fatalf("unexpected degraded pause: %+v", row)
+	}
+	for _, category := range []string{"abnormal", "verification", "deleted"} {
+		issue := AccountOverview{Category: category}
+		issue.SetDisableInfo(&now, AudioDegraded)
+		if issue.Category != category {
+			t.Fatalf("lost access issue %q", category)
+		}
+	}
+	a.Schedulable = true
+	resumed := AccountOverviewAt(a, now)
+	resumed.Audio = &AudioResult{Verdict: AudioDegraded}
+	resumed.SetDisableInfo(nil, "")
+	if resumed.Matches(AudioDegraded) || resumed.Matches("paused") {
+		t.Fatal("historical result overrode a manual resume")
+	}
+}

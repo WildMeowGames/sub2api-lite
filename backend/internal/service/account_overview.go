@@ -53,10 +53,19 @@ type AccountOverview struct {
 
 func IsOverviewCategory(status string) bool {
 	switch status {
-	case "available", "paused", "restricted", "abnormal", "verification", "deleted", "unconfirmed", "exhausted_5h", "exhausted_7d":
+	case "available", "paused", AudioDegraded, "restricted", "abnormal", "verification", "deleted", "unconfirmed", "exhausted_5h", "exhausted_7d":
 		return true
 	}
 	return false
+}
+
+// A retest updates the last verdict, but only resuming scheduling clears the
+// pause reason. Keep authentication errors and confirmed access issues visible.
+func (o *AccountOverview) SetDisableInfo(at *time.Time, reason string) {
+	o.DisabledAt, o.DisableReason = at, reason
+	if o.Category == "paused" && !o.Schedulable && reason == AudioDegraded {
+		o.Category = AudioDegraded
+	}
 }
 
 func (o AccountOverview) Matches(category string) bool {

@@ -51,7 +51,7 @@
                 </div>
               </div>
               <button type="button" data-testid="audio-batch" class="btn btn-secondary"
-                :disabled="audioBatchRunning || loading || !pagination.total || !canBatchTest" :title="zh ? '仅检测当前筛选结果中符合条件的账号，含已暂停账号' : 'Test eligible matches on all pages, including paused accounts'"
+                :disabled="audioBatchRunning || loading || !pagination.total || !canBatchTest" :title="zh ? '检测当前筛选中符合条件的账号，含已暂停账号。检出降智后自动暂停调度' : 'Check eligible matches on all pages, including paused accounts. A confirmed degradation result pauses scheduling.'"
                 @click="runAudioBatch">
                 {{ audioBatchRunning ? (zh ? '检测中 ' : 'Checking ') + audioProgress : (zh ? '一键降智检测' : 'Check for degradation') }}
               </button>
@@ -851,7 +851,12 @@ async function testOne(id: number, batch = false) {
     const info = overview.value[id]
     if (info) {
       info.audio = result
-      if (!info.schedulable && result.verdict === 'degraded') info.disable_reason = 'degraded'
+      if (result.verdict === 'degraded' && result.reason === 'audio_unsupported') {
+        info.schedulable = false
+        info.disable_reason = 'degraded'
+        if (info.testable) info.category = 'degraded'
+        accounts.value = accounts.value.map(row => row.id === id && row.schedulable ? { ...row, schedulable: false } : row)
+      }
     }
     return true
   } catch (error) {

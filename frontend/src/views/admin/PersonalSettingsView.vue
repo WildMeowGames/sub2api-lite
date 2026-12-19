@@ -4,7 +4,7 @@
       <div class="card p-5 sm:p-6">
         <h2 class="font-semibold text-gray-900 dark:text-white">{{ zh ? '自动降智检测' : 'Automatic degradation checks' }}</h2>
         <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
-          {{ zh ? '只检测正在使用或上个周期内有请求的账号。自动检测只要一次明确判定降智，就会暂停该账号的调度。' : 'Check accounts with live or recent traffic. One automatic degradation result pauses scheduling.' }}
+          {{ zh ? '自动检测只检查正在使用或上个周期内有请求的账号。手动或自动检测一旦明确判定降智，账号就会移入「降智」并暂停调度，需手动恢复。' : 'Automatic checks cover accounts with live or recent traffic. A confirmed manual or automatic result moves the account to Degraded and pauses scheduling until you resume it.' }}
         </p>
         <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
           <span class="font-medium text-gray-700 dark:text-gray-200">{{ zh ? '检测原理' : 'How it works' }}</span>

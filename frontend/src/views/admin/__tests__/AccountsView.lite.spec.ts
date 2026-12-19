@@ -207,6 +207,30 @@ describe('Lite account cards', () => {
     expect(JSON.parse(localStorage.getItem('account-filter-values')!).status).toBe('paused')
   })
 
+  it('moves a confirmed manual result into Degraded and allows a filtered retest', async () => {
+    const audio = { checked_at: '2026-12-18T10:09:08Z', verdict: 'degraded', reason: 'audio_unsupported', automatic: false }
+    const degraded = { category: 'degraded', schedulable: false, disable_reason: 'degraded', testable: true, audio }
+    const paused = { category: 'paused', schedulable: false, testable: true }
+    audioApi.overview.mockResolvedValue({ 42: { category: 'available', schedulable: true, testable: true }, 43: paused })
+    audioApi.check.mockResolvedValue(audio)
+    const view = mountView()
+    await flushPromises()
+    audioApi.overview.mockResolvedValue({ 42: degraded, 43: paused })
+    await view.get('[data-testid="audio-check"] button').trigger('click')
+    await flushPromises()
+    expect(view.get('[data-testid="category-degraded"]').text()).toMatch(/降智\s*1/)
+    expect(view.get('[data-testid="category-paused"]').text()).toMatch(/暂停\s*1/)
+    expect(view.get('button[role="switch"]').attributes('aria-checked')).toBe('false')
+    expect(view.get('[data-testid="disable-info"]').text()).toContain('降智禁用')
+    listAccounts.mockResolvedValue({ items: [{ ...listRow, schedulable: false }], total: 1, pages: 1 })
+    await view.get('[data-testid="category-degraded"]').trigger('click')
+    await flushPromises()
+    expect(listAccounts.mock.lastCall?.[2]).toMatchObject({ status: 'degraded' })
+    await view.get('[data-testid="audio-batch"]').trigger('click')
+    await flushPromises()
+    expect(audioApi.check.mock.calls.map(call => call[0])).toEqual([42, 42])
+  })
+
   it('separates exhausted windows from other restrictions and puts unknown accounts last', async () => {
     const quota = { category: 'exhausted_7d', seven_full: true, schedulable: true, testable: false }
     const both = { ...quota, category: 'exhausted_5h', five_full: true }
@@ -215,7 +239,7 @@ describe('Lite account cards', () => {
     await flushPromises()
     const categories = () => view.findAll('[data-testid^="category-"]').map(b => b.attributes('data-testid'))
     expect(categories()).toEqual(['category-all', 'category-available', 'category-exhausted_5h',
-      'category-exhausted_7d', 'category-paused', 'category-abnormal', 'category-verification', 'category-deleted', 'category-unconfirmed'])
+      'category-exhausted_7d', 'category-paused', 'category-degraded', 'category-abnormal', 'category-verification', 'category-deleted', 'category-unconfirmed'])
     expect(view.get('[data-testid="category-exhausted_5h"]').text()).toMatch(/5h 用尽\s*1/)
     expect(view.get('[data-testid="category-exhausted_7d"]').text()).toMatch(/7d 用尽\s*2/)
     expect(view.get('[data-testid="audio-batch"]').text()).toBe('一键降智检测')
@@ -224,7 +248,7 @@ describe('Lite account cards', () => {
     audioApi.overview.mockResolvedValue({ 42: quota, 43: both, 44: { category: 'restricted', schedulable: true } })
     await vi.advanceTimersByTimeAsync(10001)
     expect(view.get('[data-testid="category-restricted"]').text()).toMatch(/其他受限\s*1/)
-    expect(categories().slice(-6)).toEqual(['category-restricted', 'category-paused', 'category-abnormal', 'category-verification', 'category-deleted', 'category-unconfirmed'])
+    expect(categories().slice(-7)).toEqual(['category-restricted', 'category-paused', 'category-degraded', 'category-abnormal', 'category-verification', 'category-deleted', 'category-unconfirmed'])
   })
 
   it('offers quota and diagnostic sorts and keeps the selected order across tabs', async () => {
