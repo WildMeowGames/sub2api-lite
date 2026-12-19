@@ -178,6 +178,8 @@ func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		accounts.PUT("/refresh-settings", h.Admin.Account.SetRefreshSettings)
 		accounts.GET("/audio-settings", h.Admin.Account.AudioSettings)
 		accounts.PUT("/audio-settings", h.Admin.Account.SetAudioSettings)
+		accounts.GET("/automation-settings", h.Admin.Account.AutomationSettings)
+		accounts.PUT("/automation-settings", h.Admin.Account.SetAutomationSettings)
 		accounts.POST("/:id/audio-probe", h.Admin.Account.AudioProbe)
 		accounts.GET("/:id", h.Admin.Account.GetByID)
 		accounts.POST("", h.Workspace.TrackAuthorization("create_account"), h.Admin.Account.Create)

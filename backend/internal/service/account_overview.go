@@ -22,6 +22,11 @@ type AudioSettings struct {
 	LastScanAt      *time.Time `json:"last_scan_at,omitempty"`
 }
 
+type AccountAutomationSettings struct {
+	PauseOnDegraded    bool `json:"pause_on_degraded"`
+	AutoReloginEnabled bool `json:"auto_relogin_enabled"`
+}
+
 type AudioResult struct {
 	DurationMS      int64     `json:"-"`
 	CheckedAt       time.Time `json:"checked_at"`
@@ -170,6 +175,8 @@ type AudioScan struct {
 }
 
 type AccountAudioRepository interface {
+	AutomationSettings(context.Context) (AccountAutomationSettings, error)
+	SetAutomationSettings(context.Context, AccountAutomationSettings) (AccountAutomationSettings, error)
 	AudioSettings(context.Context) (AudioSettings, error)
 	SetAudioSettings(context.Context, bool, int) (AudioSettings, error)
 	AccountOverview(context.Context, string, string, string) (map[int64]AccountOverview, error)

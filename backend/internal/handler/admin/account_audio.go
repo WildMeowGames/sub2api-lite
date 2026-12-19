@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 )
 
@@ -49,6 +50,44 @@ func (h *AccountHandler) AudioSettings(c *gin.Context) {
 		return
 	}
 	settings, err := repo.AudioSettings(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, settings)
+}
+
+func (h *AccountHandler) AutomationSettings(c *gin.Context) {
+	repo, err := h.accountTestService.AudioRepository()
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	settings, err := repo.AutomationSettings(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, settings)
+}
+
+func (h *AccountHandler) SetAutomationSettings(c *gin.Context) {
+	var input struct {
+		PauseOnDegraded    *bool `json:"pause_on_degraded" binding:"required"`
+		AutoReloginEnabled *bool `json:"auto_relogin_enabled" binding:"required"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
+		response.BadRequest(c, "请设置降智停调和异常自动补登开关")
+		return
+	}
+	repo, err := h.accountTestService.AudioRepository()
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	settings, err := repo.SetAutomationSettings(c.Request.Context(), service.AccountAutomationSettings{
+		PauseOnDegraded: *input.PauseOnDegraded, AutoReloginEnabled: *input.AutoReloginEnabled,
+	})
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

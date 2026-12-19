@@ -9,6 +9,11 @@ export interface AudioSettings extends RefreshSettings {
   last_scan_at?: string
 }
 
+export interface AccountAutomationSettings {
+  pause_on_degraded: boolean
+  auto_relogin_enabled: boolean
+}
+
 export interface AudioCheck {
   checked_at: string
   verdict: 'healthy' | 'degraded' | 'inconclusive'
@@ -65,6 +70,12 @@ export type OverviewRows = Record<number, AccountOverview>
 const base = '/admin/accounts'
 
 export const accountAudio = {
+  async automationSettings() {
+    return (await apiClient.get<AccountAutomationSettings>(base + '/automation-settings')).data
+  },
+  async saveAutomationSettings(settings: AccountAutomationSettings) {
+    return (await apiClient.put<AccountAutomationSettings>(base + '/automation-settings', settings)).data
+  },
   async refreshSettings() {
     return (await apiClient.get<RefreshSettings>(base + '/refresh-settings')).data
   },

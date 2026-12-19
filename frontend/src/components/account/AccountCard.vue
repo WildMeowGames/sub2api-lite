@@ -53,7 +53,7 @@
     <button v-if="!snapshot && overview?.quota_error" class="truncate text-left text-[11px] text-amber-700 dark:text-amber-400" @click="emit('review')">额度查询 · {{ quotaErrors[overview.quota_error] || '上游异常' }}</button>
     <div v-if="account.type !== 'apikey' && !account.parent_account_id" class="flex min-w-0 items-center gap-2 text-[11px] tabular-nums text-gray-500 dark:text-gray-400" data-testid="audio-check">
       <button v-if="!snapshot" type="button" class="shrink-0 rounded bg-primary-50 px-2 py-1 font-medium text-primary-700 hover:bg-primary-100 disabled:opacity-50 dark:bg-primary-900/30 dark:text-primary-300"
-        :disabled="audioBusy || !overview?.testable" :title="zh ? '检出降智后自动暂停调度' : 'A confirmed degradation result pauses scheduling'" @click="emit('audio')">
+        :disabled="audioBusy || !overview?.testable" :title="zh ? '检测当前账号是否降智，按系统设置处理结果' : 'Check this account for degradation using system settings'" @click="emit('audio')">
         {{ audioBusy ? (zh ? '检测中' : 'Checking') : (zh ? '降智检测' : 'Check for degradation') }}
       </button>
       <button class="shrink-0 font-medium underline decoration-dotted underline-offset-4" :class="audioColor" :title="[audioHint, zh ? '打开账号回看' : 'View history'].filter(Boolean).join(' · ')" @click="emit('review')">{{ audioLabel }}</button>

@@ -231,6 +231,19 @@ describe('Lite account cards', () => {
     expect(audioApi.check.mock.calls.map(call => call[0])).toEqual([42, 42])
   })
 
+  it('keeps the server scheduling state when a degraded result does not pause the account', async () => {
+    const row = { category: 'available', schedulable: true, testable: true }
+    audioApi.overview.mockResolvedValue({ 42: row })
+    audioApi.check.mockResolvedValue({ checked_at: '2026-12-18T10:09:08Z', verdict: 'degraded', reason: 'audio_unsupported', automatic: false })
+    const view = mountView()
+    await flushPromises()
+    await view.get('[data-testid="audio-check"] button').trigger('click')
+    await flushPromises()
+    expect(view.get('button[role="switch"]').attributes('aria-checked')).toBe('true')
+    expect(view.get('[data-testid="category-degraded"]').text()).toMatch(/降智\s*0/)
+    expect(view.find('[data-testid="disable-info"]').exists()).toBe(false)
+  })
+
   it('separates exhausted windows from other restrictions and puts unknown accounts last', async () => {
     const quota = { category: 'exhausted_7d', seven_full: true, schedulable: true, testable: false }
     const both = { ...quota, category: 'exhausted_5h', five_full: true }

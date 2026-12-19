@@ -130,6 +130,12 @@ func (r *accountRepository) SaveAudioResult(ctx context.Context, a *service.Acco
 	fingerprint := sha256.Sum256([]byte(token))
 	// Manual checks (including batches) and automatic scans share the same pause policy.
 	pause := result.Verdict == service.AudioDegraded && result.Reason == "audio_unsupported"
+	if pause {
+		// Read at commit time so disabling the setting also covers in-flight checks.
+		if err := tx.QueryRowContext(ctx, `SELECT pause_on_degraded FROM account_automation_config WHERE id=1 FOR SHARE`).Scan(&pause); err != nil {
+			return false, err
+		}
+	}
 	res, err := tx.ExecContext(ctx, `UPDATE accounts SET audio_check=$2::jsonb,
  schedulable=CASE WHEN $3 THEN false ELSE schedulable END,
  updated_at=CASE WHEN $3 THEN now() ELSE updated_at END

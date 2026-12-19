@@ -21,7 +21,8 @@ func (r *accountRepository) ClaimRenewal(ctx context.Context) (j service.LiteRen
 		return j, err
 	}
 	err = db.QueryRowContext(ctx, `WITH next AS (
- SELECT id,status,gen_random_uuid()::text AS trace FROM lite_authorizations WHERE unit_id IS NULL AND
+ SELECT id,status,gen_random_uuid()::text AS trace FROM lite_authorizations WHERE unit_id IS NULL
+ AND (NOT automatic OR (SELECT auto_relogin_enabled FROM account_automation_config WHERE id=1)) AND
  ((status IN ('renew','verify') AND (retry_at IS NULL OR retry_at<=now())) OR
   (status='checking' AND phase NOT LIKE 'login_%' AND lease_until<now()))
  ORDER BY updated_at,id LIMIT 1 FOR UPDATE SKIP LOCKED

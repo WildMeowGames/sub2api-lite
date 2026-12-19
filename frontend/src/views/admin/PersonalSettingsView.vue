@@ -2,13 +2,39 @@
   <AppLayout>
     <section class="mx-auto max-w-3xl space-y-5">
       <div class="card p-5 sm:p-6">
+        <h2 class="font-semibold text-gray-900 dark:text-white">{{ zh ? '账号自动处理' : 'Automatic account actions' }}</h2>
+        <form v-if="automation" class="mt-4 space-y-4 text-sm dark:text-gray-200" @submit.prevent="saveAutomation">
+          <label class="flex cursor-pointer items-start gap-2">
+            <input v-model="automation.pause_on_degraded" data-testid="pause-on-degraded" type="checkbox" class="mt-1 h-4 w-4 shrink-0 accent-primary-600" :disabled="savingAutomation" />
+            <span>
+              <span class="font-medium">{{ zh ? '降智自动停止调度' : 'Automatically pause degraded accounts' }}</span>
+              <span class="mt-1 block text-xs leading-5 text-gray-500 dark:text-gray-400">{{ zh ? '手动、批量或自动检测明确降智时，移入「降智」并停止调度。关闭后仅记录检测结果，已停调的账号仍需手动恢复。' : 'A confirmed manual, batch or automatic check moves the account to Degraded and pauses scheduling. When disabled, checks only save results. Existing pauses need a manual resume.' }}</span>
+            </span>
+          </label>
+          <label class="flex cursor-pointer items-start gap-2">
+            <input v-model="automation.auto_relogin_enabled" data-testid="auto-relogin-enabled" type="checkbox" class="mt-1 h-4 w-4 shrink-0 accent-primary-600" :disabled="savingAutomation" />
+            <span>
+              <span class="font-medium">{{ zh ? '异常自动补登' : 'Automatically sign in expired accounts' }}</span>
+              <span class="mt-1 block text-xs leading-5 text-gray-500 dark:text-gray-400">{{ zh ? '登录失效或 401 后，后台自动续期，必要时使用库存资料重新登录。已封禁、需二验的账号会自动归类。关闭后停止启动自动补登，已开始的任务会完成，手动批量登录仍可用。' : 'After an expired login or 401, renew credentials and sign in using inventory details when needed. Confirmed bans and verification requests are classified automatically. Disabling stops new automatic recovery tasks. Running tasks finish and manual batch login remains available.' }}</span>
+            </span>
+          </label>
+          <div class="flex justify-end">
+            <button type="submit" class="btn btn-primary" data-testid="save-automation" :disabled="savingAutomation">{{ t('common.save') }}</button>
+          </div>
+        </form>
+        <p v-else-if="automationFailed" role="alert" class="mt-3 text-sm text-red-600">
+          {{ zh ? '未能加载账号自动处理设置' : 'Could not load automatic account actions' }}
+          <button class="underline" @click="loadAutomation">{{ zh ? '重试' : 'Retry' }}</button>
+        </p>
+      </div>
+      <div class="card p-5 sm:p-6">
         <h2 class="font-semibold text-gray-900 dark:text-white">{{ zh ? '自动降智检测' : 'Automatic degradation checks' }}</h2>
         <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
-          {{ zh ? '自动检测只检查正在使用或上个周期内有请求的账号。手动或自动检测一旦明确判定降智，账号就会移入「降智」并暂停调度，需手动恢复。' : 'Automatic checks cover accounts with live or recent traffic. A confirmed manual or automatic result moves the account to Degraded and pauses scheduling until you resume it.' }}
+          {{ zh ? '只检查正在使用或上个周期内有请求的账号。检测后的调度处理遵循上方「降智自动停止调度」设置。' : 'Check accounts with live or recent traffic. Scheduling follows the automatic pause setting above.' }}
         </p>
         <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
           <span class="font-medium text-gray-700 dark:text-gray-200">{{ zh ? '检测原理' : 'How it works' }}</span>
-          {{ zh ? '通过音频测试判断上游是否支持音频输入。仅在上游明确拒绝音频输入时判为降智，超时、限流等情况不会触发暂停。' : 'An audio test checks input support. Only an explicit rejection of audio input counts as degradation. Timeouts and rate limits do not trigger a pause.' }}
+          {{ zh ? '通过音频测试判断上游是否支持音频输入。仅在上游明确拒绝音频输入时判为降智，超时、限流等情况不会判为降智。' : 'An audio test checks input support. Only an explicit rejection of audio input counts as degradation. Timeouts and rate limits do not count as degradation.' }}
         </p>
         <form v-if="audio" class="mt-4 flex flex-wrap items-center gap-3 text-sm dark:text-gray-200" @submit.prevent="saveAudio">
           <label class="flex flex-1 cursor-pointer items-center gap-2">
@@ -94,13 +120,41 @@ import { useStorage } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { workspaceAPI } from '@/api/workspace'
-import { accountAudio, type AudioSettings } from '@/api/admin/accountAudio'
+import { accountAudio, type AccountAutomationSettings, type AudioSettings } from '@/api/admin/accountAudio'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import { getOverloadCooldownSettings, getRateLimit429CooldownSettings, updateOverloadCooldownSettings, updateRateLimit429CooldownSettings } from '@/api/admin/settings'
 
 const { t, locale } = useI18n()
 const zh = computed(() => locale.value.startsWith('zh'))
 const app = useAppStore()
+
+const automation = ref<AccountAutomationSettings>()
+const savingAutomation = ref(false)
+const automationFailed = ref(false)
+
+async function loadAutomation() {
+  automationFailed.value = false
+  try {
+    automation.value = await accountAudio.automationSettings()
+  } catch {
+    automationFailed.value = true
+  }
+}
+
+async function saveAutomation() {
+  if (!automation.value || savingAutomation.value) return
+  savingAutomation.value = true
+  try {
+    automation.value = await accountAudio.saveAutomationSettings({ ...automation.value })
+    app.showSuccess(zh.value ? '账号自动处理设置已保存' : 'Automatic account actions saved')
+  } catch {
+    app.showError(zh.value ? '未能保存账号自动处理设置' : 'Could not save automatic account actions')
+  } finally {
+    savingAutomation.value = false
+  }
+}
+
+onMounted(loadAutomation)
 
 const audio = ref<AudioSettings>()
 const savingAudio = ref(false)
