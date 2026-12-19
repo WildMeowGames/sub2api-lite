@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/binary"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
@@ -41,6 +43,16 @@ var openAICodexAudioProbeBody = `{"model":"` + AudioModel + `","reasoning":{"eff
 	`"input":[{"role":"user","content":[{"type":"input_text","text":"Reply with OK after processing the attached audio."},` +
 	`{"type":"input_audio","audio_url":"data:audio/wav;base64,` + base64.StdEncoding.EncodeToString(openAICodexAudioProbeWAV()) +
 	`"}]}],"stream":true,"store":false}`
+
+// The payload is identical for every account. Cache only the Zstd frame and
+// give each probe its own reader and session. Never retry with plain JSON.
+var openAICodexAudioProbeZstd = sync.OnceValues(func() ([]byte, error) {
+	encoder, err := codexRequestZstdEncoder()
+	if err != nil {
+		return nil, err
+	}
+	return encoder.EncodeAll([]byte(openAICodexAudioProbeBody), nil), nil
+})
 
 type audioError struct {
 	Message string `json:"message"`
@@ -161,8 +173,12 @@ func (s *AccountTestService) sendAudio(ctx context.Context, a *Account) (AudioRe
 	if err != nil || mode != "oauth" || strings.TrimSpace(token) == "" {
 		return audioUnknown("auth", 0), ""
 	}
+	body, err := openAICodexAudioProbeZstd()
+	if err != nil {
+		return audioUnknown("compression", 0), ""
+	}
 	ctx = WithHTTPUpstreamRedirectsDisabled(WithHTTPUpstreamProfile(ctx, HTTPUpstreamProfileOpenAI))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, chatgptCodexAPIURL, strings.NewReader(openAICodexAudioProbeBody))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, chatgptCodexAPIURL, bytes.NewReader(body))
 	if err != nil {
 		return audioUnknown("unavailable", 0), ""
 	}
@@ -177,6 +193,7 @@ func (s *AccountTestService) sendAudio(ctx context.Context, a *Account) (AudioRe
 	applyOpenAICodexProbeHeaders(req.Header)
 	enforceCodexIdentityHeadersWithUA(req.Header, a.GetOpenAIUserAgent())
 	a.ApplyHeaderOverrides(ctx, req.Header)
+	req.Header.Set("Content-Encoding", codexRequestContentEncoding)
 	resp, err := s.doOpenAIAccountTestUpstream(req, proxy, a, true)
 	if resp != nil && resp.Body != nil {
 		defer resp.Body.Close()

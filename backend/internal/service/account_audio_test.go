@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
@@ -138,13 +139,25 @@ func TestLiteAudioFreshSessionAndIndependentSlot(t *testing.T) {
 		accountRepo: repo, httpUpstream: upstream,
 		openaiGatewayService: &OpenAIGatewayService{concurrencyService: NewConcurrencyService(slots)},
 	}
+	decoder, err := zstd.NewReader(nil)
+	require.NoError(t, err)
+	defer decoder.Close()
 	for _, scan := range []*AudioScan{nil, {IntervalMinutes: 2}} {
 		upstream.resp = &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"))}
 		result, err := svc.CheckAudio(t.Context(), repo.row.ID, scan)
 		require.NoError(t, err)
 		require.Equal(t, AudioHealthy, result.Verdict)
 		require.Equal(t, scan != nil, result.Automatic)
-		body := gjson.ParseBytes(upstream.lastBody)
+		req, wire := upstream.lastReq, upstream.lastBody
+		require.Equal(t, "zstd", req.Header.Get("Content-Encoding"))
+		require.Equal(t, "application/json", req.Header.Get("Content-Type"))
+		require.Equal(t, int64(len(wire)), req.ContentLength)
+		require.Less(t, len(wire), 512)
+		raw, err := decoder.DecodeAll(wire, nil)
+		require.NoError(t, err)
+		require.Equal(t, openAICodexAudioProbeBody, string(raw))
+		t.Logf("automatic=%t, request body %d B -> %d B (zstd)", result.Automatic, len(raw), len(wire))
+		body := gjson.ParseBytes(raw)
 		require.False(t, body.Get("previous_response_id").Exists())
 		require.False(t, body.Get("conversation").Exists())
 		require.Equal(t, gjson.False, body.Get("store").Type)
@@ -161,7 +174,30 @@ func TestLiteAudioFreshSessionAndIndependentSlot(t *testing.T) {
 		require.NotEqual(t, first, second)
 	}
 	svc.audioChecks.Store(repo.row.ID, true)
-	_, err := svc.CheckAudio(t.Context(), repo.row.ID, nil)
+	_, err = svc.CheckAudio(t.Context(), repo.row.ID, nil)
 	require.ErrorContains(t, err, "AUDIO_BUSY")
 	require.Len(t, upstream.requests, 2)
+}
+
+func TestLiteAudioZstdRejectionDoesNotRetryOrDegrade(t *testing.T) {
+	repo := &liteAudioProbeRepo{row: &Account{
+		ID: 12, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true,
+		Extra:       map[string]any{"codex_request_compression": false},
+		Credentials: map[string]any{"access_token": "test-only"},
+	}}
+	for _, status := range []int{http.StatusBadRequest, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity} {
+		upstream := &httpUpstreamRecorder{resp: &http.Response{
+			StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"error":{"message":"Unsupported content encoding: zstd"}}`)),
+		}}
+		svc := &AccountTestService{
+			accountRepo: repo, httpUpstream: upstream, openaiGatewayService: &OpenAIGatewayService{},
+		}
+		result, err := svc.CheckAudio(t.Context(), repo.row.ID, nil)
+		require.NoError(t, err)
+		require.Len(t, upstream.requests, 1)
+		require.Equal(t, "zstd", upstream.lastReq.Header.Get("Content-Encoding"))
+		require.Equal(t, status, result.HTTPStatus)
+		require.Equal(t, AudioUnknown, result.Verdict)
+		require.Equal(t, "upstream", result.Reason)
+	}
 }
