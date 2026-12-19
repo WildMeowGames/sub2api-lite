@@ -156,7 +156,8 @@ func TestLiteAutoConcurrencyStickyAndOwner(t *testing.T) {
 	first := h.take(t, "A", "")
 	require.EqualValues(t, 1, first.Account.ID)
 	second := h.take(t, "A", "")
-	require.EqualValues(t, 2, second.Account.ID)
+	require.EqualValues(t, 1, second.Account.ID)
+	h.counts(t, 2, 0)
 	second.ReleaseFunc()
 	require.NoError(t, service.NewOpenAIWSStateStore(h.bindings).BindResponseAccount(t.Context(), 0, "resp_keep", 1, time.Hour))
 	owner := h.take(t, "B", "resp_keep")
@@ -281,13 +282,42 @@ func TestLiteAutoConcurrencyStaleSnapshot(t *testing.T) {
 	h.counts(t, 0, 1, 2)
 }
 
-func TestLiteAutoConcurrencyNoSharedStickyWhenIdle(t *testing.T) {
+func TestLiteAutoConcurrencySessionTolerance(t *testing.T) {
+	a, b := liteAccount(1, 0), liteAccount(2, 0)
+	b.Priority = a.Priority
+	h := newLiteConcurrencyTest(t, a, b)
+	first := h.take(t, "A", "")
+	require.EqualValues(t, 1, first.Account.ID)
+	newSession := h.take(t, "B", "")
+	require.EqualValues(t, 2, newSession.Account.ID)
+	newSession.ReleaseFunc()
+
+	// A one-request gap is tolerated only for an existing binding.
+	second := h.take(t, "A", "")
+	require.EqualValues(t, 1, second.Account.ID)
+	spill := h.take(t, "A", "")
+	require.EqualValues(t, 2, spill.Account.ID)
+	h.counts(t, 2, 1)
+	spill.ReleaseFunc()
+	second.ReleaseFunc()
+	require.EqualValues(t, 1, h.take(t, "A", "").Account.ID)
+	h.counts(t, 2, 0)
+}
+
+func TestLiteAutoConcurrencySessionPriorityAndRetry(t *testing.T) {
 	h := newLiteConcurrencyTest(t, liteAccount(1, 0), liteAccount(2, 0))
-	// A and B both have historical bindings to account 1 from non-overlapping requests.
-	a := h.take(t, "A", "")
-	a.ReleaseFunc()
-	b := h.take(t, "B", "")
-	require.EqualValues(t, 1, b.Account.ID)
-	require.EqualValues(t, 2, h.take(t, "A", "").Account.ID)
+	cache := h.cache.(service.LeastBusyAccountCache)
+	ctx := t.Context()
+	// The bound account is busier and ranks behind the manual priority.
+	candidates := []service.AccountWithConcurrency{{ID: 1}, {ID: 2, SessionOwner: true}}
+	require.NoError(t, h.db.ZAdd(ctx, liveAccountSlotKey(2), redis.Z{Score: float64(time.Now().Unix()), Member: "live"}).Err())
+	id, err := cache.AcquireLeastBusyAccount(ctx, candidates, "original")
+	require.NoError(t, err)
+	require.EqualValues(t, 1, id)
+	// Retrying after a priority change must keep the original request's slot.
+	candidates[0], candidates[1] = candidates[1], candidates[0]
+	id, err = cache.AcquireLeastBusyAccount(ctx, candidates, "original")
+	require.NoError(t, err)
+	require.EqualValues(t, 1, id)
 	h.counts(t, 1, 1)
 }

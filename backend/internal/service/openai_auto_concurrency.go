@@ -94,7 +94,8 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 		return
 	}
 
-	// Redis compares real slot counts first. The order here only breaks ties.
+	// At equal priority the owner sorts first, so Redis can keep a session
+	// within one slot of the minimum without overriding an earlier priority.
 	sort.SliceStable(candidates, func(i, j int) bool {
 		a, b := candidates[i], candidates[j]
 		if a.Priority != b.Priority {
@@ -117,7 +118,9 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 	decision.TopK = len(candidates)
 	limits := make([]AccountWithConcurrency, 0, len(candidates))
 	for _, a := range candidates {
-		limits = append(limits, AccountWithConcurrency{ID: a.ID, MaxConcurrency: a.ConcurrencyLimit()})
+		limits = append(limits, AccountWithConcurrency{
+			ID: a.ID, MaxConcurrency: a.ConcurrencyLimit(), SessionOwner: a.ID == req.StickyAccountID,
+		})
 	}
 	for len(limits) > 0 {
 		id, release, acquireErr := s.concurrencyService.acquireLeastBusy(ctx, cache, limits)
