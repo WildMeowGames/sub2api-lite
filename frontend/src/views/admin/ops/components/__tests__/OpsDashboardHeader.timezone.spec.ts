@@ -25,11 +25,7 @@ async function openCustomRange(now: Date) {
     } }
   })
   await flushPromises()
-  const selector = wrapper.findAllComponents({ name: 'Select' }).find(select =>
-    select.props('options').some((option: { value: unknown }) => option.value === 'custom')
-  )!
-  selector.vm.$emit('update:modelValue', 'custom')
-  await flushPromises()
+  await wrapper.get('.date-picker-trigger').trigger('click')
   return wrapper
 }
 
@@ -46,7 +42,8 @@ describe('ops custom time range timezone', () => {
   it('submits the previous real hour without applying the timezone offset twice', async () => {
     const now = new Date(2026, 9, 9, 14, 23)
     const wrapper = await openCustomRange(now)
-    await wrapper.findAll('button').find(button => button.text() === 'common.confirm')!.trigger('click')
+    await wrapper.get('input[type=datetime-local]').trigger('input')
+    await wrapper.get('.date-picker-apply').trigger('click')
     expect(wrapper.emitted('update:customTimeRange')).toEqual([
       [new Date(now.getTime() - 3600000).toISOString(), now.toISOString()]
     ])

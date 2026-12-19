@@ -25,6 +25,7 @@
         :auto-refresh-enabled="autoRefreshEnabled"
         :auto-refresh-countdown="autoRefreshCountdown"
         :fullscreen="isFullscreen"
+        :custom-preset="customPreset"
         :custom-start-time="customStartTime"
         :custom-end-time="customEndTime"
         @update:time-range="onTimeRangeChange"
@@ -155,6 +156,7 @@
 </template>
 
 <script setup lang="ts">
+import { calendarPresets, dateRange, rangeBounds } from '@/utils/dateRange'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useDebounceFn, useIntervalFn, useStorage } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
@@ -212,6 +214,7 @@ const timeRange = ref<TimeRange>('1h')
 const platform = ref('openai')
 const groupId = ref<number | null>(null)
 const queryMode = ref<QueryMode>('auto')
+const customPreset = ref<string | null>(null)
 const customStartTime = ref<string | null>(null)
 const customEndTime = ref<string | null>(null)
 const switchTrendWindowHours = 5
@@ -220,6 +223,7 @@ const switchTrendWindowMs = switchTrendWindowHours * 60 * 60 * 1000
 
 const QUERY_KEYS = {
   timeRange: 'tr',
+  from: 'from', to: 'to', preset: 'preset',
   groupId: 'group_id',
   queryMode: 'mode',
   fullscreen: 'fullscreen',
@@ -297,7 +301,21 @@ const readQueryNumber = (key: string): number | null => {
 const applyRouteQueryToState = () => {
   const nextTimeRange = readQueryString(QUERY_KEYS.timeRange)
   if (nextTimeRange && allowedTimeRanges.has(nextTimeRange as TimeRange)) {
-    timeRange.value = nextTimeRange as TimeRange
+    if (nextTimeRange === 'custom') {
+      const preset = readQueryString(QUERY_KEYS.preset)
+      const from = readQueryString(QUERY_KEYS.from), to = readQueryString(QUERY_KEYS.to)
+      if (preset && calendarPresets.includes(preset)) {
+        const bounds = rangeBounds(dateRange(preset))
+        onCustomTimeRangeChange(bounds.from, bounds.to, preset)
+      } else if (from && to && Date.parse(from) < Date.parse(to)) {
+        onCustomTimeRangeChange(from, to)
+      } else {
+        customPreset.value = customStartTime.value = customEndTime.value = null
+      }
+    }
+    timeRange.value = nextTimeRange === 'custom' && !customStartTime.value ? '1h' : nextTimeRange as TimeRange
+  } else {
+    timeRange.value = '1h'
   }
 
 
@@ -339,6 +357,13 @@ const buildQueryFromState = () => {
   })
 
   if (timeRange.value !== '1h') next[QUERY_KEYS.timeRange] = timeRange.value
+  if (timeRange.value === 'custom') {
+    if (customPreset.value) next[QUERY_KEYS.preset] = customPreset.value
+    else {
+      next[QUERY_KEYS.from] = customStartTime.value
+      next[QUERY_KEYS.to] = customEndTime.value
+    }
+  }
   if (typeof groupId.value === 'number' && groupId.value > 0) next[QUERY_KEYS.groupId] = String(groupId.value)
   if (queryMode.value !== 'auto') next[QUERY_KEYS.queryMode] = queryMode.value
 
@@ -490,7 +515,8 @@ function onTimeRangeChange(v: string | number | boolean | null) {
   timeRange.value = v as TimeRange
 }
 
-function onCustomTimeRangeChange(startTime: string, endTime: string) {
+function onCustomTimeRangeChange(startTime: string, endTime: string, preset?: string) {
+  customPreset.value = preset ?? null
   customStartTime.value = startTime
   customEndTime.value = endTime
 }
@@ -742,6 +768,14 @@ function isOpsDisabledError(err: unknown): boolean {
 async function fetchData() {
   if (!opsEnabled.value) return
 
+  if (timeRange.value === 'custom' && customPreset.value) {
+    const { from, to } = rangeBounds(dateRange(customPreset.value))
+    if (from !== customStartTime.value || to !== customEndTime.value) {
+      // The date changed while the dashboard stayed open. The watcher reloads the new range.
+      onCustomTimeRangeChange(from, to, customPreset.value)
+      return
+    }
+  }
   abortDashboardFetch()
   dashboardFetchSeq += 1
   const fetchSeq = dashboardFetchSeq
@@ -789,7 +823,7 @@ watch(detailed, (enabled) => {
 })
 
 watch(
-  () => [timeRange.value, platform.value, groupId.value, queryMode.value, customStartTime.value, customEndTime.value] as const,
+  () => [timeRange.value, platform.value, groupId.value, queryMode.value, customStartTime.value, customEndTime.value, customPreset.value] as const,
   () => {
     if (isApplyingRouteQuery.value) return
     if (opsEnabled.value) {

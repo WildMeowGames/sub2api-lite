@@ -727,11 +727,12 @@ func parseOpsTimeRange(c *gin.Context, defaultRange string) (time.Time, time.Tim
 			dur, _ := parseOpsDuration(defaultRange)
 			start = end.Add(-dur)
 		}
-		if start.After(end) {
-			return time.Time{}, time.Time{}, fmt.Errorf("invalid time range: start_time must be <= end_time")
+		if !start.Before(end) {
+			return time.Time{}, time.Time{}, fmt.Errorf("invalid time range: start_time must be < end_time")
 		}
-		if end.Sub(start) > 30*24*time.Hour {
-			return time.Time{}, time.Time{}, fmt.Errorf("invalid time range: max window is 30 days")
+		// A full calendar month can include the hour gained when DST ends.
+		if end.Sub(start) > 31*24*time.Hour+time.Hour {
+			return time.Time{}, time.Time{}, fmt.Errorf("invalid time range: max window is 31 days")
 		}
 		return start, end, nil
 	}
@@ -748,9 +749,6 @@ func parseOpsTimeRange(c *gin.Context, defaultRange string) (time.Time, time.Tim
 
 	end = time.Now()
 	start = end.Add(-dur)
-	if end.Sub(start) > 30*24*time.Hour {
-		return time.Time{}, time.Time{}, fmt.Errorf("invalid time range: max window is 30 days")
-	}
 	return start, end, nil
 }
 

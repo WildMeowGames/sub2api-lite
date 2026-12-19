@@ -15,9 +15,7 @@
         <span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>{{ t('procurement.automatic', { n: intervalMinutes }) }}
       </span>
       <div class="ml-auto flex items-center gap-1">
-        <button v-for="n in ranges" :key="n" type="button" :aria-pressed="n === hours"
-          class="rounded-md px-2.5 py-1 font-medium" :class="n === hours ? 'bg-primary-50 text-primary-700 dark:bg-primary-900/50 dark:text-primary-300' : 'hover:bg-gray-100 dark:hover:bg-dark-700'"
-          @click="hours = n">{{ n === 168 ? t('procurement.week') : t('procurement.hours', { n }) }}</button>
+        <DateRangePicker v-bind="range" :quick="['1h', '6h']" @change="range = $event" />
         <button type="button" class="ml-2 border-l border-gray-200 pl-3 font-medium text-primary-700 dark:border-dark-600 dark:text-primary-400"
           @click="table = !table">{{ t(table ? 'procurement.trend' : 'procurement.table') }}</button>
         <button v-if="!link" type="button" class="ml-2 rounded p-1 hover:bg-gray-100 dark:hover:bg-dark-700" :aria-expanded="!collapsed"
@@ -29,7 +27,7 @@
     <div v-if="failed" role="alert" class="pb-2 text-amber-700 dark:text-amber-300">
       {{ t('procurement.historyError') }} <button type="button" class="underline" @click="load">{{ t('procurement.retry') }}</button>
     </div>
-    <div v-if="!points.length" class="py-4 text-center">{{ t(loading ? 'common.loading' : 'procurement.collecting') }}</div>
+    <div v-if="!points.length" class="py-4 text-center">{{ t(loading ? 'common.loading' : 'procurement.noSamples') }}</div>
     <div v-else :class="!link && !collapsed ? 'grid grid-cols-[minmax(280px,32%)_1fr] gap-6' : ''">
       <div v-if="latestMarket" class="grid items-center gap-3" :class="collapsed ? 'grid-cols-5' : 'grid-cols-2'">
         <div v-for="item in stats" :key="item.title" class="space-y-1" :title="item.hint">
@@ -86,6 +84,8 @@
 
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
+import DateRangePicker from '@/components/common/DateRangePicker.vue'
+import { dateRange, rangeBounds, type DateRange } from '@/utils/dateRange'
 import { useI18n } from 'vue-i18n'
 import { useStorage } from '@vueuse/core'
 import { Chart, LinearScale, LineElement, PointElement, Tooltip, type ChartOptions, type ScriptableLineSegmentContext } from 'chart.js'
@@ -97,11 +97,12 @@ import { formatQuote } from './procurement'
 Chart.register(LinearScale, LineElement, PointElement, Tooltip)
 const props = defineProps<{ product: ProcurementProduct; observedAt: string; intervalMinutes: number; link?: string }>()
 const { t } = useI18n()
-const ranges = [1, 6, 24, 168]
-// Share the same history settings across item links, independently of the market overview.
 const scope = props.link ? 'procurement.history' : 'procurement.market'
-const hours = useStorage<number>(scope + '.hours', 168)
-if (!ranges.includes(hours.value)) hours.value = 168
+const range = useStorage<DateRange>(scope + '.range', dateRange('7days'))
+const multiDay = computed(() => {
+  const { from, to } = rangeBounds(range.value)
+  return Date.parse(to) - Date.parse(from) > 86_400_000
+})
 const table = useStorage<boolean>(scope + '.table', false)
 const collapsed = props.link ? ref(false) : useStorage<boolean>(scope + '.collapsed', false)
 const points = shallowRef<(MarketPoint | PricePoint)[]>([])
@@ -114,9 +115,10 @@ async function load() {
   loading.value = true
   failed.value = false
   try {
+    const bounds = rangeBounds(range.value)
     const result = props.link
-      ? await workspaceAPI.priceHistory(props.product, hours.value, props.link)
-      : await workspaceAPI.market(props.product, hours.value)
+      ? await workspaceAPI.priceHistory(props.product, bounds, props.link)
+      : await workspaceAPI.market(props.product, bounds)
     if (request === id) points.value = result
   } catch {
     if (request === id) failed.value = true
@@ -124,7 +126,7 @@ async function load() {
     if (request === id) loading.value = false
   }
 }
-watch([() => props.product, () => props.link, hours], () => {
+watch([() => props.product, () => props.link, range], () => {
   points.value = []
   void load()
 }, { immediate: true })
@@ -155,7 +157,7 @@ const columns = computed(() => props.link ? ['recorded', 'price', 'inventory', '
 function localTime(value: string | number, long = false, seconds = long) {
   const d = new Date(value)
   const pad = (n: number) => String(n).padStart(2, '0')
-  return (long || (hours.value > 24 && !seconds) ? pad(d.getMonth() + 1) + '/' + pad(d.getDate()) + ' ' : '') +
+  return (long || (multiDay.value && !seconds) ? pad(d.getMonth() + 1) + '/' + pad(d.getDate()) + ' ' : '') +
     pad(d.getHours()) + ':' + pad(d.getMinutes()) + (seconds ? ':' + pad(d.getSeconds()) : '')
 }
 

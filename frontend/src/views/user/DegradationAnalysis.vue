@@ -1,8 +1,7 @@
 <template>
   <section class="space-y-4 text-sm tabular-nums text-gray-700 dark:text-gray-200">
     <div class="flex flex-wrap items-end gap-3">
-      <label>开始日期<input v-model="from" type="date" class="input" /></label>
-      <label>结束日期<input v-model="to" type="date" class="input" /></label>
+      <DateRangePicker v-bind="period" :max-days="93" @change="period = $event; load()" />
       <label
         >来源<select v-model.number="merchant" class="input">
           <option :value="0">全部商家</option>
@@ -147,6 +146,8 @@
   </section>
 </template>
 <script setup lang="ts">
+import DateRangePicker from '@/components/common/DateRangePicker.vue'
+import { dateRange, rangeBounds } from '@/utils/dateRange'
 import { ref, shallowRef, computed, onMounted, watch } from 'vue'
 import { useStorage } from '@vueuse/core'
 import { apiClient } from '@/api/client'
@@ -171,8 +172,7 @@ type Row = {
   model: string
   age_hours: number | null
 }
-const from = ref(dateTime(new Date(Date.now() - 6 * 86400000).toISOString()).slice(0, 10)),
-  to = ref(dateTime(new Date().toISOString()).slice(0, 10))
+const period = ref(dateRange('7days'))
 const initial = new URLSearchParams(window.location.search)
 const account = ref(Number(initial.get('account')) || 0),
   merchant = ref(Number(initial.get('merchant')) || 0),
@@ -183,7 +183,7 @@ const account = ref(Number(initial.get('account')) || 0),
 type Analysis = { rows: Row[]; uncertain: number; truncated: boolean }
 const books = shallowRef<Books>(), data = shallowRef<Analysis>()
 const loadingMore = ref(false), moreError = ref('')
-const selection = computed(() => [from.value, to.value, account.value, merchant.value, batch.value].join('|'))
+const selection = computed(() => [period.value.preset, period.value.startDate, period.value.endDate, account.value, merchant.value, batch.value].join('|'))
 const lastQuery = ref('')
 const dirty = computed(() => lastQuery.value !== selection.value)
 let queryVersion = 0
@@ -287,13 +287,9 @@ const visible = computed(() =>
   )
 )
 watch([dimension, peak, rate], () => (focus.value = ''))
+let queriedRange = rangeBounds(period.value)
 function queryParams() {
-  const end = new Date(to.value + 'T00:00:00')
-  end.setDate(end.getDate() + 1)
-  return {
-    from: new Date(from.value + 'T00:00:00').toISOString(),
-    to: end.toISOString(), account: account.value, merchant: merchant.value, batch: batch.value
-  }
+  return { ...queriedRange, account: account.value, merchant: merchant.value, batch: batch.value }
 }
 async function more() {
   const current = data.value
@@ -318,6 +314,7 @@ async function load() {
   const version = ++queryVersion
   loadingMore.value = false
   moreError.value = ''
+  queriedRange = rangeBounds(period.value)
   lastQuery.value = selection.value
   limit.value = 100
   busy.value = true

@@ -86,6 +86,46 @@ func TestProcurementOffers(t *testing.T) {
 	require.Equal(t, 3, calls)
 }
 
+type historyStub struct {
+	service.PersonalRepository
+	since, until time.Time
+	link         string
+}
+
+func (s *historyStub) MarketHistory(_ context.Context, _ string, since, until time.Time) ([]service.MarketPoint, error) {
+	s.since, s.until = since, until
+	return []service.MarketPoint{}, nil
+}
+
+func (s *historyStub) PriceHistory(_ context.Context, _, link string, since, until time.Time) ([]service.PricePoint, error) {
+	s.since, s.until, s.link = since, until, link
+	return []service.PricePoint{}, nil
+}
+
+func TestProcurementHistoryRange(t *testing.T) {
+	store := &historyStub{}
+	h := NewWorkspaceHandler(nil, store, nil)
+	query := func(q string) int {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, "/procurement/history?product=chatgpt-plus&"+q, nil)
+		h.ProcurementHistory(c)
+		return w.Code
+	}
+	for _, q := range []string{"from=bad", "to=2026-10-31T16:00:00Z", "from=2026-10-31T16:00:00Z&to=2026-10-31T16:00:00Z", "from=2026-10-31T16:00:00Z&to=2026-09-30T16:00:00Z"} {
+		require.Equal(t, http.StatusBadRequest, query(q))
+	}
+	for _, suffix := range []string{"", "&url=https://example.org/item"} {
+		store.since, store.until = time.Time{}, time.Time{}
+		require.Equal(t, http.StatusOK, query("from=2026-09-30T16:00:00.000Z&to=2026-10-31T16:00:00.000Z"+suffix))
+		require.Equal(t, "2026-09-30T16:00:00Z", store.since.Format(time.RFC3339))
+		require.Equal(t, "2026-10-31T16:00:00Z", store.until.Format(time.RFC3339))
+	}
+	require.Equal(t, "https://example.org/item", store.link)
+	require.Equal(t, http.StatusOK, query("hours=6"))
+	require.Equal(t, 6*time.Hour, store.until.Sub(store.since))
+}
+
 type quoteRecorder struct {
 	service.ProcurementPrices
 	saved  []string

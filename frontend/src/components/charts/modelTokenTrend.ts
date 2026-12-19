@@ -1,6 +1,7 @@
 import type { TrendDataPoint } from '@/types'
 
 export interface TrendRange {
+  preset?: string | null
   granularity: 'hour' | 'day'
   startDate: string
   endDate: string

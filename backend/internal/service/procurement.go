@@ -9,8 +9,8 @@ type ProcurementPrices interface {
 	ProcurementInterval(ctx context.Context) (int, error)
 	SetProcurementInterval(ctx context.Context, minutes int) error
 	RecordQuotes(ctx context.Context, product string, offset int, at time.Time, minutes int, quotes []PriceQuote) error
-	PriceHistory(ctx context.Context, product, url string, since time.Time) ([]PricePoint, error)
-	MarketHistory(ctx context.Context, product string, since time.Time) ([]MarketPoint, error)
+	PriceHistory(ctx context.Context, product, url string, since, until time.Time) ([]PricePoint, error)
+	MarketHistory(ctx context.Context, product string, since, until time.Time) ([]MarketPoint, error)
 }
 
 type PriceQuote struct {

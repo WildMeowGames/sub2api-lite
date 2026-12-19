@@ -3,6 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import OperationLog from '../OperationLog.vue'
 import { diagnosticRow, displayValue, summary, type OperationEntry } from '../operationLog'
 const get = vi.hoisted(() => vi.fn())
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@/api/client', () => ({ apiClient: { get } }))
 const row: OperationEntry = {
   id: -134, occurred_at: '2026-12-18T09:15:33.000301Z', trace_id: 'tx-421', scope: 'account',
@@ -65,7 +66,7 @@ describe('操作日志', () => {
     const w = mount(OperationLog)
     await flushPromises()
     expect(w.text()).not.toContain('DEMO-ORDER')
-    await w.get('button[aria-expanded]').trigger('click')
+    await w.get('tbody button[aria-expanded]').trigger('click')
     expect(w.text()).toContain('DEMO-ORDER')
     expect(diagnosticRow({ ...row, local })).toEqual(row)
     w.unmount()

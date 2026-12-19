@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import DateRangePicker from '@/components/common/DateRangePicker.vue'
+import { dateRange, opsTimeParams, shortPresets } from '@/utils/dateRange'
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
@@ -32,11 +34,7 @@ const detailLoading = ref(false)
 const detailActionLoading = ref(false)
 const historyLoading = ref(false)
 const history = ref<AlertEvent[]>([])
-const historyRange = ref('7d')
-const historyRangeOptions = computed(() => [
-  { value: '7d', label: t('admin.ops.timeRange.7d') },
-  { value: '30d', label: t('admin.ops.timeRange.30d') }
-])
+const historyRange = ref(dateRange('7days'))
 
 const silenceDuration = ref('1h')
 const silenceDurationOptions = computed(() => [
@@ -46,16 +44,7 @@ const silenceDurationOptions = computed(() => [
 ])
 
 // Filters
-const timeRange = ref('24h')
-const timeRangeOptions = computed(() => [
-  { value: '5m', label: t('admin.ops.timeRange.5m') },
-  { value: '30m', label: t('admin.ops.timeRange.30m') },
-  { value: '1h', label: t('admin.ops.timeRange.1h') },
-  { value: '6h', label: t('admin.ops.timeRange.6h') },
-  { value: '24h', label: t('admin.ops.timeRange.24h') },
-  { value: '7d', label: t('admin.ops.timeRange.7d') },
-  { value: '30d', label: t('admin.ops.timeRange.30d') }
-])
+const timeRange = ref(dateRange('last24Hours'))
 
 const severity = ref<string>('')
 const severityOptions = computed(() => [
@@ -84,7 +73,7 @@ const emailSentOptions = computed(() => [
 function buildQuery(overrides: Partial<AlertEventsQuery> = {}): AlertEventsQuery {
   const q: AlertEventsQuery = {
     limit: PAGE_SIZE,
-    time_range: timeRange.value
+    ...opsTimeParams(timeRange.value)
   }
   if (severity.value) q.severity = severity.value
   if (status.value) q.status = status.value
@@ -242,7 +231,7 @@ async function loadHistory() {
 
     const items = await opsAPI.listAlertEvents({
       limit: 20,
-      time_range: historyRange.value,
+      ...opsTimeParams(historyRange.value),
       platform: platform || undefined,
       group_id: groupId,
       status: ''
@@ -376,7 +365,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
-        <Select :model-value="timeRange" :options="timeRangeOptions" class="w-[120px]" @change="timeRange = String($event || '24h')" />
+        <DateRangePicker v-bind="timeRange" :quick="shortPresets" :max-days="31" @change="timeRange = $event" />
         <Select :model-value="severity" :options="severityOptions" class="w-[88px]" @change="severity = String($event || '')" />
         <Select :model-value="status" :options="statusOptions" class="w-[110px]" @change="status = String($event || '')" />
         <Select :model-value="emailSent" :options="emailSentOptions" class="w-[110px]" @change="emailSent = String($event || '')" />
@@ -660,7 +649,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
               <div class="text-sm font-bold text-gray-900 dark:text-white">{{ t('admin.ops.alertEvents.detail.historyTitle') }}</div>
               <div class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.ops.alertEvents.detail.historyHint') }}</div>
             </div>
-            <Select :model-value="historyRange" :options="historyRangeOptions" class="w-[140px]" @change="historyRange = String($event || '7d')" />
+            <DateRangePicker v-bind="historyRange" :max-days="31" @change="historyRange = $event" />
           </div>
 
           <div v-if="historyLoading" class="py-6 text-center text-xs text-gray-500 dark:text-gray-400">

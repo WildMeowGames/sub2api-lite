@@ -543,6 +543,16 @@ export default {
 
   // Dates
   dates: {
+    all: 'All time',
+    startTime: 'Start time',
+    endTime: 'End time (exclusive)',
+    lastMinute: 'Last minute',
+    last5Minutes: 'Last 5 minutes',
+    last30Minutes: 'Last 30 minutes',
+    lastHour: 'Last hour',
+    last6Hours: 'Last 6 hours',
+    last15Days: 'Last 15 days',
+    maxDays: 'Select up to {n} days',
     today: 'Today',
     yesterday: 'Yesterday',
     thisWeek: 'This Week',

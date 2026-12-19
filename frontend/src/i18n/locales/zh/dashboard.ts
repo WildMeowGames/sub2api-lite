@@ -548,6 +548,16 @@ export default {
 
   // Dates
   dates: {
+    all: '全部时间',
+    startTime: '开始时间',
+    endTime: '结束时间（不含）',
+    lastMinute: '近 1 分钟',
+    last5Minutes: '近 5 分钟',
+    last30Minutes: '近 30 分钟',
+    lastHour: '近 1 小时',
+    last6Hours: '近 6 小时',
+    last15Days: '近 15 天',
+    maxDays: '请选择 {n} 天以内的时间范围',
     today: '今天',
     yesterday: '昨天',
     thisWeek: '本周',

@@ -234,7 +234,7 @@ export interface OpsOpenAITokenStatsItem {
 }
 
 export interface OpsOpenAITokenStatsResponse {
-  time_range: OpsOpenAITokenStatsTimeRange
+  time_range: OpsOpenAITokenStatsTimeRange | 'custom'
   start_time: string
   end_time: string
   platform?: string
@@ -248,6 +248,8 @@ export interface OpsOpenAITokenStatsResponse {
 
 export interface OpsOpenAITokenStatsParams {
   time_range?: OpsOpenAITokenStatsTimeRange
+  start_time?: string
+  end_time?: string
   platform?: string
   group_id?: number | null
   page?: number

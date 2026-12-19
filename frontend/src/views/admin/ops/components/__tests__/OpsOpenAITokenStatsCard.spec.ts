@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { defineComponent } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
+import { dateRange, opsTimeParams } from '@/utils/dateRange'
 import OpsOpenAITokenStatsCard from '../OpsOpenAITokenStatsCard.vue'
 
 const mockGetOpenAITokenStats = vi.fn()
@@ -98,7 +99,7 @@ describe('OpsOpenAITokenStatsCard', () => {
 
     expect(mockGetOpenAITokenStats).toHaveBeenCalledTimes(1)
     expect(mockGetOpenAITokenStats).toHaveBeenCalledWith({
-      time_range: '30d',
+      ...opsTimeParams(dateRange('30days')),
       platform: undefined,
       group_id: undefined,
       top_n: 20,
@@ -132,9 +133,9 @@ describe('OpsOpenAITokenStatsCard', () => {
       },
     })
     await flushPromises()
-    await wrapper.findAllComponents(SelectStub)[1].vm.$emit('update:modelValue', 'pagination')
+    await wrapper.findAllComponents(SelectStub)[0].vm.$emit('update:modelValue', 'pagination')
     await flushPromises()
-    await wrapper.findAll('button')[1].trigger('click')
+    await wrapper.findAll('button').find(b => b.text().endsWith('.nextPage'))!.trigger('click')
     await flushPromises()
     expect(mockGetOpenAITokenStats).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }))
 
@@ -144,7 +145,7 @@ describe('OpsOpenAITokenStatsCard', () => {
 
     expect(mockGetOpenAITokenStats).toHaveBeenCalledTimes(1)
     expect(mockGetOpenAITokenStats).toHaveBeenCalledWith({
-      time_range: '30d',
+      ...opsTimeParams(dateRange('30days')),
       platform,
       group_id: 7,
       page: 1,
@@ -174,20 +175,22 @@ describe('OpsOpenAITokenStatsCard', () => {
     await flushPromises()
     expect(mockGetOpenAITokenStats).toHaveBeenCalledWith(
       expect.objectContaining({
-        time_range: '30d',
+        ...opsTimeParams(dateRange('30days')),
         platform: 'openai',
         group_id: 7,
         top_n: 20,
       })
     )
 
-    const selects = wrapper.findAllComponents(SelectStub)
-    await selects[0].vm.$emit('update:modelValue', '1h')
+    await wrapper.get('.date-picker-trigger').trigger('click')
+    await wrapper.findAll('.date-picker-preset').find(b => b.text() === 'dates.lastHour')!.trigger('click')
+    await wrapper.get('.date-picker-apply').trigger('click')
     await flushPromises()
 
-    expect(mockGetOpenAITokenStats).toHaveBeenCalledWith(
+    const { start_time, end_time } = mockGetOpenAITokenStats.mock.lastCall![0]
+    expect(Date.parse(end_time) - Date.parse(start_time)).toBe(3600_000)
+    expect(mockGetOpenAITokenStats).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        time_range: '1h',
         platform: 'openai',
         group_id: 7,
       })
@@ -218,7 +221,7 @@ describe('OpsOpenAITokenStatsCard', () => {
     await flushPromises()
 
     let selects = wrapper.findAllComponents(SelectStub)
-    await selects[1].vm.$emit('update:modelValue', 'pagination')
+    await selects[0].vm.$emit('update:modelValue', 'pagination')
     await flushPromises()
 
     expect(mockGetOpenAITokenStats).toHaveBeenCalledWith(
@@ -230,7 +233,7 @@ describe('OpsOpenAITokenStatsCard', () => {
 
     const buttons = wrapper.findAll('button')
     expect(buttons.length).toBeGreaterThanOrEqual(2)
-    await buttons[1].trigger('click')
+    await buttons.find(b => b.text().endsWith('.nextPage'))!.trigger('click')
     await flushPromises()
 
     expect(mockGetOpenAITokenStats).toHaveBeenCalledWith(
@@ -241,10 +244,10 @@ describe('OpsOpenAITokenStatsCard', () => {
     )
 
     selects = wrapper.findAllComponents(SelectStub)
-    await selects[1].vm.$emit('update:modelValue', 'topn')
+    await selects[0].vm.$emit('update:modelValue', 'topn')
     await flushPromises()
     selects = wrapper.findAllComponents(SelectStub)
-    await selects[2].vm.$emit('update:modelValue', 50)
+    await selects[1].vm.$emit('update:modelValue', 50)
     await flushPromises()
 
     expect(mockGetOpenAITokenStats).toHaveBeenCalledWith(

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import DateRangePicker from '@/components/common/DateRangePicker.vue'
+import { dateRange, opsTimeParams, shortPresets } from '@/utils/dateRange'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
@@ -53,10 +55,8 @@ const runtimeConfig = reactive<OpsRuntimeLogConfig>({
   request_retention_days: 90
 })
 
+const period = ref(dateRange('1h'))
 const filters = reactive({
-  time_range: '1h' as '5m' | '30m' | '1h' | '6h' | '24h' | '7d' | '30d',
-  start_time: '',
-  end_time: '',
   host: '',
   level: '',
   component: '',
@@ -80,16 +80,6 @@ const stacktraceLevelOptions = [
   { value: 'none', label: 'none' },
   { value: 'error', label: 'error' },
   { value: 'fatal', label: 'fatal' }
-]
-
-const timeRangeOptions = [
-  { value: '5m', label: '5m' },
-  { value: '30m', label: '30m' },
-  { value: '1h', label: '1h' },
-  { value: '6h', label: '6h' },
-  { value: '24h', label: '24h' },
-  { value: '7d', label: '7d' },
-  { value: '30d', label: '30d' }
 ]
 
 const filterLevelOptions = computed(() => [
@@ -164,25 +154,12 @@ const formatSystemLogDetail = (row: OpsSystemLog) => {
   return parts.join('  ')
 }
 
-const toRFC3339 = (value: string) => {
-  if (!value) return undefined
-  const d = new Date(value)
-  if (Number.isNaN(d.getTime())) return undefined
-  return d.toISOString()
-}
-
 const buildQuery = () => {
   const query: Record<string, any> = {
     page: page.value,
     page_size: pageSize.value,
-    time_range: filters.time_range
+    ...opsTimeParams(period.value)
   }
-
-  if (filters.time_range === '30d') {
-    query.time_range = '30d'
-  }
-  if (filters.start_time) query.start_time = toRFC3339(filters.start_time)
-  if (filters.end_time) query.end_time = toRFC3339(filters.end_time)
   if (filters.host.trim()) query.host = filters.host.trim()
   if (filters.level.trim()) query.level = filters.level.trim()
   if (filters.component.trim()) query.component = filters.component.trim()
@@ -306,8 +283,7 @@ const cleanupCurrentFilter = async () => {
   if (!ok) return
   try {
     const payload = {
-      start_time: toRFC3339(filters.start_time),
-      end_time: toRFC3339(filters.end_time),
+      ...opsTimeParams(period.value),
       host: filters.host.trim() || undefined,
       level: filters.level.trim() || undefined,
       component: filters.component.trim() || undefined,
@@ -334,9 +310,7 @@ const cleanupCurrentFilter = async () => {
 }
 
 const resetFilters = () => {
-  filters.time_range = '1h'
-  filters.start_time = ''
-  filters.end_time = ''
+  period.value = dateRange('1h')
   filters.host = ''
   filters.level = ''
   filters.component = ''
@@ -469,18 +443,10 @@ onMounted(async () => {
     </div>
 
     <div class="mb-4 grid grid-cols-1 gap-3 md:grid-cols-5">
-      <label class="text-xs text-gray-600 dark:text-gray-300">
+      <div class="text-xs text-gray-600 dark:text-gray-300 md:col-span-2">
         {{ t('admin.ops.systemLogs.timeRange') }}
-        <Select v-model="filters.time_range" class="mt-1" :options="timeRangeOptions" />
-      </label>
-      <label class="text-xs text-gray-600 dark:text-gray-300">
-        {{ t('admin.ops.systemLogs.startTime') }}
-        <input v-model="filters.start_time" type="datetime-local" class="input mt-1" />
-      </label>
-      <label class="text-xs text-gray-600 dark:text-gray-300">
-        {{ t('admin.ops.systemLogs.endTime') }}
-        <input v-model="filters.end_time" type="datetime-local" class="input mt-1" />
-      </label>
+        <DateRangePicker v-bind="period" class="mt-1 w-fit" :quick="shortPresets" precise :max-days="31" @change="period = $event; applyFilters()" />
+      </div>
       <label class="text-xs text-gray-600 dark:text-gray-300">
         {{ t('admin.ops.systemLogs.level') }}
         <Select v-model="filters.level" class="mt-1" :options="filterLevelOptions" />

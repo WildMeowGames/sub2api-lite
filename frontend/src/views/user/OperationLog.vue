@@ -9,9 +9,7 @@
         <option value="">全部结果</option>
         <option v-for="(name, key) in outcomes" :key="key" :value="key">{{ name }}</option>
       </select>
-      <input v-model="filters.from" class="input !w-auto" aria-label="开始时间" type="datetime-local" />
-      <span class="text-gray-400">至</span>
-      <input v-model="filters.to" class="input !w-auto" aria-label="结束时间" type="datetime-local" />
+      <DateRangePicker v-bind="period" allow-all precise :quick="shortPresets" @change="period = $event; search()" />
       <button class="btn btn-primary ml-auto" :disabled="loading">查询</button>
       <button class="btn btn-secondary" type="button" @click="reset()">重置</button>
       <button class="btn btn-secondary" type="button" :disabled="!rows.length" @click="exportRows">导出已加载记录</button>
@@ -82,12 +80,15 @@
 </template>
 
 <script setup lang="ts">
+import DateRangePicker from '@/components/common/DateRangePicker.vue'
+import { dateRange, rangeBounds, shortPresets } from '@/utils/dateRange'
 import { onMounted, onScopeDispose, reactive, ref, shallowRef } from 'vue'
 import { apiClient } from '@/api/client'
 import { download } from '@/api/purchaseBook'
 import { diagnosticRow, labels, outcomes, scopes, fieldLabels, displayValue, summary, type OperationEntry } from './operationLog'
 
-const defaults = { trace: '', scope: '', outcome: '', account: '', order: '', job: '', from: '', to: '' }
+const defaults = { trace: '', scope: '', outcome: '', account: '', order: '', job: '' }
+const period = ref(dateRange('all'))
 const filters = reactive({ ...defaults })
 const initial = new URLSearchParams(window.location.search)
 for (const key of ['trace', 'account', 'order', 'job'] as const) filters[key] = initial.get(key) || ''
@@ -107,15 +108,17 @@ function tone(outcome: string) {
 }
 function search() {
   query = Object.fromEntries(Object.entries(filters).filter(([, v]) => v !== ''))
-  for (const key of ['from', 'to']) if (query[key]) query[key] = new Date(query[key]).toISOString()
+  if (period.value.preset !== 'all') Object.assign(query, rangeBounds(period.value))
   selected.value = undefined
   void load(false)
 }
 function reset() {
+  period.value = dateRange('all')
   Object.assign(filters, defaults)
   search()
 }
 function focus(key: 'trace' | 'order' | 'job' | 'account', value: string | number) {
+  period.value = dateRange('all')
   Object.assign(filters, defaults, { [key]: String(value) })
   search()
 }

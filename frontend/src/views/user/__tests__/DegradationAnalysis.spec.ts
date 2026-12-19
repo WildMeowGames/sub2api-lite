@@ -3,6 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import DegradationAnalysis from '../DegradationAnalysis.vue'
 
 const get = vi.hoisted(() => vi.fn())
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@/api/client', () => ({ apiClient: { get } }))
 vi.mock('@/components/account/AccountReview.vue', () => ({
   default: { props: ['account', 'event'], template: '<span data-test="event">{{event}}</span>' }
@@ -50,7 +51,7 @@ describe('降智与正常时段对照', () => {
     await flushPromises()
     expect(w.get('[role=alert]').text()).toContain('断网')
     expect(w.findAll('tbody tr')).toHaveLength(1)
-    await w.get('input[type=date]').setValue('2026-01-01')
+    await w.get('select').setValue('-1')
     expect(more.attributes('disabled')).toBeDefined()
     w.unmount()
   })

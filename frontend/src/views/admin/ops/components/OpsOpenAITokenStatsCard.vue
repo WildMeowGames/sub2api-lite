@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import DateRangePicker from '@/components/common/DateRangePicker.vue'
+import { dateRange, opsTimeParams, shortPresets } from '@/utils/dateRange'
 import { computed, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import Select from '@/components/common/Select.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import { opsAPI, type OpsOpenAITokenStatsResponse, type OpsOpenAITokenStatsTimeRange } from '@/api/admin/ops'
+import { opsAPI, type OpsOpenAITokenStatsResponse } from '@/api/admin/ops'
 import { formatNumber } from '@/utils/format'
 
 interface Props {
@@ -29,7 +31,7 @@ const loading = ref(false)
 const errorMessage = ref('')
 const response = ref<OpsOpenAITokenStatsResponse | null>(null)
 
-const timeRange = ref<OpsOpenAITokenStatsTimeRange>('30d')
+const timeRange = ref(dateRange('30days'))
 const viewMode = ref<ViewMode>('topn')
 const topN = ref<number>(20)
 const page = ref<number>(1)
@@ -42,14 +44,6 @@ const totalPages = computed(() => {
   const size = pageSize.value > 0 ? pageSize.value : 20
   return Math.max(1, Math.ceil(total.value / size))
 })
-
-const timeRangeOptions = computed(() => [
-  { value: '30m', label: t('admin.ops.timeRange.30m') },
-  { value: '1h', label: t('admin.ops.timeRange.1h') },
-  { value: '1d', label: t('admin.ops.timeRange.1d') },
-  { value: '15d', label: t('admin.ops.timeRange.15d') },
-  { value: '30d', label: t('admin.ops.timeRange.30d') }
-])
 
 const viewModeOptions = computed(() => [
   { value: 'topn', label: t('admin.ops.openaiTokenStats.viewModeTopN') },
@@ -82,7 +76,7 @@ function formatInt(v?: number | null): string {
 
 function buildParams() {
   const params: Record<string, any> = {
-    time_range: timeRange.value,
+    ...opsTimeParams(timeRange.value),
     platform: props.platformFilter || undefined,
     group_id: typeof props.groupIdFilter === 'number' && props.groupIdFilter > 0 ? props.groupIdFilter : undefined
   }
@@ -164,9 +158,7 @@ function onNextPage() {
         {{ t('admin.ops.openaiTokenStats.title') }}
       </h3>
       <div class="flex flex-wrap items-center gap-2">
-        <div class="w-36">
-          <Select v-model="timeRange" :options="timeRangeOptions" />
-        </div>
+        <DateRangePicker v-bind="timeRange" :quick="[...shortPresets, '15days']" :max-days="31" @change="timeRange = $event" />
         <div class="w-36">
           <Select v-model="viewMode" :options="viewModeOptions" />
         </div>

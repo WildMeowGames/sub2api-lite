@@ -2,7 +2,7 @@
   <div class="relative" ref="containerRef">
     <button
       type="button"
-      @click="toggle"
+      :aria-expanded="isOpen" @click="isOpen = !isOpen"
       :class="['date-picker-trigger', isOpen && 'date-picker-trigger-open']"
     >
       <span class="date-picker-icon">
@@ -21,52 +21,54 @@
     </button>
 
     <Transition name="date-picker-dropdown">
-      <div v-if="isOpen" class="date-picker-dropdown">
+      <div v-if="isOpen" ref="dropdown" popover="manual" class="date-picker-dropdown" :class="{ precise }">
         <!-- Quick presets -->
         <div class="date-picker-presets">
           <button
             v-for="preset in presets"
-            :key="preset.value"
-            @click="selectPreset(preset)"
-            :class="['date-picker-preset', isPresetActive(preset) && 'date-picker-preset-active']"
+            :key="preset" type="button" :aria-pressed="activePreset === preset"
+            @click="setDraft(dateRange(preset))"
+            :class="['date-picker-preset', activePreset === preset && 'date-picker-preset-active']"
           >
-            {{ t(preset.labelKey) }}
+            {{ t('dates.' + labels[preset]) }}
           </button>
         </div>
 
-        <div class="date-picker-divider"></div>
+        <div v-if="!quickOnly" class="date-picker-divider"></div>
 
         <!-- Custom date range inputs -->
-        <div class="date-picker-custom">
-          <div class="date-picker-field">
-            <label class="date-picker-label">{{ t('dates.startDate') }}</label>
+        <div v-if="!quickOnly" class="date-picker-custom">
+          <label class="date-picker-field">
+            <span class="date-picker-label">{{ t(precise ? 'dates.startTime' : 'dates.startDate') }}</span>
             <input
-              type="date"
+              :type="precise ? 'datetime-local' : 'date'"
               v-model="localStartDate"
               :max="localEndDate || tomorrow()"
               class="date-picker-input"
-              @change="onDateChange"
+              @input="activePreset = null"
             />
-          </div>
+          </label>
           <div class="date-picker-separator">
             <Icon name="arrowRight" size="sm" class="text-gray-400" />
           </div>
-          <div class="date-picker-field">
-            <label class="date-picker-label">{{ t('dates.endDate') }}</label>
+          <label class="date-picker-field">
+            <span class="date-picker-label">{{ t(precise ? 'dates.endTime' : 'dates.endDate') }}</span>
             <input
-              type="date"
+              :type="precise ? 'datetime-local' : 'date'"
               v-model="localEndDate"
               :min="localStartDate"
               :max="tomorrow()"
               class="date-picker-input"
-              @change="onDateChange"
+              @input="activePreset = null"
             />
-          </div>
+          </label>
         </div>
 
         <!-- Apply button -->
         <div class="date-picker-actions">
-          <button @click="apply" class="date-picker-apply">
+          <button v-if="allowAll" type="button" class="date-picker-preset mr-auto" @click="apply(dateRange('all'))">{{ t('dates.all') }}</button>
+          <span v-if="tooLong" class="mr-2 self-center text-xs text-rose-600">{{ t('dates.maxDays', { n: maxDays }) }}</span>
+          <button type="button" @click="apply(draft)" :disabled="!valid || tooLong" class="date-picker-apply disabled:opacity-50">
             {{ t('dates.apply') }}
           </button>
         </div>
@@ -76,254 +78,158 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
+import {
+  calendarPresets, dateRange, formatDateLocalInput, formatDateTimeLocalInput, rangeBounds, type DateRange
+} from '@/utils/dateRange'
 
-interface DatePreset {
-  labelKey: string
-  value: string
-  getRange: () => { start: string; end: string }
-}
-
-interface Props {
+const props = defineProps<{
   startDate: string
   endDate: string
-}
-
-interface Emits {
-  (e: 'update:startDate', value: string): void
-  (e: 'update:endDate', value: string): void
-  (e: 'change', range: { startDate: string; endDate: string; preset: string | null }): void
-}
-
-const props = defineProps<Props>()
-const emit = defineEmits<Emits>()
-
+  preset?: string | null
+  quick?: readonly string[]
+  quickOnly?: boolean
+  allowAll?: boolean
+  precise?: boolean
+  maxDays?: number
+}>()
+const emit = defineEmits<{
+  'update:startDate': [value: string]
+  'update:endDate': [value: string]
+  change: [range: DateRange]
+}>()
 const { t, locale } = useI18n()
-
+const labels: Record<string, string> = {
+  today: 'today', yesterday: 'yesterday', last24Hours: 'last24Hours', '7days': 'last7Days',
+  '14days': 'last14Days', '30days': 'last30Days', thisMonth: 'thisMonth', lastMonth: 'lastMonth',
+  '1m': 'lastMinute', '5m': 'last5Minutes', '30m': 'last30Minutes', '1h': 'lastHour', '6h': 'last6Hours', '15days': 'last15Days', all: 'all'
+}
+const presets = computed(() => props.quickOnly ? props.quick : [...calendarPresets, ...(props.quick ?? [])])
 const isOpen = ref(false)
-const containerRef = ref<HTMLElement | null>(null)
-const localStartDate = ref(props.startDate)
-const localEndDate = ref(props.endDate)
-const activePreset = ref<string | null>('last24Hours')
+const containerRef = ref<HTMLElement>()
+const dropdown = ref<HTMLElement>()
+const localStartDate = ref('')
+const localEndDate = ref('')
+const activePreset = ref<string | null>(null)
 
-const today = () => formatDateToString(new Date())
-
-// Tomorrow's date - used for max date to handle timezone differences
-// When user is in a timezone behind the server, "today" on server might be "tomorrow" locally
-const tomorrow = () => {
+function tomorrow() {
   const d = new Date()
   d.setDate(d.getDate() + 1)
-  return formatDateToString(d)
+  return formatDateLocalInput(d) + (props.precise ? 'T23:59' : '')
 }
 
-// Helper function to format date to YYYY-MM-DD using local timezone
-const formatDateToString = (date: Date): string => {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
+function formatDate(value: string) {
+  const d = new Date(value.includes('T') ? value : value + 'T00:00')
+  const showTime = value.includes('T')
+  return d.toLocaleString(locale?.value === 'zh' ? 'zh-CN' : 'en-US', {
+    year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
+    month: 'short', day: 'numeric', hour: showTime ? '2-digit' : undefined, minute: showTime ? '2-digit' : undefined
+  })
 }
-
-const presets: DatePreset[] = [
-  {
-    labelKey: 'dates.today',
-    value: 'today',
-    getRange: () => {
-      const t = today()
-      return { start: t, end: t }
-    }
-  },
-  {
-    labelKey: 'dates.yesterday',
-    value: 'yesterday',
-    getRange: () => {
-      const d = new Date()
-      d.setDate(d.getDate() - 1)
-      const yesterday = formatDateToString(d)
-      return { start: yesterday, end: yesterday }
-    }
-  },
-  {
-    labelKey: 'dates.last24Hours',
-    value: 'last24Hours',
-    getRange: () => {
-      const end = new Date()
-      const start = new Date(end.getTime() - 24 * 60 * 60 * 1000)
-      return {
-        start: formatDateToString(start),
-        end: formatDateToString(end)
-      }
-    }
-  },
-  {
-    labelKey: 'dates.last7Days',
-    value: '7days',
-    getRange: () => {
-      const end = today()
-      const d = new Date()
-      d.setDate(d.getDate() - 6)
-      const start = formatDateToString(d)
-      return { start, end }
-    }
-  },
-  {
-    labelKey: 'dates.last14Days',
-    value: '14days',
-    getRange: () => {
-      const end = today()
-      const d = new Date()
-      d.setDate(d.getDate() - 13)
-      const start = formatDateToString(d)
-      return { start, end }
-    }
-  },
-  {
-    labelKey: 'dates.last30Days',
-    value: '30days',
-    getRange: () => {
-      const end = today()
-      const d = new Date()
-      d.setDate(d.getDate() - 29)
-      const start = formatDateToString(d)
-      return { start, end }
-    }
-  },
-  {
-    labelKey: 'dates.thisMonth',
-    value: 'thisMonth',
-    getRange: () => {
-      const now = new Date()
-      const start = formatDateToString(new Date(now.getFullYear(), now.getMonth(), 1))
-      return { start, end: today() }
-    }
-  },
-  {
-    labelKey: 'dates.lastMonth',
-    value: 'lastMonth',
-    getRange: () => {
-      const now = new Date()
-      const start = formatDateToString(new Date(now.getFullYear(), now.getMonth() - 1, 1))
-      const end = formatDateToString(new Date(now.getFullYear(), now.getMonth(), 0))
-      return { start, end }
-    }
-  }
-]
 
 const displayValue = computed(() => {
-  if (activePreset.value) {
-    const preset = presets.find((p) => p.value === activePreset.value)
-    if (preset) return t(preset.labelKey)
-  }
-
-  if (localStartDate.value && localEndDate.value) {
-    if (localStartDate.value === localEndDate.value) {
-      return formatDate(localStartDate.value)
-    }
-    return `${formatDate(localStartDate.value)} - ${formatDate(localEndDate.value)}`
-  }
-
-  return t('dates.selectDateRange')
+  if (activePreset.value) return t('dates.' + labels[activePreset.value])
+  if (!localStartDate.value || !localEndDate.value) return t('dates.selectDateRange')
+  if (localStartDate.value === localEndDate.value) return formatDate(localStartDate.value)
+  return formatDate(localStartDate.value) + ' - ' + formatDate(localEndDate.value)
 })
 
-const formatDate = (dateStr: string): string => {
-  const date = new Date(dateStr + 'T00:00:00')
-  const dateLocale = locale.value === 'zh' ? 'zh-CN' : 'en-US'
-  return date.toLocaleDateString(dateLocale, { month: 'short', day: 'numeric' })
-}
-
-const isPresetActive = (preset: DatePreset): boolean => {
-  return activePreset.value === preset.value
-}
-
-const selectPreset = (preset: DatePreset) => {
-  const range = preset.getRange()
-  localStartDate.value = range.start
-  localEndDate.value = range.end
-  activePreset.value = preset.value
-}
-
-const onDateChange = () => {
-  // Check if current dates match any preset
-  activePreset.value = null
-  for (const preset of presets) {
-    const range = preset.getRange()
-    if (range.start === localStartDate.value && range.end === localEndDate.value) {
-      activePreset.value = preset.value
-      break
-    }
+function setDraft(range: DateRange) {
+  activePreset.value = range.preset
+  if (props.precise && range.preset && range.preset !== 'all') {
+    const { from, to } = rangeBounds(range)
+    localStartDate.value = formatDateTimeLocalInput(Date.parse(from) / 1000)
+    localEndDate.value = formatDateTimeLocalInput(Date.parse(to) / 1000)
+  } else {
+    localStartDate.value = range.startDate
+    localEndDate.value = range.endDate
   }
 }
 
-const toggle = () => {
-  isOpen.value = !isOpen.value
+function restore() {
+  const { startDate, endDate } = props
+  const preset = props.preset === undefined ? calendarPresets.find(key => {
+    const r = dateRange(key)
+    return r.startDate === startDate && r.endDate === endDate
+  }) ?? null : props.preset
+  setDraft(preset ? dateRange(preset) : { startDate, endDate, preset: null })
 }
+watch(() => [props.startDate, props.endDate, props.preset], restore, { immediate: true })
 
-const apply = () => {
-  emit('update:startDate', localStartDate.value)
-  emit('update:endDate', localEndDate.value)
-  emit('change', {
-    startDate: localStartDate.value,
-    endDate: localEndDate.value,
-    preset: activePreset.value
-  })
+const draft = computed(() => activePreset.value ? dateRange(activePreset.value) :
+  { startDate: localStartDate.value, endDate: localEndDate.value, preset: null })
+const valid = computed(() => {
+  const { startDate, endDate } = draft.value
+  if (!startDate || !endDate || endDate > tomorrow()) return false
+  return props.precise && !activePreset.value ? startDate < endDate : startDate <= endDate
+})
+const tooLong = computed(() => {
+  if (!props.maxDays || !valid.value) return false
+  const { from, to } = rangeBounds(draft.value)
+  const limit = new Date(from)
+  limit.setDate(limit.getDate() + props.maxDays)
+  return Date.parse(to) > limit.getTime()
+})
+
+function apply(range: DateRange) {
+  emit('update:startDate', range.startDate)
+  emit('update:endDate', range.endDate)
+  emit('change', range)
   isOpen.value = false
 }
 
-const handleClickOutside = (event: MouseEvent) => {
-  if (containerRef.value && !containerRef.value.contains(event.target as Node)) {
-    isOpen.value = false
-  }
+function position() {
+  const panel = dropdown.value
+  const anchor = containerRef.value?.querySelector('button')?.getBoundingClientRect()
+  if (!panel || !anchor) return
+  const left = anchor.left > window.innerWidth / 2 ? anchor.right - panel.offsetWidth : anchor.left
+  panel.style.left = Math.max(12, Math.min(left, window.innerWidth - panel.offsetWidth - 12)) + 'px'
+  const top = anchor.bottom + panel.offsetHeight + 20 > window.innerHeight && anchor.top > panel.offsetHeight + 12
+    ? anchor.top - panel.offsetHeight - 8 : anchor.bottom + 8
+  panel.style.top = Math.max(8, Math.min(top, window.innerHeight - panel.offsetHeight - 8)) + 'px'
 }
 
-const handleEscape = (event: KeyboardEvent) => {
-  if (event.key === 'Escape' && isOpen.value) {
-    isOpen.value = false
+watch(isOpen, async (open, _, onCleanup) => {
+  restore()
+  if (!open) return
+  await nextTick()
+  // Keep the picker above scrollable dialogs and dashboard cards.
+  if (isOpen.value && dropdown.value?.showPopover && dropdown.value.isConnected) {
+    dropdown.value.showPopover()
+    position()
+    window.addEventListener('scroll', position, true)
+    window.addEventListener('resize', position)
+    onCleanup(() => {
+      window.removeEventListener('scroll', position, true)
+      window.removeEventListener('resize', position)
+    })
   }
-}
-
-// Restore the applied range after dismissal, including parent updates from Apply.
-watch(isOpen, (open) => {
-  if (open) return
-  localStartDate.value = props.startDate
-  localEndDate.value = props.endDate
-  onDateChange()
 }, { flush: 'post' })
 
-// Sync local state with props
-watch(
-  () => props.startDate,
-  (val) => {
-    localStartDate.value = val
-    onDateChange()
+function outside(event: MouseEvent) {
+  if (isOpen.value && !containerRef.value?.contains(event.target as Node)) isOpen.value = false
+}
+function escape(event: KeyboardEvent) {
+  if (isOpen.value && event.key === 'Escape') {
+    isOpen.value = false
+    event.stopPropagation()
   }
-)
-
-watch(
-  () => props.endDate,
-  (val) => {
-    localEndDate.value = val
-    onDateChange()
-  }
-)
-
+}
 onMounted(() => {
-  document.addEventListener('click', handleClickOutside)
-  document.addEventListener('keydown', handleEscape)
-  // Initialize active preset detection
-  onDateChange()
+  document.addEventListener('click', outside)
+  document.addEventListener('keydown', escape, true)
 })
-
 onUnmounted(() => {
-  document.removeEventListener('click', handleClickOutside)
-  document.removeEventListener('keydown', handleEscape)
+  document.removeEventListener('click', outside)
+  document.removeEventListener('keydown', escape, true)
 })
 </script>
 
 <style scoped>
 .date-picker-trigger {
-  @apply flex items-center gap-2;
+  @apply flex items-center gap-2 whitespace-nowrap;
   @apply rounded-lg px-3 py-2 text-sm;
   @apply bg-white dark:bg-dark-800;
   @apply border border-gray-200 dark:border-dark-600;
@@ -357,9 +263,19 @@ onUnmounted(() => {
   @apply border border-gray-200 dark:border-dark-700;
   @apply shadow-lg shadow-black/10 dark:shadow-black/30;
   @apply overflow-hidden;
-  @apply min-w-[320px];
+  @apply w-[320px] p-0;
 }
 
+.date-picker-dropdown:popover-open {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+}
+.date-picker-dropdown.precise {
+  width: 448px;
+}
 .date-picker-presets {
   @apply grid grid-cols-2 gap-1 p-2;
 }
@@ -385,11 +301,11 @@ onUnmounted(() => {
 }
 
 .date-picker-field {
-  @apply flex-1;
+  @apply min-w-0 flex-1;
 }
 
 .date-picker-label {
-  @apply mb-1 block text-xs font-medium text-gray-500 dark:text-gray-400;
+  @apply mb-1 block text-left text-xs font-medium text-gray-500 dark:text-gray-400;
 }
 
 .date-picker-input {

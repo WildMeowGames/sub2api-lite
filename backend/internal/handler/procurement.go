@@ -307,20 +307,36 @@ func (f *procurementFeed) refresh(ctx context.Context) {
 
 func (h *WorkspaceHandler) ProcurementHistory(c *gin.Context) {
 	product := c.Query("product")
-	hours, _ := strconv.Atoi(c.DefaultQuery("hours", "168"))
-	if _, ok := procurementEndpoints[product]; !ok || (hours != 1 && hours != 6 && hours != 24 && hours != 168) {
-		response.BadRequest(c, "Invalid product or history range")
+	if _, ok := procurementEndpoints[product]; !ok {
+		response.BadRequest(c, "Invalid procurement product")
 		return
+	}
+	until := time.Now()
+	since := until.Add(-7 * 24 * time.Hour)
+	if c.Query("from") != "" || c.Query("to") != "" {
+		start, es := time.Parse(time.RFC3339, c.Query("from"))
+		end, ee := time.Parse(time.RFC3339, c.Query("to"))
+		if es != nil || ee != nil || !start.Before(end) {
+			response.BadRequest(c, "Invalid history range")
+			return
+		}
+		since, until = start, end
+	} else if raw := c.Query("hours"); raw != "" {
+		hours, _ := strconv.Atoi(raw)
+		if hours != 1 && hours != 6 && hours != 24 && hours != 168 {
+			response.BadRequest(c, "Invalid history range")
+			return
+		}
+		since = until.Add(-time.Duration(hours) * time.Hour)
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
 	defer cancel()
-	since := time.Now().Add(-time.Duration(hours) * time.Hour)
 	var result any
 	var err error
 	if link := c.Query("url"); link != "" {
-		result, err = h.repo.PriceHistory(ctx, product, link, since)
+		result, err = h.repo.PriceHistory(ctx, product, link, since, until)
 	} else {
-		result, err = h.repo.MarketHistory(ctx, product, since)
+		result, err = h.repo.MarketHistory(ctx, product, since, until)
 	}
 	if err != nil {
 		log.Printf("[Procurement] history: %v", err)

@@ -93,4 +93,33 @@ describe('DateRangePicker', () => {
       }
     ])
   })
+  it('offers only the server-supported windows for live metrics', async () => {
+    const wrapper = mount(DateRangePicker, {
+      props: { startDate: '', endDate: '', preset: '1m', quickOnly: true, quick: ['1m', '5m'] }
+    })
+    await wrapper.get('.date-picker-trigger').trigger('click')
+    expect(wrapper.find('input').exists()).toBe(false)
+    const buttons = wrapper.findAll('.date-picker-preset')
+    expect(buttons.map(b => b.text())).toEqual(['dates.lastMinute', 'dates.last5Minutes'])
+    await buttons[1].trigger('click')
+    await wrapper.get('.date-picker-apply').trigger('click')
+    expect(wrapper.emitted('change')?.[0][0]).toMatchObject({ preset: '5m' })
+    wrapper.unmount()
+  })
+
+  it('does not submit the enclosing form or apply a reversed or oversized range', async () => {
+    const wrapper = mount(DateRangePicker, {
+      props: { startDate: '2025-10-01', endDate: '2025-10-31', preset: null, maxDays: 31 }
+    })
+    await wrapper.get('.date-picker-trigger').trigger('click')
+    expect(wrapper.findAll('button').every(b => b.attributes('type') === 'button')).toBe(true)
+    const apply = wrapper.get('.date-picker-apply')
+    const end = wrapper.findAll('input')[1]
+    expect(apply.attributes('disabled')).toBeUndefined()
+    for (const value of ['2025-09-30', '2025-11-01', '']) {
+      await end.setValue(value)
+      expect(apply.attributes('disabled')).toBeDefined()
+    }
+    wrapper.unmount()
+  })
 })

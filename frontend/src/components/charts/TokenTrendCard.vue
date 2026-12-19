@@ -5,10 +5,11 @@
         <Icon name="chart" size="sm" class="text-primary-500" />
         {{ t('admin.dashboard.tokenUsageTrend') }}
       </h2>
-      <div class="trend-controls order-last flex w-full flex-wrap items-center justify-between gap-2 sm:order-none sm:w-auto sm:gap-3">
+      <div class="order-last flex w-full flex-wrap items-center justify-between gap-2 sm:order-none sm:w-auto sm:gap-3">
         <DateRangePicker
           :start-date="range.startDate"
           :end-date="range.endDate"
+          :preset="range.rolling ? 'last24Hours' : range.preset"
           @change="onDateRangeChange"
         />
         <div class="inline-flex rounded-lg bg-gray-100 p-1 dark:bg-dark-900" role="group" :aria-label="t('admin.dashboard.granularity')">
@@ -78,24 +79,7 @@ function onDateRangeChange({ startDate, endDate, preset }: {
 }) {
   const rolling = preset === 'last24Hours'
   const days = (Date.parse(endDate) - Date.parse(startDate)) / 86_400_000
-  range.value = { startDate, endDate, rolling, granularity: rolling || days <= 1 ? 'hour' : 'day' }
+  range.value = { startDate, endDate, preset, rolling, granularity: rolling || days <= 1 ? 'hour' : 'day' }
   emit('change', 'dates')
 }
 </script>
-
-<style scoped>
-.trend-controls :deep(.date-picker-dropdown) {
-  min-width: min(320px, calc(100vw - 48px));
-  width: max-content;
-  max-width: calc(100vw - 48px);
-}
-.trend-controls :deep(.date-picker-field) {
-  min-width: 0;
-}
-@media (min-width: 640px) {
-  .trend-controls :deep(.date-picker-dropdown) {
-    left: auto;
-    right: 0;
-  }
-}
-</style>

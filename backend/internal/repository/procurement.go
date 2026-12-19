@@ -34,7 +34,7 @@ func (r *personalRepository) RecordQuotes(ctx context.Context, product string, o
 	return err
 }
 
-func (r *personalRepository) PriceHistory(ctx context.Context, product, url string, since time.Time) ([]service.PricePoint, error) {
+func (r *personalRepository) PriceHistory(ctx context.Context, product, url string, since, until time.Time) ([]service.PricePoint, error) {
 	// PriceAI alternates the two public domains for the same 16688 goods ID.
 	// Preserve both original links on disk and include earlier observations.
 	const primary, alternate = "https://www.16688.com.cn/goods/", "https://www.16688.store/goods/"
@@ -45,8 +45,8 @@ func (r *personalRepository) PriceHistory(ctx context.Context, product, url stri
 		other = primary + id
 	}
 	rows, err := r.db.QueryContext(ctx, `SELECT recorded_at, interval_minutes, price, currency, stock, available
-        FROM procurement_prices WHERE product=$1 AND url IN ($2,$4) AND recorded_at >= $3
-        ORDER BY recorded_at`, product, url, since, other)
+        FROM procurement_prices WHERE product=$1 AND url IN ($2,$4) AND recorded_at >= $3 AND recorded_at < $5
+        ORDER BY recorded_at`, product, url, since, other, until)
 	if err != nil {
 		return nil, err
 	}
@@ -64,14 +64,14 @@ func (r *personalRepository) PriceHistory(ctx context.Context, product, url stri
 
 // Use the same first-page sample at every tick. Loading additional pages
 // must never move the market median. Compare only vendors present in both samples.
-func (r *personalRepository) MarketHistory(ctx context.Context, product string, since time.Time) ([]service.MarketPoint, error) {
+func (r *personalRepository) MarketHistory(ctx context.Context, product string, since, until time.Time) ([]service.MarketPoint, error) {
 	rows, err := r.db.QueryContext(ctx, `WITH shops AS (
         SELECT recorded_at, merchant, max(interval_minutes) AS minutes, count(*) AS n,
             sum(stock) FILTER (WHERE stock >= 0) AS stock,
             count(*) FILTER (WHERE stock >= 0) AS stock_samples,
             min(price) FILTER (WHERE available AND price > 0 AND currency='CNY') AS price
         FROM procurement_prices
-        WHERE product=$1 AND page_offset=0 AND recorded_at >= $2
+        WHERE product=$1 AND page_offset=0 AND recorded_at >= $2 AND recorded_at < $3
         GROUP BY recorded_at, merchant
     ), ticks AS (
         SELECT recorded_at, lag(recorded_at) OVER (ORDER BY recorded_at) AS prev
@@ -83,7 +83,7 @@ func (r *personalRepository) MarketHistory(ctx context.Context, product string, 
         count(*) FILTER (WHERE s.price = p.price), sum(s.stock), sum(s.stock_samples)
     FROM ticks t JOIN shops s ON s.recorded_at=t.recorded_at
     LEFT JOIN shops p ON p.recorded_at=t.prev AND s.merchant=p.merchant
-    GROUP BY t.recorded_at ORDER BY t.recorded_at`, product, since)
+    GROUP BY t.recorded_at ORDER BY t.recorded_at`, product, since, until)
 	if err != nil {
 		return nil, err
 	}

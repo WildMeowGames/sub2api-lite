@@ -5,13 +5,17 @@ import PurchaseBooks from '../PurchaseBooks.vue'
 
 const replace = vi.hoisted(() => vi.fn())
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ replace }) }))
+vi.mock('vue-i18n', async (original) => ({
+  ...await original<typeof import('vue-i18n')>(),
+  useI18n: () => ({ t: (key: string) => key })
+}))
 vi.mock('@/api/client', () => ({ apiClient: {} }))
 vi.mock('@/api/admin', () => ({ adminAPI: {} }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({}) }))
 vi.mock('@/components/account/AccountReview.vue', () => ({ default: { props: ['account'], template: '<div data-testid="review">{{ account.id }}</div>' } }))
 vi.mock('../MerchantQuality.vue', () => ({ default: {} }))
 vi.mock('@/components/common/BaseDialog.vue', () => ({ default: { template: '<div><slot/></div>' } }))
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 
 describe('消费清单', () => {
   it('库存合并登录进度，每行只显示一次名称和邮箱，隐藏空分类', async () => {
@@ -51,7 +55,9 @@ describe('消费清单', () => {
     w.unmount()
   })
 
-  it('只展示精简的支出明细，按月份或商家筛选后重新汇总', async () => {
+  it('只展示精简的支出明细，按时间范围或商家筛选后重新汇总', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 19, 12))
     const base = { id: 1, product: 'account', quantity: 3, merchant_id: 15, status: 'recorded', paid: 543,
       currency: 'CNY', shop: '甲店', platform: 'manual', merchant_order: 'ORDER-ONE', paid_at: null }
     const payment = { id: 8, order_id: 1, amount: 543, currency: 'CNY', occurred_at: '2026-11-05T09:00:00Z' }
@@ -69,11 +75,17 @@ describe('消费清单', () => {
     expect(w.text()).toContain('¥6.52')
     expect(w.find('input[type=checkbox], input[type=file]').exists()).toBe(false)
     expect(w.text()).not.toMatch(/报销|凭证|导出|付款方|支付方|项目|经办/)
-    await w.get('input[type=month]').setValue('2026-12')
+    await w.get('.date-picker-trigger').trigger('click')
+    const dates = w.findAll('input[type=date]')
+    await dates[0].setValue('2026-12-01')
+    await dates[1].setValue('2026-12-05')
+    await w.get('.date-picker-apply').trigger('click')
     expect(w.findAll('tbody tr')).toHaveLength(1)
     expect(w.text()).not.toContain('账号 3 个')
     expect(w.text()).toContain('¥1.09')
-    await w.get('input[type=month]').setValue('')
+    await w.get('.date-picker-trigger').trigger('click')
+    await w.get('.date-picker-actions .date-picker-preset').trigger('click')
+    expect(w.findAll('tbody tr')).toHaveLength(2)
     await w.get('input[type=search]').setValue('jiadian')
     expect(w.findAll('tbody tr')).toHaveLength(1)
     expect(w.text()).toContain('ORDER-ONE')

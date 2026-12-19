@@ -256,12 +256,22 @@ func parseOpsOpenAITokenStatsFilter(c *gin.Context) (*service.OpsOpenAITokenStat
 	if timeRange == "" {
 		timeRange = "30d"
 	}
-	dur, ok := parseOpsOpenAITokenStatsDuration(timeRange)
-	if !ok {
-		return nil, fmt.Errorf("invalid time_range")
+	var start, end time.Time
+	if c.Query("start_time") != "" || c.Query("end_time") != "" {
+		var err error
+		start, end, err = parseOpsTimeRange(c, "30d")
+		if err != nil {
+			return nil, err
+		}
+		timeRange = "custom"
+	} else {
+		dur, ok := parseOpsOpenAITokenStatsDuration(timeRange)
+		if !ok {
+			return nil, fmt.Errorf("invalid time_range")
+		}
+		end = time.Now().UTC()
+		start = end.Add(-dur)
 	}
-	end := time.Now().UTC()
-	start := end.Add(-dur)
 
 	filter := &service.OpsOpenAITokenStatsFilter{
 		TimeRange: timeRange,

@@ -177,6 +177,33 @@ func TestParseOpsOpenAITokenStatsFilter_PaginationBoundaries(t *testing.T) {
 	}
 }
 
+func TestParseOpsOpenAITokenStatsFilter_CalendarRange(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tt := range []struct {
+		end   string
+		valid bool
+	}{
+		{"2026-11-01T00:00:00Z", true},
+		{"2026-11-01T01:00:00Z", true},
+		{"2026-11-02T00:00:00Z", false},
+		{"2026-10-01T00:00:00Z", false},
+		{"2026-09-30T00:00:00Z", false},
+		{"bad", false},
+	} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/?start_time=2026-10-01T00:00:00Z&end_time="+tt.end, nil)
+		filter, err := parseOpsOpenAITokenStatsFilter(c)
+		if !tt.valid {
+			require.Error(t, err, tt.end)
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, "custom", filter.TimeRange)
+		require.Equal(t, "2026-10-01T00:00:00Z", filter.StartTime.Format(time.RFC3339))
+		require.Equal(t, tt.end, filter.EndTime.Format(time.RFC3339))
+	}
+}
+
 func TestParseOpsTimeRange(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	w := httptest.NewRecorder()

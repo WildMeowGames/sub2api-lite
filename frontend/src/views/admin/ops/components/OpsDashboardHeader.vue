@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Select from '@/components/common/Select.vue'
+import DateRangePicker from '@/components/common/DateRangePicker.vue'
+import { dateRange, rangeBounds, shortPresets, type DateRange } from '@/utils/dateRange'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -11,7 +13,7 @@ import { useAdminSettingsStore } from '@/stores'
 import { formatDateTimeLocalInput, formatNumber } from '@/utils/format'
 import { formatMemorySizeMB } from '../utils/opsFormatters'
 
-type RealtimeWindow = '1min' | '5min' | '30min' | '1h'
+type RealtimeWindow = '1m' | '5m' | '30m' | '1h'
 
 interface Props {
   overview?: OpsDashboardOverview | null
@@ -26,6 +28,7 @@ interface Props {
   autoRefreshCountdown?: number
   fullscreen?: boolean
   compact?: boolean
+  customPreset?: string | null
   customStartTime?: string | null
   customEndTime?: string | null
 }
@@ -34,7 +37,7 @@ interface Emits {
   (e: 'update:group', value: number | null): void
   (e: 'update:timeRange', value: string): void
   (e: 'update:queryMode', value: string): void
-  (e: 'update:customTimeRange', startTime: string, endTime: string): void
+  (e: 'update:customTimeRange', startTime: string, endTime: string, preset?: string): void
   (e: 'refresh'): void
   (e: 'toggleDetail'): void
   (e: 'openRequestDetails', preset?: OpsRequestDetailsPreset): void
@@ -51,15 +54,15 @@ const emit = defineEmits<Emits>()
 const { t } = useI18n()
 const adminSettingsStore = useAdminSettingsStore()
 
-const realtimeWindow = ref<RealtimeWindow>('1min')
+const realtimeWindow = ref<RealtimeWindow>('1m')
 
 const overview = computed(() => props.overview ?? null)
 const systemMetrics = computed(() => overview.value?.system_metrics ?? null)
 
 const REALTIME_WINDOW_MINUTES: Record<RealtimeWindow, number> = {
-  '1min': 1,
-  '5min': 5,
-  '30min': 30,
+  '1m': 1,
+  '5m': 5,
+  '30m': 30,
   '1h': 60
 }
 
@@ -72,15 +75,22 @@ const TOOLBAR_RANGE_MINUTES: Record<string, number> = {
 }
 
 const availableRealtimeWindows = computed(() => {
-  const toolbarMinutes = TOOLBAR_RANGE_MINUTES[props.timeRange] ?? 60
-  return (['1min', '5min', '30min', '1h'] as const).filter((w) => REALTIME_WINDOW_MINUTES[w] <= toolbarMinutes)
+  const toolbarMinutes = props.timeRange === 'custom' && props.customStartTime && props.customEndTime
+    ? (Date.parse(props.customEndTime) - Date.parse(props.customStartTime)) / 60_000
+    : TOOLBAR_RANGE_MINUTES[props.timeRange] ?? 60
+  return (['1m', '5m', '30m', '1h'] as const).filter((w) => REALTIME_WINDOW_MINUTES[w] <= toolbarMinutes)
 })
 
+function changeRealtimeWindow(range: DateRange) {
+  const window = availableRealtimeWindows.value.find(w => w === range.preset)
+  if (window) realtimeWindow.value = window
+}
+
 watch(
-  () => props.timeRange,
+  () => [props.timeRange, props.customStartTime, props.customEndTime] as const,
   () => {
     // The realtime window must be inside the toolbar window; reset to keep UX predictable.
-    realtimeWindow.value = '1min'
+    realtimeWindow.value = '1m'
     // Keep realtime traffic consistent with toolbar changes even when the window is already 1min.
     loadRealtimeTrafficSummary()
   }
@@ -88,37 +98,17 @@ watch(
 
 // --- Filters ---
 
-const showCustomTimeRangeDialog = ref(false)
-const customStartTimeInput = ref('')
-const customEndTimeInput = ref('')
-
-function formatCustomTimeRangeLabel(startTime: string, endTime: string): string {
-  const start = new Date(startTime)
-  const end = new Date(endTime)
-  const formatDate = (d: Date) => {
-    const month = String(d.getMonth() + 1).padStart(2, '0')
-    const day = String(d.getDate()).padStart(2, '0')
-    const hour = String(d.getHours()).padStart(2, '0')
-    const minute = String(d.getMinutes()).padStart(2, '0')
-    return `${month}-${day} ${hour}:${minute}`
+const period = computed<DateRange>(() => {
+  if (props.timeRange === 'custom' && props.customStartTime && props.customEndTime) {
+    if (props.customPreset) return dateRange(props.customPreset)
+    return {
+      startDate: formatDateTimeLocalInput(Date.parse(props.customStartTime) / 1000),
+      endDate: formatDateTimeLocalInput(Date.parse(props.customEndTime) / 1000),
+      preset: null
+    }
   }
-  return `${formatDate(start)} ~ ${formatDate(end)}`
-}
-
-
-const timeRangeOptions = computed(() => [
-  { value: '5m', label: t('admin.ops.timeRange.5m') },
-  { value: '30m', label: t('admin.ops.timeRange.30m') },
-  { value: '1h', label: t('admin.ops.timeRange.1h') },
-  { value: '6h', label: t('admin.ops.timeRange.6h') },
-  { value: '24h', label: t('admin.ops.timeRange.24h') },
-  {
-    value: 'custom',
-    label: props.timeRange === 'custom' && props.customStartTime && props.customEndTime
-      ? `${t('admin.ops.timeRange.custom')} (${formatCustomTimeRangeLabel(props.customStartTime, props.customEndTime)})`
-      : t('admin.ops.timeRange.custom')
-  }
-])
+  return dateRange(props.timeRange === '24h' ? 'last24Hours' : props.timeRange === 'custom' ? '1h' : props.timeRange)
+})
 
 const queryModeOptions = computed(() => [
   { value: 'auto', label: t('admin.ops.queryMode.auto') },
@@ -126,35 +116,16 @@ const queryModeOptions = computed(() => [
   { value: 'preagg', label: t('admin.ops.queryMode.preagg') }
 ])
 
-function handleTimeRangeChange(val: string | number | boolean | null) {
-  const newValue = String(val || '1h')
-  if (newValue === 'custom') {
-    // 初始化为最近1小时
-    const now = new Date()
-    const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000)
-    customStartTimeInput.value = formatDateTimeLocalInput(oneHourAgo.getTime() / 1000)
-    customEndTimeInput.value = formatDateTimeLocalInput(now.getTime() / 1000)
-    showCustomTimeRangeDialog.value = true
-  } else {
-    emit('update:timeRange', newValue)
+function handleTimeRangeChange(range: DateRange) {
+  const preset = range.preset
+  if (preset && (shortPresets.includes(preset) || preset === 'last24Hours')) {
+    emit('update:timeRange', preset === 'last24Hours' ? '24h' : preset)
+    return
   }
-}
-
-function handleCustomTimeRangeConfirm() {
-  if (!customStartTimeInput.value || !customEndTimeInput.value) return
-  const startTime = new Date(customStartTimeInput.value).toISOString()
-  const endTime = new Date(customEndTimeInput.value).toISOString()
-  // Emit custom time range first so the parent can build correct API params
-  // when it reacts to timeRange switching to "custom".
-  emit('update:customTimeRange', startTime, endTime)
+  const { from, to } = rangeBounds(range)
+  if (preset) emit('update:customTimeRange', from, to, preset)
+  else emit('update:customTimeRange', from, to)
   emit('update:timeRange', 'custom')
-  showCustomTimeRangeDialog.value = false
-}
-
-function handleCustomTimeRangeCancel() {
-  showCustomTimeRangeDialog.value = false
-  // 如果当前不是 custom，不需要做任何事
-  // 如果当前是 custom，保持不变
 }
 
 function handleQueryModeChange(val: string | number | boolean | null) {
@@ -856,13 +827,7 @@ function handleToolbarRefresh() {
 
       <div class="flex flex-wrap items-center gap-2 sm:gap-3" :class="{ 'w-full sm:w-auto': props.compact }">
         <template v-if="!props.fullscreen">
-          <Select
-            :model-value="timeRange"
-            :options="timeRangeOptions"
-            class="relative"
-            :class="timeRange === 'custom' ? 'w-[336px]' : 'w-[160px]'"
-            @update:model-value="handleTimeRangeChange"
-          />
+          <DateRangePicker v-bind="period" :quick="shortPresets" precise :max-days="31" @change="handleTimeRangeChange" />
         </template>
 
         <Select
@@ -1063,21 +1028,8 @@ function handleToolbarRefresh() {
                 <HelpTooltip v-if="!props.fullscreen" :content="t('admin.ops.tooltips.qps')" />
               </div>
 
-              <!-- Time Window Selector -->
-              <div class="flex flex-wrap gap-1">
-                <button
-                  v-for="window in availableRealtimeWindows"
-                  :key="window"
-                  type="button"
-                  class="rounded px-1.5 py-0.5 text-[9px] font-bold transition-colors sm:px-2 sm:text-[10px]"
-                  :class="realtimeWindow === window
-                    ? 'bg-blue-500 text-white'
-                    : 'bg-gray-200 text-gray-600 hover:bg-gray-300 dark:bg-dark-700 dark:text-gray-400 dark:hover:bg-dark-600'"
-                  @click="realtimeWindow = window"
-                >
-                  {{ window }}
-                </button>
-              </div>
+              <DateRangePicker v-bind="dateRange(realtimeWindow)" :quick="availableRealtimeWindows"
+                quick-only @change="changeRealtimeWindow" />
             </div>
 
             <div :class="props.fullscreen ? 'space-y-4' : 'space-y-3'">
@@ -1554,46 +1506,5 @@ function handleToolbarRefresh() {
       </div>
     </BaseDialog>
 
-    <!-- Custom Time Range Dialog -->
-    <BaseDialog :show="showCustomTimeRangeDialog" :title="t('admin.ops.timeRange.custom')" width="narrow" @close="handleCustomTimeRangeCancel">
-      <div class="space-y-4">
-        <div>
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-            {{ t('admin.ops.customTimeRange.startTime') }}
-          </label>
-          <input
-            v-model="customStartTimeInput"
-            type="datetime-local"
-            class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 dark:border-dark-600 dark:bg-dark-800 dark:text-white"
-          />
-        </div>
-        <div>
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-            {{ t('admin.ops.customTimeRange.endTime') }}
-          </label>
-          <input
-            v-model="customEndTimeInput"
-            type="datetime-local"
-            class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 dark:border-dark-600 dark:bg-dark-800 dark:text-white"
-          />
-        </div>
-        <div class="flex justify-end gap-3 pt-2">
-          <button
-            type="button"
-            class="rounded-lg bg-gray-100 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-200 dark:bg-dark-700 dark:text-gray-300 dark:hover:bg-dark-600"
-            @click="handleCustomTimeRangeCancel"
-          >
-            {{ t('common.cancel') }}
-          </button>
-          <button
-            type="button"
-            class="rounded-lg bg-blue-500 px-4 py-2 text-sm font-medium text-white hover:bg-blue-600"
-            @click="handleCustomTimeRangeConfirm"
-          >
-            {{ t('common.confirm') }}
-          </button>
-        </div>
-      </div>
-    </BaseDialog>
   </div>
 </template>

@@ -14,7 +14,7 @@
     <div class="flex flex-wrap items-center gap-3">
       <input v-model.trim="search" class="input !w-64" type="search"
         :placeholder="section === 'orders' ? '商家或订单号' : section === 'quality' ? '商家名称' : '商家、账号名或邮箱'" />
-      <input v-if="section === 'orders' && !inTrash" v-model="month" type="month" aria-label="购入月份" class="input !w-auto" />
+      <DateRangePicker v-if="section === 'orders' && !inTrash" v-bind="period" allow-all @change="period = $event" />
       <select v-if="!inTrash && (section === 'orders' || (section === 'stock' && showProducts))" v-model="kind" class="input !w-auto" aria-label="商品类别">
         <option value="">全部商品</option><option value="account">账号</option><option value="phone">接码</option>
       </select>
@@ -291,6 +291,8 @@
 </template>
 
 <script setup lang="ts">
+import DateRangePicker from '@/components/common/DateRangePicker.vue'
+import { dateRange, rangeBounds } from '@/utils/dateRange'
 import { computed, onMounted, ref, defineAsyncComponent, watch } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
@@ -337,7 +339,7 @@ const books = ref<Books>(),
 const search = ref(''),
   status = ref(''),
   kind = ref(''),
-  month = ref('')
+  period = ref(dateRange('all'))
 const busy = ref(false),
   error = ref('')
 const expanded = ref<number>()
@@ -378,14 +380,22 @@ const matchingOrders = computed(() => books.value?.orders.filter(o =>
   linked(o.id) && (!kind.value || kind.value === o.product) &&
   match.value(o.shop, o.platform, String(o.id), o.merchant_order || '')
 ).sort((a, b) => Date.parse(purchasedAt(b)) - Date.parse(purchasedAt(a)) || b.id - a.id) ?? [])
-const orders = computed(() => matchingOrders.value.filter(o => !month.value || purchaseMonth(purchasedAt(o)) === month.value))
+const orders = computed(() => {
+  const { from, to } = rangeBounds(period.value)
+  if (!from) return matchingOrders.value
+  const start = Date.parse(from), end = Date.parse(to)
+  return matchingOrders.value.filter(o => {
+    const time = Date.parse(purchasedAt(o))
+    return time >= start && time < end
+  })
+})
 const spendCards = computed(() => {
   const all = purchaseSummary(orders.value)
   const thisMonth = purchaseMonth(new Date().toISOString())
   const current = purchaseSummary(matchingOrders.value.filter(o => purchaseMonth(purchasedAt(o)) === thisMonth))
   return [
     { label: '本月消费', count: current.count + ' 笔', totals: current.totals },
-    { label: month.value ? month.value + ' 消费' : '累计消费', count: all.count + ' 笔', totals: all.totals },
+    { label: period.value.preset === 'all' ? '累计消费' : '区间消费', count: all.count + ' 笔', totals: all.totals },
     { label: '账号消费', count: '账号 ' + all.accounts + ' 个', totals: all.accountTotals },
     { label: '接码消费', count: '接码 ' + all.phones + ' 份', totals: all.phoneTotals }
   ]

@@ -63,7 +63,7 @@ export function formatHistoryLabel(date: string | undefined, timeRange: string):
   const d = new Date(date)
   if (Number.isNaN(d.getTime())) return ''
   const minutes = parseTimeRangeMinutes(timeRange)
-  if (minutes >= 24 * 60) {
+  if (timeRange === 'custom' || minutes >= 24 * 60) {
     return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
   }
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
